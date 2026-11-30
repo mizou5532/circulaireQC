@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowRight,
   BookOpen,
+  Bot,
   ChevronDown,
   Cloud,
   CreditCard,
@@ -33,6 +34,7 @@ import { getClientCache, setClientCache } from "@/lib/client-cache";
 import { classifyAisle, formatCAD } from "@/lib/pricing";
 import { computeListMetrics } from "@/lib/shopping-helpers";
 import type {
+  AiAccessConfig,
   ComparableOffer,
   CustomStoreFilter,
   FlyerItem,
@@ -144,6 +146,7 @@ function mergeProfileDefaults(raw: Partial<UserProfileState>): UserProfileState 
     familySyncEnabled: raw.familySyncEnabled ?? true,
     analyticsViewStyle: raw.analyticsViewStyle ?? "courbe",
     appearance: normalizeAppearance(raw.appearance),
+    aiAccess: raw.aiAccess,
     customStoreFilters: raw.customStoreFilters ?? [],
     favoriteMerchants: raw.favoriteMerchants ?? [],
     favoriteProducts: raw.favoriteProducts ?? [],
@@ -1292,6 +1295,30 @@ export function AppShell() {
                           </div>
                         </button>
 
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => openSettings("ai")}
+                          className="w-full flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left hover:bg-[#FAF8F4] transition cursor-pointer"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#E6F2EE] text-[#114B3C]">
+                              <Bot className="h-4 w-4" />
+                            </div>
+                            <div className="min-w-0">
+                              <div className="text-xs font-extrabold text-[#181C1A]">
+                                Connexion IA (MCP)
+                              </div>
+                              <div className="text-[10px] text-[#535C57]">
+                                Brancher Claude, ChatGPT, Cursor…
+                              </div>
+                            </div>
+                          </div>
+                          {profile.aiAccess?.enabled && (
+                            <span className="h-2 w-2 rounded-full bg-[#1C9E63] shrink-0" />
+                          )}
+                        </button>
+
                         <div className="border-t border-[#EFEAE0] pt-1.5 px-1">
                           <button
                             type="button"
@@ -1971,6 +1998,23 @@ export function AppShell() {
                 <Settings className="h-4 w-4 text-[#114B3C]" />
                 <span className="text-xs font-bold text-[#181C1A]">Réglages</span>
               </button>
+              <button
+                type="button"
+                onClick={() => openSettings("ai")}
+                className="col-span-2 flex items-center justify-between gap-2.5 rounded-xl border border-[#B6DDD0] bg-[#F3FAF7] p-3 text-left"
+              >
+                <div className="flex items-center gap-2.5">
+                  <Bot className="h-4 w-4 text-[#114B3C]" />
+                  <span className="text-xs font-extrabold text-[#114B3C]">
+                    Connexion IA (MCP / ChatGPT / API)
+                  </span>
+                </div>
+                {profile.aiAccess?.enabled && (
+                  <span className="rounded-full bg-[#114B3C] px-2 py-0.5 text-[10px] font-bold text-white">
+                    Actif
+                  </span>
+                )}
+              </button>
             </div>
           </div>
         </div>
@@ -2190,6 +2234,41 @@ export function AppShell() {
             ok: true,
             message: `Restauré : ${(merged.shoppingLists ?? []).length} liste(s), ${(merged.loyaltyWallet ?? []).length} carte(s), thème appliqué.`,
           };
+        }}
+        onUpdateAiAccess={async (nextAi: AiAccessConfig) => {
+          const nextProfile: UserProfileState = {
+            ...profile,
+            aiAccess: nextAi,
+            updatedAt: new Date().toISOString(),
+          };
+          setProfile(nextProfile);
+          try {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(nextProfile));
+          } catch {
+            // ignore quota errors
+          }
+          if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
+          try {
+            const res = await fetch("/api/profile", {
+              method: "PUT",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(nextProfile),
+            });
+            if (!res.ok) {
+              showToast("Clé IA enregistrée localement (erreur synchro serveur)");
+              return { ok: false, message: "Erreur de synchronisation Cloud." };
+            }
+            showToast(
+              nextAi.enabled
+                ? nextAi.allowWrite
+                  ? "Connexion IA active (lecture + écriture) !"
+                  : "Connexion IA en lecture seule"
+                : "Connexion IA désactivée"
+            );
+            return { ok: true };
+          } catch {
+            return { ok: false, message: "Impossible de joindre le serveur." };
+          }
         }}
       />
 

@@ -50,6 +50,7 @@ export async function PUT(request: NextRequest) {
       familySyncEnabled: body.familySyncEnabled ?? true,
       analyticsViewStyle: body.analyticsViewStyle ?? "courbe",
       appearance: body.appearance,
+      aiAccess: body.aiAccess,
       customStoreFilters: body.customStoreFilters ?? [],
       favoriteMerchants: body.favoriteMerchants ?? [],
       favoriteProducts: body.favoriteProducts ?? [],

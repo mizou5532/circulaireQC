@@ -915,7 +915,7 @@ export function FlyerViewer({
                   type="button"
                   onClick={() => canvasRef.current?.zoomBy(-0.25)}
                   className="rounded-full p-1.5 text-white/80 hover:bg-white/15 hover:text-white cursor-pointer"
-                  title="Dézoomer (molette bas)"
+                  title="Dézoomer (pincer ou touche -)"
                 >
                   <ZoomOut className="h-3.5 w-3.5" />
                 </button>
@@ -931,7 +931,7 @@ export function FlyerViewer({
                   type="button"
                   onClick={() => canvasRef.current?.zoomBy(0.25)}
                   className="rounded-full p-1.5 text-white/80 hover:bg-white/15 hover:text-white cursor-pointer"
-                  title="Zoomer (molette haut)"
+                  title="Zoomer (pincer ou touche +)"
                 >
                   <ZoomIn className="h-3.5 w-3.5" />
                 </button>
@@ -1195,8 +1195,8 @@ export function FlyerViewer({
                 <span className="h-3 w-px bg-white/25" />
                 <span className="text-white/75 hidden sm:inline">
                   {quickCircleMode
-                    ? "Mode Encerclage : 1 clic = ajoute/retire · / chercher · F quitter"
-                    : "Molette = Zoom HD · Glisser = Déplacer · / = Chercher · Clic = Fiche"}
+                    ? "Mode Encerclage : 1 clic = ajoute/retire · Pincer = Zoom · 2 doigts = Déplacer · F quitter"
+                    : "Pincer (ou Ctrl+molette) = Zoom HD · 2 doigts / Glisser = Déplacer · / = Chercher"}
                 </span>
               </div>
             </div>
@@ -1223,7 +1223,7 @@ export function FlyerViewer({
                 )}
               </span>
               <span className="hidden sm:inline font-mono text-[11px] text-[#7F8782]">
-                / chercher · Molette zoom HD · Glisser déplacer · F plein écran
+                Pincer zoom HD · 2 doigts déplacer · / chercher · F plein écran
               </span>
             </div>
           )}

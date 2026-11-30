@@ -6,11 +6,15 @@ import QRCode from "qrcode";
 import {
   BarChart3,
   BookOpen,
+  Bot,
   Check,
   Cloud,
   Copy,
   Database,
   Download,
+  Eye,
+  EyeOff,
+  KeyRound,
   LayoutGrid,
   LayoutList,
   Link2,
@@ -29,9 +33,12 @@ import {
   Smartphone,
   Sparkles,
   Sun,
+  Terminal,
   Upload,
   X,
+  Zap,
 } from "lucide-react";
+import { createDefaultAiAccess, generateAiApiKey, maskAiApiKey } from "@/lib/ai-key";
 import {
   ACCENT_OPTIONS,
   DEFAULT_APPEARANCE,
@@ -49,9 +56,14 @@ import {
   type UserAppearanceSettings,
 } from "@/lib/appearance";
 import { formatCAD } from "@/lib/pricing";
-import type { AnalyticsViewStyle, LoyaltyProgram, UserProfileState } from "@/lib/types";
+import type {
+  AiAccessConfig,
+  AnalyticsViewStyle,
+  LoyaltyProgram,
+  UserProfileState,
+} from "@/lib/types";
 
-export type SettingsSectionId = "theme" | "layout" | "grocery" | "sync" | "data";
+export type SettingsSectionId = "theme" | "layout" | "grocery" | "sync" | "ai" | "data";
 
 interface SettingsModalProps {
   open: boolean;
@@ -78,6 +90,7 @@ interface SettingsModalProps {
   onLinkSyncCode: (code: string) => Promise<{ ok: boolean; message: string }>;
   onRunBatchSync: () => Promise<{ ok: boolean; message: string }>;
   onImportProfileJson: (raw: Partial<UserProfileState>) => { ok: boolean; message: string };
+  onUpdateAiAccess: (next: AiAccessConfig) => Promise<{ ok: boolean; message?: string }>;
 }
 
 const QC_PRESETS = [
@@ -133,6 +146,7 @@ const SECTIONS: Array<{
   { id: "layout", label: "Disposition", shortLabel: "Disposition", icon: SlidersHorizontal },
   { id: "grocery", label: "Épicerie & Lecteur", shortLabel: "Épicerie", icon: ShoppingBasket },
   { id: "sync", label: "Synchro & Région", shortLabel: "Synchro", icon: Cloud },
+  { id: "ai", label: "Connexion IA (MCP)", shortLabel: "IA", icon: Bot },
   { id: "data", label: "Données & Backup", shortLabel: "Données", icon: Database },
 ];
 
@@ -191,6 +205,7 @@ export function SettingsModal({
   onLinkSyncCode,
   onRunBatchSync,
   onImportProfileJson,
+  onUpdateAiAccess,
 }: SettingsModalProps) {
   const [section, setSection] = useState<SettingsSectionId>(initialSection);
   const [postalInput, setPostalInput] = useState(profile.postalCode);
@@ -207,6 +222,12 @@ export function SettingsModal({
   const [syncingFlyers, setSyncingFlyers] = useState(false);
   const [syncFeedback, setSyncFeedback] = useState<string | null>(null);
   const [importFeedback, setImportFeedback] = useState<string | null>(null);
+  const [aiRevealKey, setAiRevealKey] = useState(false);
+  const [aiGuideTab, setAiGuideTab] = useState<"mcp" | "openapi" | "prompt">("mcp");
+  const [aiCopiedId, setAiCopiedId] = useState<string | null>(null);
+  const [aiSaving, setAiSaving] = useState(false);
+  const [aiTesting, setAiTesting] = useState(false);
+  const [aiTestResult, setAiTestResult] = useState<{ ok: boolean; text: string } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -1367,7 +1388,549 @@ export function SettingsModal({
             )}
 
             {/* =====================================================
-                SECTION 5: DONNEES & SAUVEGARDE
+                SECTION 5: CONNEXION IA (MCP / REST / OPENAPI)
+               ===================================================== */}
+            {section === "ai" &&
+              (() => {
+                const origin =
+                  typeof window !== "undefined"
+                    ? window.location.origin
+                    : "https://circulaire-qc.vercel.app";
+                const mcpUrl = `${origin}/api/mcp`;
+                const openApiUrl = `${origin}/api/ai/openapi.json`;
+                const restUrl = `${origin}/api/ai/execute`;
+                const llmsUrl = `${origin}/llms.txt`;
+                const ai = profile.aiAccess;
+                const activeKey = ai?.apiKey ?? "";
+
+                const copySnippet = (id: string, value: string) => {
+                  navigator.clipboard?.writeText(value);
+                  setAiCopiedId(id);
+                  setTimeout(() => {
+                    setAiCopiedId((curr) => (curr === id ? null : curr));
+                  }, 1800);
+                };
+
+                const mcpJsonConfig = JSON.stringify(
+                  {
+                    mcpServers: {
+                      circulaireqc: {
+                        type: "http",
+                        url: mcpUrl,
+                        headers: {
+                          Authorization: `Bearer ${activeKey || "<TA_CLE_API_CIRCULAIREQC>"}`,
+                        },
+                      },
+                    },
+                  },
+                  null,
+                  2
+                );
+
+                const claudeCliCmd = `claude mcp add --transport http circulaireqc "${mcpUrl}" --header "Authorization: Bearer ${
+                  activeKey || "<TA_CLE_API>"
+                }"`;
+
+                const universalPrompt = `Tu as un accès direct à mon compte CirculaireQC (circulaires d'épicerie du Québec, prix au 100g, listes d'épicerie, favoris, listes de magasins favoris et budget) sans passer par l'interface web.
+
+- Serveur MCP (HTTP JSON-RPC 2.0) : ${mcpUrl}
+- Passerelle REST : POST ${restUrl} (body: { "tool": "...", "arguments": { ... } })
+- Schéma OpenAPI 3.1 : ${openApiUrl}
+- Documentation IA : ${llmsUrl}
+- En-tête d'authentification : Authorization: Bearer ${activeKey || "<TA_CLE_API>"}
+
+Commence par appeler \`get_profile\` pour connaître ma région, mes listes et mes favoris, puis dis-moi comment tu peux m'aider pour mon épicerie cette semaine !`;
+
+                const handleSaveAi = async (next: AiAccessConfig) => {
+                  setAiSaving(true);
+                  setAiTestResult(null);
+                  try {
+                    await onUpdateAiAccess(next);
+                  } finally {
+                    setAiSaving(false);
+                  }
+                };
+
+                const handleTestAiConnection = async () => {
+                  if (!ai?.apiKey) return;
+                  setAiTesting(true);
+                  setAiTestResult(null);
+                  try {
+                    const res = await fetch("/api/mcp", {
+                      method: "POST",
+                      headers: {
+                        "Content-Type": "application/json",
+                        Authorization: `Bearer ${ai.apiKey}`,
+                        "X-Agent-Name": "Test CirculaireQC UI",
+                      },
+                      body: JSON.stringify({
+                        jsonrpc: "2.0",
+                        id: 1,
+                        method: "tools/call",
+                        params: { name: "get_profile", arguments: {} },
+                      }),
+                    });
+                    const payload = (await res.json()) as {
+                      result?: {
+                        isError?: boolean;
+                        structuredContent?: {
+                          ok?: boolean;
+                          data?: {
+                            profile?: {
+                              syncCode: string;
+                              postalCode: string;
+                              shoppingLists?: unknown[];
+                              favoriteMerchants?: unknown[];
+                            };
+                          };
+                        };
+                        content?: Array<{ text?: string }>;
+                      };
+                      error?: { message?: string };
+                    };
+
+                    if (payload.error) {
+                      setAiTestResult({
+                        ok: false,
+                        text: payload.error.message || "Erreur JSON-RPC",
+                      });
+                    } else if (payload.result?.isError) {
+                      let errMsg = "Accès refusé";
+                      try {
+                        const parsed = JSON.parse(payload.result.content?.[0]?.text || "{}") as {
+                          error?: string;
+                        };
+                        if (parsed.error) errMsg = parsed.error;
+                      } catch {
+                        // keep fallback
+                      }
+                      setAiTestResult({ ok: false, text: errMsg });
+                    } else {
+                      const p = payload.result?.structuredContent?.data?.profile;
+                      setAiTestResult({
+                        ok: true,
+                        text: p
+                          ? `Connexion MCP vérifiée ✓ · Profil ${p.syncCode} (${p.postalCode}) · ${
+                              p.shoppingLists?.length ?? 0
+                            } liste(s), ${p.favoriteMerchants?.length ?? 0} magasin(s) favori(s).`
+                          : "Connexion MCP vérifiée avec succès ✓",
+                      });
+                    }
+                  } catch {
+                    setAiTestResult({
+                      ok: false,
+                      text: "Impossible de joindre /api/mcp pour le moment.",
+                    });
+                  } finally {
+                    setAiTesting(false);
+                  }
+                };
+
+                return (
+                  <>
+                    {/* Hero Explanation */}
+                    <div className="qc-card p-4 space-y-2.5 bg-gradient-to-br from-[#F3FAF7] via-white to-[#FAF8F4]">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 font-extrabold text-sm text-[#181C1A]">
+                          <Bot className="h-4.5 w-4.5 text-[#114B3C]" />
+                          Interface directe pour Intelligences Artificielles
+                        </div>
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wide ${
+                            ai?.enabled
+                              ? ai.allowWrite
+                                ? "bg-[#E6F2EE] text-[#114B3C]"
+                                : "bg-[#FDF4E3] text-[#8F5D0B]"
+                              : "bg-[#EFEAE0] text-[#535C57]"
+                          }`}
+                        >
+                          {ai?.enabled
+                            ? ai.allowWrite
+                              ? "Actif · Accès complet"
+                              : "Actif · Lecture seule"
+                            : "Non activé"}
+                        </span>
+                      </div>
+                      <p className="text-xs text-[#535C57] leading-relaxed">
+                        Connecte <strong>Claude, ChatGPT, Cursor, Windsurf, Gemini</strong> ou tout
+                        agent IA directement à ton CirculaireQC via <strong>MCP</strong> ou{" "}
+                        <strong>API OpenAPI / REST</strong>. Ton IA peut chercher les vrais spéciaux
+                        du Québec, comparer au 100g, créer des{" "}
+                        <strong>listes de magasins favoris</strong>, ajouter des{" "}
+                        <strong>alertes de prix</strong> et bâtir ta{" "}
+                        <strong>liste d&apos;épicerie complète</strong> — synchronisée en direct sur
+                        ton ordinateur et ton téléphone en moins de 6 secondes !
+                      </p>
+                    </div>
+
+                    {/* API Key & Permissions Card */}
+                    <div className="qc-card p-4 space-y-3.5">
+                      <div className="flex items-center gap-2 font-extrabold text-sm text-[#181C1A]">
+                        <KeyRound className="h-4 w-4 text-[#114B3C]" />
+                        Clé d&apos;accès personnelle &amp; permissions
+                      </div>
+
+                      {!ai?.apiKey ? (
+                        <div className="rounded-xl border border-dashed border-[#B6DDD0] bg-[#FAF8F4] p-4 text-center space-y-3">
+                          <p className="text-xs text-[#535C57]">
+                            Génère une clé sécurisée liée à ton profil Cloud{" "}
+                            <span className="font-mono font-bold text-[#114B3C]">
+                              {profile.syncCode}
+                            </span>
+                            . Tu peux la révoquer ou passer en lecture seule à tout moment.
+                          </p>
+                          <button
+                            type="button"
+                            disabled={aiSaving}
+                            onClick={() =>
+                              handleSaveAi(
+                                createDefaultAiAccess(profile.syncCode, {
+                                  enabled: true,
+                                  allowWrite: true,
+                                })
+                              )
+                            }
+                            className="inline-flex items-center gap-2 rounded-xl bg-[#114B3C] px-4 py-2.5 text-xs font-extrabold text-white hover:bg-[#0C392D] transition cursor-pointer disabled:opacity-60"
+                          >
+                            {aiSaving ? (
+                              <Loader2 className="h-4 w-4 animate-spin" />
+                            ) : (
+                              <Zap className="h-4 w-4" />
+                            )}
+                            Activer la connexion IA &amp; générer ma clé
+                          </button>
+                        </div>
+                      ) : (
+                        <>
+                          <div className="divide-y divide-[#EFEAE0]">
+                            <ToggleRow
+                              title="Activer l'accès IA (MCP & API REST)"
+                              description="Autorise les intelligences artificielles munies de ta clé à se connecter à ton profil."
+                              checked={ai.enabled}
+                              onToggle={() => handleSaveAi({ ...ai, enabled: !ai.enabled })}
+                            />
+                            <ToggleRow
+                              title="Autoriser les modifications complètes (écriture)"
+                              description="Permet à l'IA de créer/modifier tes listes d'épicerie, favoris, listes de magasins, essentiels, cartes et réglages. Désactive pour un accès lecture seule."
+                              checked={ai.allowWrite}
+                              onToggle={() => handleSaveAi({ ...ai, allowWrite: !ai.allowWrite })}
+                            />
+                          </div>
+
+                          {/* API Key Display & Controls */}
+                          <div className="rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] p-3 space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[11px] font-bold text-[#535C57]">
+                                Ta clé API secrète (Bearer Token)
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setAiRevealKey((v) => !v)}
+                                className="inline-flex items-center gap-1 text-[11px] font-bold text-[#114B3C] hover:underline cursor-pointer"
+                              >
+                                {aiRevealKey ? (
+                                  <>
+                                    <EyeOff className="h-3.5 w-3.5" />
+                                    Masquer
+                                  </>
+                                ) : (
+                                  <>
+                                    <Eye className="h-3.5 w-3.5" />
+                                    Afficher
+                                  </>
+                                )}
+                              </button>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <code className="flex-1 min-w-[200px] rounded-lg border border-[#D5CEC0] bg-white px-3 py-2 font-mono text-[11px] font-bold text-[#181C1A] break-all select-all">
+                                {aiRevealKey ? ai.apiKey : maskAiApiKey(ai.apiKey)}
+                              </code>
+                              <button
+                                type="button"
+                                onClick={() => copySnippet("apikey", ai.apiKey)}
+                                className="inline-flex items-center gap-1.5 rounded-xl bg-[#114B3C] px-3 py-2 text-xs font-bold text-white hover:bg-[#0C392D] cursor-pointer"
+                              >
+                                {aiCopiedId === "apikey" ? (
+                                  <Check className="h-3.5 w-3.5" />
+                                ) : (
+                                  <Copy className="h-3.5 w-3.5" />
+                                )}
+                                {aiCopiedId === "apikey" ? "Copié !" : "Copier"}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={aiSaving}
+                                onClick={() =>
+                                  handleSaveAi({
+                                    ...ai,
+                                    apiKey: generateAiApiKey(profile.syncCode),
+                                    createdAt: new Date().toISOString(),
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 rounded-xl border border-[#D5CEC0] bg-white px-2.5 py-2 text-xs font-bold text-[#535C57] hover:border-[#D94E28] hover:text-[#D94E28] cursor-pointer"
+                                title="Générer une nouvelle clé et invalider immédiatement l'ancienne"
+                              >
+                                <RefreshCw className="h-3.5 w-3.5" />
+                                Régénérer
+                              </button>
+                            </div>
+
+                            {ai.lastUsedAt && (
+                              <div className="text-[10px] text-[#535C57]">
+                                Dernière activité IA :{" "}
+                                <strong>{ai.lastAgentName || "Agent IA"}</strong> ·{" "}
+                                {new Date(ai.lastUsedAt).toLocaleString("fr-CA")}
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Live MCP Connection Tester */}
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={aiTesting || aiSaving}
+                              onClick={handleTestAiConnection}
+                              className="inline-flex items-center gap-1.5 rounded-xl border border-[#114B3C] bg-[#F3FAF7] px-3.5 py-2 text-xs font-extrabold text-[#114B3C] hover:bg-[#114B3C] hover:text-white transition cursor-pointer disabled:opacity-60"
+                            >
+                              {aiTesting ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <Zap className="h-3.5 w-3.5" />
+                              )}
+                              {aiTesting ? "Test MCP en cours…" : "Tester la connexion IA"}
+                            </button>
+                            {aiTestResult && (
+                              <span
+                                className={`text-xs font-bold ${
+                                  aiTestResult.ok ? "text-[#114B3C]" : "text-[#D94E28]"
+                                }`}
+                              >
+                                {aiTestResult.text}
+                              </span>
+                            )}
+                          </div>
+                        </>
+                      )}
+                    </div>
+
+                    {/* 1-Click Integration Snippets */}
+                    <div className="qc-card p-4 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 font-extrabold text-sm text-[#181C1A]">
+                          <Terminal className="h-4 w-4 text-[#114B3C]" />
+                          Brancher ton IA en 1 clic
+                        </div>
+                        <div className="inline-flex rounded-xl bg-[#F4F1EA] p-0.5 border border-[#E5DFD3]">
+                          {(
+                            [
+                              { id: "mcp", label: "MCP (Claude / Cursor)" },
+                              { id: "openapi", label: "ChatGPT / OpenAPI" },
+                              { id: "prompt", label: "Prompt universel" },
+                            ] as const
+                          ).map((t) => (
+                            <button
+                              key={t.id}
+                              type="button"
+                              onClick={() => setAiGuideTab(t.id)}
+                              className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
+                                aiGuideTab === t.id
+                                  ? "bg-[#114B3C] text-white"
+                                  : "text-[#535C57] hover:text-[#181C1A]"
+                              }`}
+                            >
+                              {t.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {aiGuideTab === "mcp" && (
+                        <div className="space-y-3">
+                          <div className="space-y-1">
+                            <div className="flex items-center justify-between text-[11px] font-bold text-[#535C57]">
+                              <span>URL du serveur MCP (Streamable HTTP)</span>
+                              <button
+                                type="button"
+                                onClick={() => copySnippet("mcp-url", mcpUrl)}
+                                className="inline-flex items-center gap-1 text-[#114B3C] hover:underline cursor-pointer"
+                              >
+                                {aiCopiedId === "mcp-url" ? (
+                                  <Check className="h-3 w-3" />
+                                ) : (
+                                  <Copy className="h-3 w-3" />
+                                )}
+                                {aiCopiedId === "mcp-url" ? "Copié !" : "Copier l'URL"}
+                              </button>
+                            </div>
+                            <code className="block rounded-lg border border-[#E5DFD3] bg-[#FAF8F4] px-3 py-1.5 font-mono text-[11px] text-[#181C1A] break-all">
+                              {mcpUrl}
+                            </code>
+                          </div>
+
+                          <div className="space-y-1">
+                            <div className="flex items-center justify-between text-[11px] font-bold text-[#535C57]">
+                              <span>Configuration JSON (Claude Desktop / Cursor / Windsurf)</span>
+                              <button
+                                type="button"
+                                onClick={() => copySnippet("mcp-json", mcpJsonConfig)}
+                                className="inline-flex items-center gap-1 rounded-lg bg-[#E6F2EE] px-2 py-0.5 text-[#114B3C] hover:bg-[#114B3C] hover:text-white transition cursor-pointer"
+                              >
+                                {aiCopiedId === "mcp-json" ? (
+                                  <Check className="h-3 w-3" />
+                                ) : (
+                                  <Copy className="h-3 w-3" />
+                                )}
+                                {aiCopiedId === "mcp-json" ? "Copié !" : "Copier JSON"}
+                              </button>
+                            </div>
+                            <pre className="rounded-xl border border-[#E5DFD3] bg-[#181C1A] p-3 font-mono text-[11px] text-[#E6F2EE] overflow-x-auto leading-relaxed">
+                              {mcpJsonConfig}
+                            </pre>
+                          </div>
+
+                          <div className="space-y-1">
+                            <div className="flex items-center justify-between text-[11px] font-bold text-[#535C57]">
+                              <span>Commande rapide Claude Code</span>
+                              <button
+                                type="button"
+                                onClick={() => copySnippet("claude-cli", claudeCliCmd)}
+                                className="inline-flex items-center gap-1 text-[#114B3C] hover:underline cursor-pointer"
+                              >
+                                {aiCopiedId === "claude-cli" ? (
+                                  <Check className="h-3 w-3" />
+                                ) : (
+                                  <Copy className="h-3 w-3" />
+                                )}
+                                {aiCopiedId === "claude-cli" ? "Copié !" : "Copier"}
+                              </button>
+                            </div>
+                            <code className="block rounded-lg border border-[#E5DFD3] bg-[#FAF8F4] px-3 py-2 font-mono text-[10px] text-[#181C1A] break-all">
+                              {claudeCliCmd}
+                            </code>
+                          </div>
+                        </div>
+                      )}
+
+                      {aiGuideTab === "openapi" && (
+                        <div className="space-y-2.5 text-xs text-[#535C57]">
+                          <p>
+                            Dans <strong>ChatGPT (Custom GPT → Actions → Import from URL)</strong>,
+                            <strong> Gemini</strong> ou <strong>n8n</strong>, colle simplement
+                            l&apos;URL du schéma OpenAPI 3.1 ci-dessous puis choisis{" "}
+                            <strong>Authentication : API Key → Bearer</strong> avec ta clé :
+                          </p>
+                          {[
+                            { id: "openapi-url", label: "Schéma OpenAPI 3.1.0", url: openApiUrl },
+                            { id: "rest-url", label: "Passerelle REST unifiée (POST)", url: restUrl },
+                            { id: "llms-url", label: "Guide de découverte /llms.txt", url: llmsUrl },
+                          ].map((row) => (
+                            <div
+                              key={row.id}
+                              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] px-3 py-2"
+                            >
+                              <div className="min-w-0">
+                                <div className="text-[11px] font-bold text-[#181C1A]">
+                                  {row.label}
+                                </div>
+                                <div className="font-mono text-[10px] text-[#535C57] truncate">
+                                  {row.url}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => copySnippet(row.id, row.url)}
+                                className="inline-flex items-center gap-1 rounded-lg bg-white border border-[#D5CEC0] px-2.5 py-1 text-[11px] font-bold text-[#114B3C] hover:bg-[#E6F2EE] cursor-pointer"
+                              >
+                                {aiCopiedId === row.id ? (
+                                  <Check className="h-3 w-3" />
+                                ) : (
+                                  <Copy className="h-3 w-3" />
+                                )}
+                                {aiCopiedId === row.id ? "Copié !" : "Copier"}
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {aiGuideTab === "prompt" && (
+                        <div className="space-y-2">
+                          <div className="flex items-center justify-between text-[11px] text-[#535C57]">
+                            <span>
+                              Colle ce message dans n&apos;importe quelle IA capable d&apos;appeler
+                              des requêtes HTTP ou MCP :
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => copySnippet("universal-prompt", universalPrompt)}
+                              className="inline-flex items-center gap-1 rounded-lg bg-[#114B3C] px-2.5 py-1 text-[11px] font-bold text-white hover:bg-[#0C392D] cursor-pointer shrink-0"
+                            >
+                              {aiCopiedId === "universal-prompt" ? (
+                                <Check className="h-3 w-3" />
+                              ) : (
+                                <Copy className="h-3 w-3" />
+                              )}
+                              {aiCopiedId === "universal-prompt" ? "Copié !" : "Copier le prompt"}
+                            </button>
+                          </div>
+                          <pre className="rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] p-3 font-mono text-[11px] text-[#181C1A] whitespace-pre-wrap leading-relaxed">
+                            {universalPrompt}
+                          </pre>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Complete 24-Tool Capabilities Summary */}
+                    <div className="qc-card p-4 space-y-2.5">
+                      <div className="font-extrabold text-xs sm:text-sm text-[#181C1A]">
+                        24 outils natifs accessibles à tes intelligences artificielles
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                        <div className="rounded-xl border border-[#EFEAE0] bg-[#FAF8F4] p-2.5 space-y-1">
+                          <div className="font-extrabold text-[#114B3C]">
+                            📰 Circulaires &amp; Prix (7)
+                          </div>
+                          <p className="text-[#535C57] leading-snug">
+                            Lister circulaires QC, fouiller un circulaire, comparer au 100g, grandes
+                            aubaines, analyse StatCan + historique, planificateur 1/2 arrêts &amp;
+                            code-barres.
+                          </p>
+                        </div>
+                        <div className="rounded-xl border border-[#EFEAE0] bg-[#FAF8F4] p-2.5 space-y-1">
+                          <div className="font-extrabold text-[#114B3C]">
+                            🛒 Listes d&apos;épicerie (8)
+                          </div>
+                          <p className="text-[#535C57] leading-snug">
+                            Créer/gérer plusieurs listes, ajout unitaire ou complet en lot avec
+                            meilleur rabais auto, Imbattable, coupons/remises et ordre des rayons.
+                          </p>
+                        </div>
+                        <div className="rounded-xl border border-[#EFEAE0] bg-[#FAF8F4] p-2.5 space-y-1">
+                          <div className="font-extrabold text-[#114B3C]">
+                            ❤️ Favoris &amp; Listes de magasins (4)
+                          </div>
+                          <p className="text-[#535C57] leading-snug">
+                            Épingler des bannières, créer des alertes de prix cibles et créer des
+                            listes personnalisées de magasins favoris.
+                          </p>
+                        </div>
+                        <div className="rounded-xl border border-[#EFEAE0] bg-[#FAF8F4] p-2.5 space-y-1">
+                          <div className="font-extrabold text-[#114B3C]">
+                            💳 Profil, Budget &amp; Fidélité (5)
+                          </div>
+                          <p className="text-[#535C57] leading-snug">
+                            Modifier région/préférences/thème, gérer les essentiels hebdo, archiver
+                            le budget et ajouter des cartes de fidélité.
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  </>
+                );
+              })()}
+
+            {/* =====================================================
+                SECTION 6: DONNEES & SAUVEGARDE
                ===================================================== */}
             {section === "data" && (
               <>

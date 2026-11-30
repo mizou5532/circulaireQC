@@ -10,6 +10,15 @@ import {
   useState,
 } from "react";
 import { BarChart3, Check, Plus } from "lucide-react";
+import {
+  clampPanOffset,
+  classifyWheelGesture,
+  computePinchGeometry,
+  computePinchTransform,
+  computeWheelZoomFactor,
+  normalizeWheelDelta,
+  shouldCaptureWheelPan,
+} from "@/lib/flyer-gestures";
 import { formatCAD } from "@/lib/pricing";
 import { getFoodEmoji } from "@/lib/search-taxonomy";
 import type { FlyerDetailResponse, FlyerItem, FlyerPage } from "@/lib/types";
@@ -49,6 +58,13 @@ const TILE_SIZE = 256;
 export const MIN_FLYER_ZOOM = 0.55;
 export const MAX_FLYER_ZOOM = 3.2;
 
+interface SafariGestureEvent extends UIEvent {
+  scale: number;
+  rotation: number;
+  clientX?: number;
+  clientY?: number;
+}
+
 export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvasProps>(
   function FlyerPageCanvas(
     {
@@ -78,6 +94,10 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
     const [pan, setPanState] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
     const zoomRef = useRef<number>(1);
     const panRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+    const canvasDimsRef = useRef<{ displayW: number; displayH: number }>({
+      displayW: baseFitW,
+      displayH: baseFitH,
+    });
     const [isPanning, setIsPanning] = useState(false);
     const [hoveredItemId, setHoveredItemId] = useState<number | null>(null);
     const [recentlyCircledId, setRecentlyCircledId] = useState<number | null>(null);
@@ -98,11 +118,54 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
       startPanY: 0,
     });
 
+    const safariGestureRef = useRef<{
+      active: boolean;
+      startZoom: number;
+      startPan: { x: number; y: number };
+      clientX: number;
+      clientY: number;
+    }>({
+      active: false,
+      startZoom: 1,
+      startPan: { x: 0, y: 0 },
+      clientX: 0,
+      clientY: 0,
+    });
+
+    const touchStateRef = useRef<{
+      mode: "none" | "pan" | "pinch";
+      startZoom: number;
+      startPan: { x: number; y: number };
+      startDistance: number;
+      startMid: { x: number; y: number };
+      startTouch: { x: number; y: number };
+    }>({
+      mode: "none",
+      startZoom: 1,
+      startPan: { x: 0, y: 0 },
+      startDistance: 0,
+      startMid: { x: 0, y: 0 },
+      startTouch: { x: 0, y: 0 },
+    });
+
     const emitCamera = useCallback(
       (nextZ: number, nextP: { x: number; y: number }) => {
         onZoomChange?.(nextZ, nextP);
       },
       [onZoomChange]
+    );
+
+    const clampPan = useCallback(
+      (candidate: { x: number; y: number }, targetZoom = zoomRef.current) => {
+        const vp = viewportRef.current;
+        const rect = vp?.getBoundingClientRect();
+        const vpW = rect?.width || baseFitW;
+        const vpH = rect?.height || baseFitH;
+        const dispW = canvasDimsRef.current.displayW * targetZoom;
+        const dispH = canvasDimsRef.current.displayH * targetZoom;
+        return clampPanOffset(candidate, dispW, dispH, vpW, vpH);
+      },
+      [baseFitW, baseFitH]
     );
 
     const resetCamera = useCallback(() => {
@@ -123,25 +186,40 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
         if (nextZoom === prevZoom) return;
 
         let nextPan = panRef.current;
+        const ratio = nextZoom / Math.max(0.01, prevZoom);
         const vp = viewportRef.current;
-        if (vp && clientX !== undefined && clientY !== undefined) {
+
+        if (nextZoom <= 1.0 && nextZoom < prevZoom) {
+          // Smoothly re-center when pinching back out to 100% or smaller
+          nextPan = { x: 0, y: 0 };
+        } else if (vp && clientX !== undefined && clientY !== undefined) {
           const rect = vp.getBoundingClientRect();
           const cx = clientX - (rect.left + rect.width / 2);
           const cy = clientY - (rect.top + rect.height / 2);
-          const ratio = nextZoom / prevZoom;
-          nextPan = {
-            x: cx - (cx - panRef.current.x) * ratio,
-            y: cy - (cy - panRef.current.y) * ratio,
-          };
-          panRef.current = nextPan;
-          setPanState(nextPan);
+          nextPan = clampPan(
+            {
+              x: cx - (cx - panRef.current.x) * ratio,
+              y: cy - (cy - panRef.current.y) * ratio,
+            },
+            nextZoom
+          );
+        } else {
+          nextPan = clampPan(
+            {
+              x: panRef.current.x * ratio,
+              y: panRef.current.y * ratio,
+            },
+            nextZoom
+          );
         }
 
+        panRef.current = nextPan;
         zoomRef.current = nextZoom;
+        setPanState(nextPan);
         setZoomState(nextZoom);
         emitCamera(nextZoom, nextPan);
       },
-      [emitCamera]
+      [clampPan, emitCamera]
     );
 
     /**
@@ -205,13 +283,24 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
         pageTopPx,
         pageW,
         pageH,
+        fitScale,
         totalScale,
+        baseDisplayW: Math.round(pageW * fitScale),
+        baseDisplayH: Math.round(pageH * fitScale),
         displayW: Math.round(pageW * totalScale),
         displayH: Math.round(pageH * totalScale),
         tiles,
         pageItems,
       };
     }, [detail, activePage, zoom, baseFitW, baseFitH]);
+
+    useEffect(() => {
+      if (!visualCanvas) return;
+      canvasDimsRef.current = {
+        displayW: visualCanvas.baseDisplayW,
+        displayH: visualCanvas.baseDisplayH,
+      };
+    }, [visualCanvas]);
 
     const centerOnItem = useCallback(
       (item: FlyerItem) => {
@@ -221,15 +310,15 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
           (((item.left + item.right) / 2) / visualCanvas.res - visualCanvas.pageLeftPx) * s;
         const itemCenterY =
           (-((item.top + item.bottom) / 2) / visualCanvas.res - visualCanvas.pageTopPx) * s;
-        const nextPan = {
+        const nextPan = clampPan({
           x: Math.round(visualCanvas.displayW / 2 - itemCenterX),
           y: Math.round(visualCanvas.displayH / 2 - itemCenterY),
-        };
+        });
         panRef.current = nextPan;
         setPanState(nextPan);
         emitCamera(zoomRef.current, nextPan);
       },
-      [visualCanvas, emitCamera]
+      [visualCanvas, clampPan, emitCamera]
     );
 
     useImperativeHandle(
@@ -243,21 +332,238 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
       [updateZoomAnchored, resetCamera, centerOnItem]
     );
 
-    // Direct non-passive mouse-wheel zoom anchored around cursor (no Ctrl needed!)
+    /**
+     * NATIVE MACBOOK TRACKPAD, SAFARI GESTURE & TOUCHSCREEN NAVIGATION ENGINE:
+     * - Zoom ONLY happens on pinch (MacBook 2-finger pinch -> wheel ctrlKey:true or Safari GestureEvent,
+     *   touchscreen 2-finger pinch, or explicit Ctrl/Cmd + wheel).
+     * - Regular 2-finger MacBook trackpad swipe smoothly PANS the flyer (zero accidental zoom!).
+     * - At 100% zoom centered outside fullscreen, pure vertical scroll scrolls the outer page naturally.
+     */
     useEffect(() => {
       const vp = viewportRef.current;
       if (!vp) return;
 
       const handleWheel = (e: WheelEvent) => {
+        if (safariGestureRef.current.active) {
+          e.preventDefault();
+          return;
+        }
+
+        const kind = classifyWheelGesture(e);
+        if (kind === "pinch_zoom") {
+          e.preventDefault();
+          const factor = computeWheelZoomFactor(e.deltaY, e.deltaMode);
+          updateZoomAnchored(zoomRef.current * factor, e.clientX, e.clientY);
+          return;
+        }
+
+        // Non-pinch wheel / 2-finger MacBook trackpad scroll -> NEVER zoom!
+        const capturePan = shouldCaptureWheelPan({
+          isFullscreen,
+          zoom: zoomRef.current,
+          pan: panRef.current,
+          deltaX: e.deltaX,
+          deltaY: e.deltaY,
+        });
+
+        if (!capturePan) {
+          return;
+        }
+
         e.preventDefault();
-        const delta = -e.deltaY;
-        const factor = Math.exp(Math.max(-120, Math.min(120, delta)) * 0.0022);
-        updateZoomAnchored(zoomRef.current * factor, e.clientX, e.clientY);
+        const dx = normalizeWheelDelta(e.deltaX, e.deltaMode);
+        const dy = normalizeWheelDelta(e.deltaY, e.deltaMode);
+        const nextPan = clampPan({
+          x: panRef.current.x - dx,
+          y: panRef.current.y - dy,
+        });
+        panRef.current = nextPan;
+        setPanState(nextPan);
+        setHoveredItemId(null);
+        emitCamera(zoomRef.current, nextPan);
+      };
+
+      // macOS Safari native trackpad pinch (gesturestart / gesturechange / gestureend)
+      const handleGestureStart = (rawEvent: Event) => {
+        const e = rawEvent as SafariGestureEvent;
+        e.preventDefault();
+        const rect = vp.getBoundingClientRect();
+        safariGestureRef.current = {
+          active: true,
+          startZoom: zoomRef.current,
+          startPan: { ...panRef.current },
+          clientX: e.clientX ?? rect.left + rect.width / 2,
+          clientY: e.clientY ?? rect.top + rect.height / 2,
+        };
+      };
+
+      const handleGestureChange = (rawEvent: Event) => {
+        const e = rawEvent as SafariGestureEvent;
+        e.preventDefault();
+        const g = safariGestureRef.current;
+        if (!g.active) return;
+        const rect = vp.getBoundingClientRect();
+        const cx = (e.clientX ?? g.clientX) - (rect.left + rect.width / 2);
+        const cy = (e.clientY ?? g.clientY) - (rect.top + rect.height / 2);
+        const nextZoom = Math.max(
+          MIN_FLYER_ZOOM,
+          Math.min(MAX_FLYER_ZOOM, Math.round(g.startZoom * e.scale * 100) / 100)
+        );
+        const ratio = nextZoom / Math.max(0.01, g.startZoom);
+        const nextPan =
+          nextZoom <= 1.0 && nextZoom < g.startZoom
+            ? { x: 0, y: 0 }
+            : clampPan(
+                {
+                  x: cx - (cx - g.startPan.x) * ratio,
+                  y: cy - (cy - g.startPan.y) * ratio,
+                },
+                nextZoom
+              );
+        zoomRef.current = nextZoom;
+        panRef.current = nextPan;
+        setZoomState(nextZoom);
+        setPanState(nextPan);
+        emitCamera(nextZoom, nextPan);
+      };
+
+      const handleGestureEnd = (rawEvent: Event) => {
+        rawEvent.preventDefault();
+        safariGestureRef.current.active = false;
+      };
+
+      // Touchscreen 2-finger pinch-to-zoom + 1-finger pan
+      const handleTouchStart = (e: TouchEvent) => {
+        if (e.touches.length === 2) {
+          e.preventDefault();
+          const t0 = e.touches[0];
+          const t1 = e.touches[1];
+          const geom = computePinchGeometry(
+            { x: t0.clientX, y: t0.clientY },
+            { x: t1.clientX, y: t1.clientY }
+          );
+          touchStateRef.current = {
+            mode: "pinch",
+            startZoom: zoomRef.current,
+            startPan: { ...panRef.current },
+            startDistance: geom.distance,
+            startMid: { x: geom.midX, y: geom.midY },
+            startTouch: { x: geom.midX, y: geom.midY },
+          };
+          dragRef.current.moved = true;
+          setIsPanning(true);
+        } else if (e.touches.length === 1) {
+          const t = e.touches[0];
+          touchStateRef.current = {
+            mode: "pan",
+            startZoom: zoomRef.current,
+            startPan: { ...panRef.current },
+            startDistance: 0,
+            startMid: { x: t.clientX, y: t.clientY },
+            startTouch: { x: t.clientX, y: t.clientY },
+          };
+          dragRef.current.moved = false;
+        }
+      };
+
+      const handleTouchMove = (e: TouchEvent) => {
+        const ts = touchStateRef.current;
+        if (e.touches.length === 2 && ts.mode === "pinch") {
+          e.preventDefault();
+          const t0 = e.touches[0];
+          const t1 = e.touches[1];
+          const geom = computePinchGeometry(
+            { x: t0.clientX, y: t0.clientY },
+            { x: t1.clientX, y: t1.clientY }
+          );
+          const rect = vp.getBoundingClientRect();
+          const result = computePinchTransform({
+            startZoom: ts.startZoom,
+            startPan: ts.startPan,
+            startMid: ts.startMid,
+            currentMid: { x: geom.midX, y: geom.midY },
+            startDistance: ts.startDistance,
+            currentDistance: geom.distance,
+            viewportCenter: {
+              x: rect.left + rect.width / 2,
+              y: rect.top + rect.height / 2,
+            },
+            minZoom: MIN_FLYER_ZOOM,
+            maxZoom: MAX_FLYER_ZOOM,
+          });
+          const clamped =
+            result.zoom <= 1.0 && result.zoom < ts.startZoom
+              ? { x: 0, y: 0 }
+              : clampPan(result.pan, result.zoom);
+          zoomRef.current = result.zoom;
+          panRef.current = clamped;
+          setZoomState(result.zoom);
+          setPanState(clamped);
+          emitCamera(result.zoom, clamped);
+        } else if (e.touches.length === 1 && ts.mode === "pan") {
+          const canTouchPan =
+            isFullscreen ||
+            zoomRef.current > 1.02 ||
+            Math.abs(panRef.current.x) > 1 ||
+            Math.abs(panRef.current.y) > 1;
+          if (!canTouchPan) return;
+
+          const t = e.touches[0];
+          const dx = t.clientX - ts.startTouch.x;
+          const dy = t.clientY - ts.startTouch.y;
+          if (Math.abs(dx) > 6 || Math.abs(dy) > 6) {
+            e.preventDefault();
+            dragRef.current.moved = true;
+            setIsPanning(true);
+            const nextPan = clampPan({
+              x: ts.startPan.x + dx,
+              y: ts.startPan.y + dy,
+            });
+            panRef.current = nextPan;
+            setPanState(nextPan);
+            emitCamera(zoomRef.current, nextPan);
+          }
+        }
+      };
+
+      const handleTouchEnd = (e: TouchEvent) => {
+        if (e.touches.length === 1) {
+          // Seamless handoff from 2-finger pinch to 1-finger pan without jump
+          const t = e.touches[0];
+          touchStateRef.current = {
+            mode: "pan",
+            startZoom: zoomRef.current,
+            startPan: { ...panRef.current },
+            startDistance: 0,
+            startMid: { x: t.clientX, y: t.clientY },
+            startTouch: { x: t.clientX, y: t.clientY },
+          };
+        } else if (e.touches.length === 0) {
+          touchStateRef.current.mode = "none";
+          setIsPanning(false);
+        }
       };
 
       vp.addEventListener("wheel", handleWheel, { passive: false });
-      return () => vp.removeEventListener("wheel", handleWheel);
-    }, [updateZoomAnchored]);
+      vp.addEventListener("gesturestart", handleGestureStart, { passive: false });
+      vp.addEventListener("gesturechange", handleGestureChange, { passive: false });
+      vp.addEventListener("gestureend", handleGestureEnd, { passive: false });
+      vp.addEventListener("touchstart", handleTouchStart, { passive: false });
+      vp.addEventListener("touchmove", handleTouchMove, { passive: false });
+      vp.addEventListener("touchend", handleTouchEnd);
+      vp.addEventListener("touchcancel", handleTouchEnd);
+
+      return () => {
+        vp.removeEventListener("wheel", handleWheel);
+        vp.removeEventListener("gesturestart", handleGestureStart);
+        vp.removeEventListener("gesturechange", handleGestureChange);
+        vp.removeEventListener("gestureend", handleGestureEnd);
+        vp.removeEventListener("touchstart", handleTouchStart);
+        vp.removeEventListener("touchmove", handleTouchMove);
+        vp.removeEventListener("touchend", handleTouchEnd);
+        vp.removeEventListener("touchcancel", handleTouchEnd);
+      };
+    }, [isFullscreen, updateZoomAnchored, clampPan, emitCamera]);
 
     const handleToggleListForItem = useCallback(
       (it: FlyerItem) => {
@@ -290,7 +596,10 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
     return (
       <div
         ref={viewportRef}
-        style={backgroundStyle}
+        style={{
+          ...backgroundStyle,
+          touchAction: isFullscreen || zoom > 1.02 ? "none" : "pan-y",
+        }}
         onMouseDown={(e) => {
           if (e.button !== 0) return;
           dragRef.current = {
@@ -312,7 +621,7 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
               d.moved = true;
               setIsPanning(true);
             }
-            const nextPan = { x: d.startPanX + dx, y: d.startPanY + dy };
+            const nextPan = clampPan({ x: d.startPanX + dx, y: d.startPanY + dy });
             panRef.current = nextPan;
             setPanState(nextPan);
           }
@@ -332,7 +641,7 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
             updateZoomAnchored(1.85, e.clientX, e.clientY);
           }
         }}
-        className={`relative flex-1 overflow-hidden flex items-center justify-center select-none ${
+        className={`relative flex-1 overflow-hidden overscroll-none flex items-center justify-center select-none ${
           isFullscreen ? "h-full w-full" : `${minHeightClass} p-3 sm:p-4`
         } ${isPanning ? "cursor-grabbing" : quickCircleMode ? "cursor-crosshair" : "cursor-grab"}`}
       >
@@ -448,6 +757,9 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
                   onMouseEnter={() => setHoveredItemId(it.id)}
                   onMouseLeave={() => setHoveredItemId((cur) => (cur === it.id ? null : cur))}
                   onClick={handlePrimaryClick}
+                  onDoubleClick={(e) => {
+                    if (quickCircleMode) e.stopPropagation();
+                  }}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" || e.key === " ") {
                       e.preventDefault();

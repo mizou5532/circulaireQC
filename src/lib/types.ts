@@ -345,6 +345,15 @@ export interface LoyaltyWalletCard {
   createdAt: string;
 }
 
+export interface AiAccessConfig {
+  enabled: boolean;
+  allowWrite: boolean;
+  apiKey: string;
+  createdAt: string;
+  lastUsedAt?: string | null;
+  lastAgentName?: string | null;
+}
+
 export interface UserProfileState {
   syncCode: string;
   postalCode: string;
@@ -358,6 +367,7 @@ export interface UserProfileState {
   familySyncEnabled: boolean;
   analyticsViewStyle?: AnalyticsViewStyle;
   appearance?: import("./appearance").UserAppearanceSettings;
+  aiAccess?: AiAccessConfig;
   customStoreFilters?: CustomStoreFilter[];
   favoriteMerchants: FavoriteMerchant[];
   favoriteProducts: FavoriteProduct[];

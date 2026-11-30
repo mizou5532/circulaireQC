@@ -12,8 +12,9 @@
 **CirculaireQC** est une application web progressive (**PWA**) québécoise avec **deux modes d'usage complémentaires** et **deux styles d'interface configurables (`Épuré` par défaut / `Complet`)** :
 
 1. **Ordinateur (usage principal — préparation & analyse)** :
-   - **Interface allégée « ✨ Épuré » par défaut** : en-tête aéré à **4 onglets principaux** (`Circulaires`, `Aubaines`, `Comparer`, `Ma liste`) + **1 menu déroulant `Plus ▾`** regroupant *Planificateur panier*, *Favoris & alertes*, *Budget & économies*, *Cartes de fidélité* et *Scanner code-barres* (bascule en 1 clic vers le mode `Complet` à 7 onglets dans `⚙️ Réglages → Disposition`).
-   - Navigation fluide des circulaires du Québec par code postal avec **lecteur plein écran Ultra-HD** (vrai circulaire tuilé TMS natif, glisser-déposer, zoom molette direct, zones cliquables, encerclage rapide 1 clic, recherche `/` dans le circulaire et comparaison côte à côte de 2 circulaires).
+   - **Interface allégée « ✨ Épuré » par défaut** : en-tête aéré à **4 onglets principaux** (`Circulaires`, `Aubaines`, `Comparer`, `Ma liste`) + **1 menu déroulant `Plus ▾`** regroupant *Planificateur panier*, *Favoris & alertes*, *Budget & économies*, *Cartes de fidélité*, *Scanner code-barres* et **`Connexion IA (MCP)`** (bascule en 1 clic vers le mode `Complet` à 7 onglets dans `⚙️ Réglages → Disposition`).
+   - Navigation fluide des circulaires du Québec par code postal avec **lecteur plein écran Ultra-HD** (vrai circulaire tuilé TMS natif, **zoom uniquement par pincement** sur pavé tactile MacBook Chrome/Firefox/Safari + écran tactile ou `Ctrl + molette`, **déplacement fluide à 2 doigts** sur pavé tactile sans zoom involontaire, protection `overscroll-none`, zones cliquables, encerclage rapide 1 clic, recherche `/` et comparaison côte à côte de 2 circulaires).
+   - **Interface directe pour Intelligences Artificielles (`⚙️ Réglages → Connexion IA (MCP)`)** : serveur **MCP Streamable HTTP** (`/api/mcp`), passerelle **REST** (`/api/ai/execute` & `/api/ai/tools/{name}`), schéma **OpenAPI 3.1.0** (`/api/ai/openapi.json`) et `/llms.txt` avec **24 outils natifs** sécurisés par clé personnelle `cqc_...` (lecture/écriture configurable) — permettant à Claude, ChatGPT, Cursor, Windsurf, Gemini ou tout agent IA de gérer directement les listes d'épicerie, favoris, listes de magasins favoris, préférences et budget en temps réel.
    - **Onglet « 🔥 Aubaines » (`PromosView`)** : classement **100 % stable et déterministe** toute la semaine (Podium Top 3, onglet unique par catégorie, explication transparente *« Comment c'est classé »*, duel des 7+ grandes bannières QC, zéro faux prix Costco).
    - **Fiche Produit-First (`ProductModal`) intelligente** :
      - Comparaison **toutes marques confondues par défaut** sur des produits vraiment équivalents (`product-matcher.ts`) + case à cocher **`[ ] Même marque seulement`**.
@@ -21,19 +22,19 @@
      - Graphique double portée **`🌐 Marché QC`** (relevés CirculaireQC + **repères officiels mensuels Statistique Canada Tableau 18-10-0245-01 pour le Québec**) vs **`🏪 Chez [Magasin]`** (tarif régulier + historique propre à cette bannière).
    - **Panneau latéral permanent « Ma Liste »** à droite (`xl`), Planificateur panier, Budget & économies, Réglages complets (`⚙️`).
 2. **Téléphone (usage en magasin — rapidité & caisse)** :
-   - Barre inférieure allégée à **5 boutons** (`Ma liste`, `Circulaires`, `Aubaines`, `Comparer`, `Plus` ouvrant une feuille rapide) en mode `Épuré`.
-   - **Synchro par Code QR** (`/?sync=QC-XXXX-XXXX`) + **Liste familiale partagée temps réel** (rafraîchissement auto toutes les 6 s).
+   - Barre inférieure allégée à **5 boutons** (`Ma liste`, `Circulaires`, `Aubaines`, `Comparer`, `Plus` ouvrant une feuille rapide incluant `Connexion IA`) en mode `Épuré`.
+   - **Synchro par Code QR** (`/?sync=QC-XXXX-XXXX`) + **Liste familiale partagée temps réel** (rafraîchissement auto toutes les 6 s, reflétant aussi instantanément les ajouts faits par une IA connectée).
    - **Portefeuille de cartes de fidélité** (code-barres Code128/EAN13/QR plein écran blanc pur à la caisse) + **Scanner de code-barres caméra** + **Preuve Imbattable plein écran** en 1 tap.
    - Grandes cases à cocher au pouce, ordre personnalisé des rayons selon son magasin, calculateur Couponing net, mode hors-ligne PWA.
 
 ---
 
-## 2. Architecture technique (V3.3 + Supabase + Statistique Canada)
+## 2. Architecture technique (V3.4 + Supabase + Statistique Canada + Serveur MCP IA)
 
 - **Framework** : Next.js `16.4.6` (App Router, React `19.3.0`, TypeScript) + Tailwind CSS `v4` (`@tailwindcss/turbopack`)
 - **Packages** : `lucide-react`, `qrcode`, `@supabase/supabase-js`
 - **Stockage hybride automatique (`src/lib/storage.ts`)** :
-  - **Mode Cloud Supabase** : Activé automatiquement dès que `NEXT_PUBLIC_SUPABASE_URL` et `SUPABASE_SERVICE_ROLE_KEY` (ou `NEXT_PUBLIC_SUPABASE_ANON_KEY`) sont configurées (`.env.local` ou Vercel). Schéma SQL dans [`supabase/schema.sql`](./supabase/schema.sql).
+  - **Mode Cloud Supabase** : Activé automatiquement dès que `NEXT_PUBLIC_SUPABASE_URL` et `SUPABASE_SERVICE_ROLE_KEY` (ou `NEXT_PUBLIC_SUPABASE_ANON_KEY`) sont configurées (`.env.local` ou Vercel). Schéma SQL dans [`supabase/schema.sql`](./supabase/schema.sql). La configuration `aiAccess` est stockée dans `extras_json` (zéro migration SQL requise).
   - **Mode Local SQLite** : Fallback automatique transparent vers `node:sqlite` (`data/circulaireqc.db`, ou `/tmp/circulaireqc.db` sur Vercel sans Supabase).
 - **Sources de données en direct** :
   1. **Flipp / Wishabi Canada (`locale=fr-ca`)** : circulaires, recherche multi-magasins et enrichissement parallèle `/flipp/items/{id}` (cache 30 min) pour récupérer `description` (poids/volumes exacts), `brand`, `original_price` et `ttm_url`.
@@ -56,27 +57,36 @@ circulaireQC/
 └── src/
     ├── app/
     │   ├── layout.tsx / globals.css / page.tsx
+    │   ├── llms.txt/route.ts          # ★ NOUVEAU V3.4 : Découverte standard /llms.txt pour agents IA
     │   └── api/
+    │       ├── mcp/route.ts           # ★ NOUVEAU V3.4 : Serveur MCP Streamable HTTP JSON-RPC 2.0 (24 outils + 4 ressources)
+    │       ├── ai/execute/route.ts    # ★ NOUVEAU V3.4 : Passerelle REST unifiée GET catalogue / POST { tool, arguments }
+    │       ├── ai/tools/[name]/route.ts # ★ NOUVEAU V3.4 : Endpoints REST nommés POST /api/ai/tools/{name} (ChatGPT Actions)
+    │       ├── ai/openapi.json/route.ts # ★ NOUVEAU V3.4 : Schéma OpenAPI 3.1.0 auto-généré depuis AI_TOOLS
     │       ├── health/route.ts        # GET diagnostic Supabase / SQLite
     │       ├── flyers/route.ts        # GET circulaires QC + Costco + stats DB
     │       ├── flyers/[id]/route.ts   # GET pages + articles + pièges QC + enregistrement snapshots
     │       ├── item/[id]/route.ts     # GET détail Flipp (poids exact, pièges, réduflation, fidélité, halal, lien direct)
     │       ├── deals/route.ts         # GET vedettes auto-collectées + mode ?halal=1
-    │       ├── records/route.ts       # GET Raretés & Records (plus bas historiques ONS + rabais rares ≥35 %, halal/favoris)
+    │       ├── records/route.ts       # GET Raretés & Records (plus bas historiques + rabais rares ≥35 %, halal/favoris)
     │       ├── promos/route.ts        # GET Aubaines de la semaine (seed 7 bannières QC, cache 15 min déterministe, enrichissement $/100g)
     │       ├── search/route.ts        # GET comparaison multi-magasins + enrichissement parallèle 16 articles $/100g + snapshots
     │       ├── analytics/route.ts     # GET fiche produit complète (cross-brand + same-brand, $/100g, StatCan QC, historique magasin)
     │       ├── planner/route.ts       # POST panier de la semaine, simulateur 1/2 arrêts/Imbattable, cette sem. vs proch.
     │       ├── barcode/[code]/route.ts# GET Open Food Facts UPC -> offres circulaires QC en direct
     │       ├── sync-flyers/route.ts   # POST collecte batch bannières QC majeures
-    │       └── profile/route.ts       # GET / PUT synchro cloud (listes, favoris, budget, apparence, portefeuille, rayons)
+    │       └── profile/route.ts       # GET / PUT synchro cloud (listes, favoris, budget, apparence, portefeuille, rayons, aiAccess)
     ├── lib/
-    │   ├── types.ts                   # Types complets V1–V3.3 (rebateOnly, StatCanBenchmarkInfo, StoreHistoryStats, formatDiffers…)
+    │   ├── types.ts                   # Types complets V1–V3.4 (incl. AiAccessConfig)
+    │   ├── flyer-gestures.ts          # ★ NOUVEAU V3.4 : Logique pure pavé tactile MacBook (pincement-seulement zoom, pan 2 doigts, pinch tactile, clamp)
+    │   ├── ai-key.ts                  # ★ NOUVEAU V3.4 : Génération/parsing/masquage clé API client+serveur (cqc_<SYNC>_<32hex>)
+    │   ├── ai-auth.ts                 # ★ NOUVEAU V3.4 : Authentification serveur timingSafeEqual (Bearer / X-API-Key / ?apiKey) + lecture/écriture
+    │   ├── ai-tools.ts                # ★ NOUVEAU V3.4 : Moteur unifié 24 outils IA + 4 ressources MCP + générateurs OpenAPI 3.1 & /llms.txt
     │   ├── client-cache.ts            # Cache mémoire client (TTL 15 min) pour bascules 0 ms
     │   ├── pricing.ts                 # $/100g & $/lb, formatPackSizeLabel, inferStandardQuebecUnitInfo, rayons, Halal/Fidélité/Pièges/Score /10
-    │   ├── product-matcher.ts         # ★ NOUVEAU V3.3 : 30+ familles alimentaires, 80+ marques QC, cross-brand vs same-brand, dédup bannières
-    │   ├── statcan-qc.ts              # ★ NOUVEAU V3.3 : API officielle Statistique Canada Table 18-10-0245-01 (Québec) + conversion formats
-    │   ├── search-taxonomy.ts         # 20 vrais logos officiels HD, liens directs magasins, arbre d'affinage (correctif lanières fraîches vs panées)
+    │   ├── product-matcher.ts         # 30+ familles alimentaires, 80+ marques QC, cross-brand vs same-brand, dédup bannières
+    │   ├── statcan-qc.ts              # API officielle Statistique Canada Table 18-10-0245-01 (Québec) + conversion formats
+    │   ├── search-taxonomy.ts         # 20 vrais logos officiels HD, liens directs magasins, arbre d'affinage
     │   ├── storage-guide.ts           # Base culinaire QC (35+ familles) : stockage & congélation (#7)
     │   ├── seasonality-qc.ts          # Calendrier saisonnier 12 mois QC + produits du mois (#8)
     │   ├── barcode-svg.ts             # Générateur pur TS Code 128C/128B & EAN-13 SVG haute netteté (#9)
@@ -84,20 +94,20 @@ circulaireQC/
     │   ├── appearance.ts              # Mode Épuré/Complet, 7 surfaces (dont Brume nordique, Nuit, OLED, Auto), 7 palettes couleurs, dispositions
     │   ├── promos-engine.ts           # Moteur Aubaines 100 % déterministe, filtre anti-faux-prix Costco, label semaine QC
     │   ├── url-nav.ts                 # Persistance URL (?tab=, ?flyer=, ?split=1, ?q=) au rafraîchissement F5 + Précédent/Suivant
-    │   ├── costco.ts                  # Intégration live Costco QC + parseCostcoCaption() (sépare prix fixes vs rabais au poids -5,00 $ / paq.)
-    │   ├── db.ts                      # Implémentation locale node:sqlite (round-robin bannières déterministe)
-    │   ├── storage.ts                 # Façade dual-backend Supabase PostgreSQL -> SQLite (round-robin bannières déterministe)
+    │   ├── costco.ts                  # Intégration live Costco QC + parseCostcoCaption()
+    │   ├── db.ts                      # Implémentation locale node:sqlite (incl. aiAccess)
+    │   ├── storage.ts                 # Façade dual-backend Supabase PostgreSQL -> SQLite (incl. aiAccess)
     │   ├── flipp.ts                   # Client Flipp/Wishabi + enrichFlyerItemsWithDetails() parallèle (cache 30 min)
     │   ├── analytics.ts               # Moteur analyse produit-first : multi-requêtes, enrichissement $/100g, StatCan QC, historique magasin
-    │   └── __tests__/                 # 70 tests unitaires automatisés (`npm test` via tsx --test — 20 suites)
+    │   └── __tests__/                 # 85 tests unitaires automatisés (`npm test` via tsx --test — 23 suites)
     └── components/
-        ├── AppShell.tsx               # Navigation Épuré (4 onglets + Plus ▾) / Complet (7 onglets), barre mobile 5 boutons + feuille Plus, URL F5
+        ├── AppShell.tsx               # Navigation Épuré (4 onglets + Plus ▾ incl. Connexion IA) / Complet, flush immédiat aiAccess, URL F5
         ├── FlyerGrid.tsx              # Accueil 20 vrais logos officiels HD (cartes / dense / liste) + multi-circulaires
         ├── PromosView.tsx             # Onglet « Aubaines » épuré : Podium Top 3, 1 catégorie active, guide « Comment c'est classé », duel bannières
         ├── RecordsStrip.tsx           # Raretés & Records de la semaine (mode Complet)
         ├── TopDealsStrip.tsx          # Vedettes auto-collectées + filtre Halal (mode Complet)
-        ├── FlyerPageCanvas.tsx        # Moteur Ultra-HD TMS natif réutilisable + Encerclage rapide + halos 8/10+ / Halal / recherche
-        ├── FlyerViewer.tsx            # Plein écran cinéma + Encerclage rapide (#1) + filtres (#2) + recherche `/` (#3)
+        ├── FlyerPageCanvas.tsx        # Moteur Ultra-HD TMS natif + zoom pincement uniquement (MacBook Chrome/Safari + tactile) + pan 2 doigts + overscroll-none
+        ├── FlyerViewer.tsx            # Plein écran cinéma + Encerclage rapide (#1) + filtres (#2) + recherche `/` (#3) + indications pavé tactile
         ├── SplitFlyerView.tsx         # Comparaison côte à côte de 2 circulaires Ultra-HD + zoom synchronisé (#4)
         ├── CompareView.tsx            # Grandes images + arbre d'affinage + badges pièges (#5) + widget En saison (#8) + sync ?q=
         ├── PlannerView.tsx            # Planificateur panier, Pack QC Halal, simulateur 1/2 arrêts/Imbattable, cartes fidélité
@@ -109,7 +119,7 @@ circulaireQC/
         ├── BarcodeScannerModal.tsx    # Scanner caméra BarcodeDetector + saisie UPC + preuves caisse
         ├── BudgetView.tsx             # Suivi budget hebdo, cumul économies (circulaires + coupons), historique barres
         ├── FavoritesView.tsx          # Magasins favoris + produits suivis + packs démarrage QC + cache client
-        └── SettingsModal.tsx          # Centre de Réglages complet (5 onglets + sélecteur Mode Épuré vs Complet + Brume nordique)
+        └── SettingsModal.tsx          # Centre de Réglages complet (6 onglets dont « 🤖 Connexion IA (MCP) » avec clé, snippets 1 clic et testeur MCP live)
 ```
 
 ---
@@ -173,16 +183,17 @@ circulaireQC/
 - [x] **V3.0 (`#1`–`#11`)** : Encerclage rapide (`#1`), Filtre 8/10+ & Halal (`#2`), Recherche `/` dans circulaire (`#3`), Split-screen 2 circulaires (`#4`), Détecteur de pièges QC (`#5`), Raretés & Records (`#6`), Stockage & Congélation (`#7`), Calendrier saisonnier QC 12 mois (`#8`), Portefeuille cartes fidélité Code128/EAN13/QR (`#9`), Couponing net (`#10`), Ordre personnalisé des rayons (`#11`).
 - [x] **V3.1 (`04f98c8`)** : Centre de Réglages (`⚙️`), 6 surfaces + 7 palettes + dispositions + backup JSON + persistance cloud `appearance`.
 - [x] **V3.2 (`4238820`)** : 20 vrais logos officiels HD (`public/icons/logos/`), persistance URL au rafraîchissement `F5` (`url-nav.ts`), onglet Grandes Promos.
-- [x] **V3.3 (`032ab81`, `cb698ce` + Lot C)** :
-  - [x] **Interface allégée « ✨ Épuré » par défaut** (`uiMode: "epure" | "complet"` dans `appearance.ts`, `AppShell.tsx`, `SettingsModal.tsx`) : 4 onglets + menu `Plus ▾` sur ordinateur, 5 boutons + feuille `Plus` sur mobile, accueil aéré sans surcharge, nouvelle surface calme **`Brume nordique` (`mist`)**.
-  - [x] **Correctif Costco rabais au poids** (`costco.ts` + garde anti-anciennes-lignes dans `promos-engine.ts` + bannière claire dans `ProductModal.tsx` + logo `/icons/logos/costco.svg`).
-  - [x] **Moteur d'identification produit & comparaison Toutes marques / Même marque** (`product-matcher.ts`, `analytics.ts`, `ProductModal.tsx`) : 30+ familles, 80+ marques QC, dédup `Shoppers Drug Mart`/`Pharmaprix`, exclusion `lait de beurre` & `lanières de poulet frais`, case `[ ] Même marque seulement`.
-  - [x] **Récolte généralisée `$/100g` & `$/100ml`** (`enrichFlyerItemsWithDetails` dans `flipp.ts`, branché dans `analytics.ts`, `/api/search` et `/api/promos`) + classement unitaire automatique et badge `⚠️ Format différent`.
-  - [x] **Historique officiel Statistique Canada Québec (`statcan-qc.ts`, Tableau `18-10-0245-01`) + bascule graphique `🌐 Marché QC` vs `🏪 Chez [Magasin]`** (`analytics.ts`, `ProductModal.tsx`, `PriceChart.tsx`).
-  - [x] **Onglet « Aubaines » 100 % déterministe, équitable et clair** (`storage.ts`, `db.ts`, `promos-engine.ts`, `/api/promos`, `PromosView.tsx`).
-  - [x] **Validation complète** : 70/70 tests unitaires, 0 erreur/warning ESLint, build Next.js 16 OK, audit live API + Google Chrome headless (`0` exception JS, 23/23 logos chargés).
+- [x] **V3.3 (`032ab81`, `cb698ce`, `6528cb0`)** : Interface allégée « Épuré », correctif Costco rabais au poids, moteur `product-matcher.ts` (30+ familles, Toutes marques vs Même marque), enrichissement `$/100g` parallèle, Statistique Canada QC (`18-10-0245-01`) + bascule graphique `🌐 Marché QC` vs `🏪 Chez [Magasin]`, onglet « Aubaines » 100 % déterministe.
+- [x] **V3.4 (Session 12 — Pavé tactile MacBook + Plateforme de Connexion IA complète)** :
+  - [x] **Navigation pavé tactile MacBook & écran tactile (`flyer-gestures.ts`, `FlyerPageCanvas.tsx`, `FlyerViewer.tsx`)** : zoom **strictement sur pincement** (`WheelEvent.ctrlKey`/`metaKey` sur Chrome/Firefox/Edge + événements natifs `gesturestart`/`gesturechange`/`gestureend` sur macOS Safari + pincement 2 doigts tactile), déplacement fluide à **2 doigts** (`deltaX`/`deltaY`) sans jamais zoomer par accident, protection `overscroll-none` (évite le retour arrière accidentel Safari/Chrome sur MacBook), recadrage doux (`clampPanOffset`) et recentrage auto en dézoomant à `100 %`.
+  - [x] **Plateforme complète de Connexion IA (24 outils + 4 ressources MCP)** :
+    - Serveur **MCP Streamable HTTP (JSON-RPC 2.0)** à `/api/mcp` (`initialize`, `tools/list`, `tools/call`, `resources/list`, `resources/read`, CORS `*`).
+    - Passerelle **REST unifiée** `/api/ai/execute` + endpoints nommés `/api/ai/tools/[name]` + schéma **OpenAPI 3.1.0** `/api/ai/openapi.json` + `/llms.txt`.
+    - Sécurité par profil : clé personnelle `cqc_<SYNC>_<32hex>` dans `extras_json.aiAccess` (zéro migration SQL), lookup O(1) par `syncCode`, comparaison `crypto.timingSafeEqual`, bascules `enabled` et `allowWrite` (lecture seule vs accès complet), masquage strict de `apiKey` dans les réponses outils.
+    - Onglet **`🤖 Connexion IA (MCP)`** dans `SettingsModal.tsx` (raccourci dans `Plus ▾` bureau & mobile) : activation 1 clic + flush immédiat Supabase, copie JSON MCP / commande `claude mcp add` / OpenAPI / Prompt universel, et bouton **« Tester la connexion IA »** en direct.
+  - [x] **Validation complète** : 85/85 tests unitaires (`npm test`, 23 suites), 0 erreur/warning ESLint, build Next.js 16 OK, tests E2E live MCP/REST/sécurité et tests E2E Chrome headless (`0` exception JS, pavé tactile + UI Connexion IA vérifiés).
 
-### 📋 Pistes d'amélioration ultérieures (V3.4 / V4 — pour une prochaine IA si souhaité)
+### 📋 Pistes d'amélioration ultérieures (V3.5 / V4 — pour une prochaine IA si souhaité)
 - [ ] **Nettoyage SQL ponctuel dans Supabase** : exécuter le `DELETE` mentionné en §3.4 pour purger définitivement les anciennes lignes Costco `$5` antérieures à V3.3 (déjà filtrées côté code, mais plus propre en base).
 - [ ] **Mise à jour des poids enrichis dans Supabase** : dans `storage.ts` (`recordPriceSnapshotsStore`), envisager un `upsert` mettant à jour `per_100g` / `per_100ml` / `unit_badge` lorsqu'une ligne existante avait `unit_badge IS NULL` et vient d'être enrichie via `/flipp/items/{id}`.
 - [ ] **Élargir encore `product-matcher.ts` et `statcan-qc.ts`** : ajouter d'autres familles fréquentes (céréales, craquelins, boissons gazeuses, charcuteries, riz, légumineuses en conserve, essuie-tout, couches) et mapper les ~55 séries restantes du tableau StatCan `18-10-0245-01`.
@@ -193,9 +204,9 @@ circulaireQC/
 
 ## 5. Pièges connus (À lire absolument avant de coder !)
 1. **`node:sqlite` (Node 22+)** : Utilisé en local / fallback sans compilation native. Sur Vercel sans Supabase, la DB bascule dans `/tmp/circulaireqc.db`.
-2. **React 19 ESLint (`react-hooks/set-state-in-effect`)** : Ne jamais appeler `setState` de façon synchrone dans un `useEffect`. Pour les lectures cache client, lire `getClientCache()` pendant le rendu et incrémenter un compteur `tick` uniquement dans le `.then()` asynchrone.
+2. **React 19 ESLint (`react-hooks/set-state-in-effect` & `react-hooks/refs`)** : Ne jamais appeler `setState` de façon synchrone dans un `useEffect`, ni écrire dans un `.current` de ref pendant le rendu (mettre à jour les refs comme `canvasDimsRef` dans un `useEffect` ou un gestionnaire d'événement).
 3. **Flipp `/flipp/items/{id}`** : Le champ prix s'appelle `current_price` (et non `price`), et le lien direct marchand s'appelle `ttm_url`. L'endpoint `/items/search` omet `description` (où sont les poids `454 g`, `1,36 L`) — toujours utiliser `enrichFlyerItemsWithDetails()` pour les comparaisons et aubaines.
-4. **Tuiles Wishabi (`FlyerPageCanvas.tsx` / `FlyerViewer.tsx`)** : OpenLayers TMS bottom-up. **Ne jamais imbriquer deux CSS `scale()` sous `willChange: "transform"`** : calculer `displayW`/`displayH` aux pixels réels (`res = 1.0`) + `translate3d()` pour le pan.
+4. **Tuiles Wishabi & Pavé tactile MacBook (`FlyerPageCanvas.tsx` / `flyer-gestures.ts`)** : OpenLayers TMS bottom-up. **Ne jamais imbriquer deux CSS `scale()` sous `willChange: "transform"`** : calculer `displayW`/`displayH` aux pixels réels (`res = 1.0`) + `translate3d()` pour le pan. **Ne jamais zoomer sur `wheel` sans `ctrlKey`/`metaKey`** : le glissement à 2 doigts sur MacBook envoie `wheel` avec `ctrlKey: false`, tandis que le pincement envoie `ctrlKey: true` (Chrome/Firefox/Edge) ou `gesturestart`/`gesturechange` (macOS Safari). Toujours conserver `overscroll-none` pour éviter le retour arrière navigateur en glissant à l'horizontale.
 5. **Modaux en mode plein écran** : Toujours utiliser `createPortal(..., document.fullscreenElement ?? document.body)` dans `ProductModal`, `PriceMatchSheet`, `LoyaltyWalletModal` et `SettingsModal`.
 6. **URLs HTTP Wishabi** : Toujours normaliser via `normalizeHttpsUrl()`.
 7. **Supabase `42501 permission denied`** : Nécessite `GRANT ALL ON TABLE ... TO service_role` + `GRANT USAGE, SELECT ON ALL SEQUENCES ... TO service_role` (`supabase/schema.sql`).
@@ -211,6 +222,9 @@ circulaireQC/
 14. **Ordre déterministe dans `/api/promos` et `storage.ts`** : Ne jamais trier la fenêtre de candidats sur `observed_at DESC` (car chaque visite modifie `observed_at` et fait tourner les résultats de façon aléatoire). Utiliser un tri déterministe + équilibrage round-robin par bannière.
 15. **Doublons de bannières bilingues Flipp** : Flipp renvoie parfois `Shoppers Drug Mart` ET `Pharmaprix`, ou `Giant Tiger` ET `Tigre Géant` pour un même code postal québécois. Toujours passer par `canonicalizeQuebecMerchant()` / `merchantCanonicalKey()`.
 16. **Statistique Canada (`statcan-qc.ts`)** : Ne jamais extrapoler un format individuel (`325 ml`) contre un contenant familial StatCan (`2 L`) : garder la garde `ratio >= 0.35 && ratio <= 2.6`.
+17. **Séparation client/serveur pour les clés IA** : `src/lib/ai-key.ts` utilise uniquement Web Crypto (`globalThis.crypto.getRandomValues`) et peut être importé dans les Client Components (`SettingsModal.tsx`), tandis que `src/lib/ai-auth.ts` utilise `node:crypto.timingSafeEqual` + `storage.ts` et reste strictement serveur.
+18. **Ne jamais exposer `aiAccess.apiKey` dans les sorties outils IA** : `sanitizeProfileForAiOutput()` masque toujours la clé secrète ; de plus, les outils IA en lecture seule ne doivent pas muter `updatedAt` afin de ne pas déclencher inutilement le rafraîchissement 6 s de `AppShell.tsx`.
+19. **Flush immédiat sur modification `aiAccess`** : Dans `AppShell.tsx`, `onUpdateAiAccess` annule le timer debounce de 600 ms et envoie immédiatement `PUT /api/profile` afin que le bouton *« Tester la connexion IA »* ou un collage immédiat dans Claude/ChatGPT trouve la clé à jour dans Supabase sans délai.
 
 ---
 
@@ -250,16 +264,18 @@ circulaireQC/
 - 20 vrais logos officiels HD dans `public/icons/logos/`, persistance URL `F5` (`src/lib/url-nav.ts`), onglet Grandes Promos (`/api/promos`, `promos-engine.ts`, `PromosView.tsx`), audit Chrome E2E. Commit `4238820`.
 
 ### 2026-11-30 — Antigravity (Session 11 — V3.3 Refonte Précision Produits, Statistique Canada QC, Costco Rabais, Aubaines Déterministes & Interface Épurée)
-- **Lot A (`032ab81`) — Précision, Costco, `$/100g`, StatCan QC & Graphique Magasin** :
-  - `src/lib/costco.ts` + `costco.test.ts` : `parseCostcoCaption()` distingue les rabais instantanés au poids (`-5,00 $ / paq.`, `price = null`, `isRebateOnly = true`) des prix fixes, corrige le logo officiel `/icons/logos/costco.svg`.
-  - `src/lib/product-matcher.ts` + `product-matcher.test.ts` : 30+ familles alimentaires strictes, 80+ marques QC, comparaison **toutes marques par défaut** + filtrage **`Même marque seulement`**, canonisation `Shoppers Drug Mart → Pharmaprix` / `Giant Tiger → Tigre Géant`, exclusion `lanières de poulet frais` vs panées et `lait de beurre` vs beurre laitier.
-  - `src/lib/flipp.ts` + `src/app/api/search/route.ts` : `enrichFlyerItemsWithDetails()` en parallèle (~143 ms, cache 30 min) + `inferStandardQuebecUnitInfo()` dans `pricing.ts` pour récolter `$/100g` et `$/100ml` sur tous les comparables et recherches.
-  - `src/lib/statcan-qc.ts` + `statcan-qc.test.ts` : intégration officielle **Statistique Canada Tableau 18-10-0245-01** (`geo = 5` Québec, ~50 produits de base, conversion formats `/kg → /lb` et litres, cache 24 h).
-  - `src/lib/analytics.ts`, `src/app/api/analytics/route.ts`, `src/components/ProductModal.tsx`, `src/components/PriceChart.tsx` : case `[ ] Même marque seulement`, classement unitaire auto + badge `⚠️ Format différent`, bascule graphique **`🌐 Marché QC`** vs **`🏪 Chez [Magasin]`** et pastilles de source StatCan / Tarif régulier / CirculaireQC.
-- **Lot B (`cb698ce`) — Aubaines déterministes & Interface allégée « Épuré »** :
-  - `src/lib/storage.ts`, `src/lib/db.ts`, `src/lib/promos-engine.ts`, `src/app/api/promos/route.ts` : tri DB déterministe + équilibrage round-robin bannières, seeding garanti des 7 grandes épiceries QC, cache serveur 15 min, enrichissement `$/100g` du top 16, filtre anti-anciennes-lignes Costco `$5`, test unitaire de déterminisme.
-  - `src/components/PromosView.tsx` : Podium Top 3, 1 catégorie active à la fois, guide dépliable *« Comment c'est classé »*, filtres rapides par bannière.
-  - `src/lib/appearance.ts`, `src/app/globals.css`, `src/components/AppShell.tsx`, `src/components/SettingsModal.tsx` : mode **`Épuré`** par défaut (4 onglets + menu `Plus ▾` sur ordinateur, 5 boutons + feuille `Plus` sur mobile, accueil aéré, surface calme **`Brume nordique`**, bascule 1 clic vers `Complet`).
-- **Lot C — Correctif babeurre + Audit Chrome headless + Passation exhaustive** :
-  - Exclusion `lait de beurre` / `babeurre` / unités `ml` de `dairy_butter` (`product-matcher.ts` + test unitaire).
-  - Validation complète `npm test` (70/70), `npm run lint` (0 erreur), `npm run build` (OK), audit live API + Chrome headless (captures visuelles vérifiées, 0 exception JS) et vérification en production sur `https://circulaire-qc.vercel.app/`.
+- **Lot A (`032ab81`)** : `costco.ts`, `product-matcher.ts`, `flipp.ts` enrichissement `$/100g`, `statcan-qc.ts`, `ProductModal.tsx`, `PriceChart.tsx`.
+- **Lot B (`cb698ce`)** : Aubaines déterministes + Interface allégée « Épuré » + surface `Brume nordique`.
+- **Lot C (`6528cb0`)** : Correctif babeurre, audit Chrome headless, `PASSATION.md` exhaustive.
+
+### 2026-11-30 — Antigravity (Session 12 — V3.4 Navigation Pavé Tactile MacBook (Pinch-Only Zoom) & Plateforme Complète de Connexion IA MCP / OpenAPI)
+- **Pavé tactile MacBook & Tactile (`src/lib/flyer-gestures.ts`, `src/components/FlyerPageCanvas.tsx`, `src/components/FlyerViewer.tsx`)** :
+  - Zoom uniquement sur pincement (`ctrlKey`/`metaKey` sur Chrome/Firefox/Edge + `gesturestart`/`gesturechange`/`gestureend` natif macOS Safari + pincement 2 doigts tactile) ; glissement à 2 doigts sur pavé tactile déplace le circulaire sans jamais zoomer, avec `overscroll-none` (évite le retour arrière MacBook) et `clampPanOffset` sans jamais casser le rendu Ultra-HD sans flou (`res = 1.0`, zéro CSS `scale()`).
+- **Connexion complète pour Intelligences Artificielles** :
+  - `src/lib/types.ts`, `src/lib/storage.ts`, `src/lib/db.ts`, `src/app/api/profile/route.ts` : ajout de `AiAccessConfig` persisté dans `extras_json` (zéro migration SQL).
+  - `src/lib/ai-key.ts` & `src/lib/ai-auth.ts` : clés `cqc_<SYNC>_<32hex>` O(1), comparaison `timingSafeEqual`, permissions granulaires `enabled` / `allowWrite`, support `Authorization: Bearer`, `X-API-Key` et `?apiKey=`.
+  - `src/lib/ai-tools.ts` : **24 outils natifs** couvrant profil/préférences, circulaires/recherche `$/100g`/StatCan/planificateur/code-barres, CRUD complet multi-listes d'épicerie + `bulk_add_to_shopping_list` avec recherche automatique des meilleurs spéciaux QC, favoris magasins/produits/listes personnalisées de magasins, essentiels, budget et portefeuille fidélité + 4 ressources MCP + générateurs OpenAPI 3.1 et `/llms.txt`.
+  - Endpoints : `/api/mcp` (MCP Streamable HTTP JSON-RPC 2.0), `/api/ai/execute`, `/api/ai/tools/[name]`, `/api/ai/openapi.json`, `/llms.txt`.
+  - UI : nouvel onglet **`🤖 Connexion IA (MCP)`** dans `src/components/SettingsModal.tsx` + accès rapide dans `Plus ▾` bureau et mobile (`src/components/AppShell.tsx`) avec flush Cloud immédiat, snippets copiables 1 clic (MCP JSON, Claude Code CLI, OpenAPI/ChatGPT, Prompt universel) et bouton de test MCP en direct.
+- **Tests & Vérifications** : 3 nouvelles suites (`flyer-gestures.test.ts`, `ai-auth.test.ts`, `ai-tools.test.ts`) → **85/85 tests unitaires** réussis, 0 erreur ESLint, build Next.js 16 OK, tests live MCP/REST/sécurité + tests Chrome headless (gestes pavé tactile + UI Connexion IA, 0 exception JS).
+
