@@ -1,0 +1,492 @@
+import { isWithinPriceFence } from "./analytics";
+import {
+  classifyAisle,
+  containsPorkOrAlcohol,
+  detectDietaryTags,
+  detectFlyerTraps,
+  detectLoyaltyReward,
+  detectShrinkflation,
+  estimateQuickDealScore10,
+  formatCAD,
+  parseNormalizedUnit,
+} from "./pricing";
+import { resolveHighResBannerLogo } from "./search-taxonomy";
+import { getProductSeasonality } from "./seasonality-qc";
+import type { RecordHistoryPoint, SnapshotDealRow } from "./db";
+import type { FlyerItem } from "./types";
+
+export type PromoCategoryKey =
+  | "surprises"
+  | "proteines"
+  | "fruits_legumes"
+  | "essentiels"
+  | "fidelite_eclair";
+
+export interface PromoDealItem extends FlyerItem {
+  quickScore10: number;
+  surpriseScore: number;
+  surpriseTag: string;
+  surpriseReason: string;
+  isHistoricalLow: boolean;
+  historicalMin: number | null;
+  historicalMedian: number | null;
+  historicalWeeksCount: number;
+  seasonBadge: string | null;
+  isFlashOffer: boolean;
+}
+
+export interface BannerPromoRank {
+  merchant: string;
+  merchantId: number;
+  merchantLogo: string | null;
+  greatDealCount: number;
+  totalAnalyzed: number;
+  avgScore10: number;
+  bestDiscountPercent: number | null;
+  topDealName: string;
+  topDealPriceDisplay: string;
+}
+
+export interface WeeklyPromosResponse {
+  postalCode: string;
+  halalOnly: boolean;
+  noTrapsOnly: boolean;
+  generatedAt: string;
+  backend: "supabase" | "sqlite";
+  headline: string;
+  stats: {
+    totalAnalyzed: number;
+    greatDealsCount: number;
+    historicalLowsCount: number;
+    maxDiscountPercent: number | null;
+    bannersCount: number;
+  };
+  biggestSurprises: PromoDealItem[];
+  proteinShocks: PromoDealItem[];
+  produceSurprises: PromoDealItem[];
+  pantryDairyHits: PromoDealItem[];
+  loyaltyAndFlash: PromoDealItem[];
+  bannerLeaderboard: BannerPromoRank[];
+}
+
+function extractSaleStoryPercent(saleStory?: string | null): number | null {
+  if (!saleStory) return null;
+  const pctMatch =
+    saleStory.match(/(?:rabais|économisez|economisez|save|jusqu'?[àa]|up to)?\s*(\d{2})\s*%/i) ??
+    saleStory.match(/-\s*(\d{2})\s*%/i);
+  if (pctMatch) {
+    const val = Number(pctMatch[1]);
+    if (val >= 15 && val <= 85) return val;
+  }
+  if (/moiti[ée]\s+prix|half\s+price|50\s*%\s+de\s+rabais/i.test(saleStory)) return 50;
+  return null;
+}
+
+function getDurationDays(validFrom: string | null, validTo: string | null): number | null {
+  if (!validFrom || !validTo) return null;
+  const f = Date.parse(validFrom);
+  const t = Date.parse(validTo);
+  if (Number.isNaN(f) || Number.isNaN(t) || t < f) return null;
+  return Math.max(1, Math.round((t - f) / 86400000));
+}
+
+function isProteinProduct(item: FlyerItem): boolean {
+  if (item.aisle === "Viandes & poissons") return true;
+  const norm = item.name.toLowerCase();
+  return /\b(oeufs?|œufs?|tofu|saumon|crevette|thon|poulet|boeuf|bœuf|dinde|agneau|veau|tilapia|morue|truites?)\b/i.test(
+    norm
+  );
+}
+
+function isPantryDairyEssential(item: FlyerItem): boolean {
+  if (
+    item.aisle === "Produits laitiers & œufs" ||
+    item.aisle === "Garde-manger" ||
+    item.aisle === "Boulangerie" ||
+    item.aisle === "Boissons"
+  ) {
+    return true;
+  }
+  return /\b(beurre|fromage|cheddar|lait|yogourt|cafe|café|huile|pates|pâtes|riz|papier|detergent|détergent|lessive)\b/i.test(
+    item.name
+  );
+}
+
+function hasStrictTrap(item: FlyerItem): boolean {
+  return (item.trapWarnings ?? []).some(
+    (w) => w.type === "multi_buy_required" || w.type === "member_only"
+  );
+}
+
+export function buildWeeklyPromosReport(params: {
+  postalCode: string;
+  halalOnly: boolean;
+  noTrapsOnly?: boolean;
+  backend: "supabase" | "sqlite";
+  activeRows: SnapshotDealRow[];
+  historyByKey: Map<string, RecordHistoryPoint[]>;
+  nowDate?: Date;
+}): WeeklyPromosResponse {
+  const { postalCode, halalOnly, noTrapsOnly = false, backend, activeRows, historyByKey } = params;
+  const now = params.nowDate ?? new Date();
+  const currentMonth = now.getMonth() + 1;
+
+  const deduped: PromoDealItem[] = [];
+  const seenKeys = new Set<string>();
+
+  // Sort cheapest first per merchant+normalized_key so dedup keeps the best price
+  const sortedInput = [...activeRows].sort((a, b) => (a.price ?? 999) - (b.price ?? 999));
+
+  for (const row of sortedInput) {
+    if (!row.price || row.price <= 0) continue;
+    if (halalOnly && containsPorkOrAlcohol(row.product_name)) continue;
+
+    const dedupKey = `${row.merchant_name.toLowerCase()}|${row.normalized_key}`;
+    if (seenKeys.has(dedupKey)) continue;
+    seenKeys.add(dedupKey);
+
+    const parsedUnit = parseNormalizedUnit(
+      row.price,
+      row.product_name,
+      row.sale_story
+    );
+
+    const unitInfo =
+      parsedUnit ??
+      (row.unit_badge
+        ? {
+            quantity: 1,
+            rawUnit: "",
+            per100g: row.per_100g,
+            perLb: row.per_lb,
+            per100ml: row.per_100ml,
+            perUnit: null,
+            displayBadge: row.unit_badge,
+            secondaryBadge: null,
+          }
+        : null);
+
+    const priceDisplay = formatCAD(row.price);
+    const classified = classifyAisle(row.product_name);
+    const aisle = (
+      row.aisle && row.aisle !== "Autres" ? row.aisle : classified
+    ) as FlyerItem["aisle"];
+    const dietaryTags = detectDietaryTags(
+      row.product_name,
+      row.merchant_name,
+      row.brand,
+      row.sale_story
+    );
+    const loyaltyInfo = detectLoyaltyReward(
+      row.price,
+      row.merchant_name,
+      row.product_name,
+      row.sale_story
+    );
+    const shrinkflation = detectShrinkflation(row.product_name, unitInfo);
+    const trapWarnings = detectFlyerTraps({
+      name: row.product_name,
+      saleStory: row.sale_story,
+      price: row.price,
+      validFrom: row.valid_from,
+      validTo: row.valid_to,
+      postPriceText: null,
+    });
+
+    if (noTrapsOnly && trapWarnings.some((w) => w.type === "multi_buy_required" || w.type === "member_only")) {
+      continue;
+    }
+
+    const origDiscount =
+      row.original_price && row.original_price > row.price
+        ? Math.round(((row.original_price - row.price) / row.original_price) * 100)
+        : null;
+    const storyDiscount = extractSaleStoryPercent(row.sale_story);
+    const discountPercent =
+      origDiscount !== null && storyDiscount !== null
+        ? Math.max(origDiscount, storyDiscount)
+        : origDiscount ?? storyDiscount;
+
+    // Historical analysis with ONS anti-outlier fence
+    const rawHistory = historyByKey.get(row.normalized_key) ?? [];
+    const cleanPrices = rawHistory
+      .map((h) => h.price)
+      .filter((p) => p > 0 && isWithinPriceFence(p, row.price))
+      .sort((a, b) => a - b);
+    const distinctWeeks = new Set(
+      rawHistory
+        .filter((h) => h.price > 0 && isWithinPriceFence(h.price, row.price))
+        .map((h) => h.observed_week)
+    ).size;
+
+    const historicalMin = cleanPrices.length >= 2 ? cleanPrices[0] : null;
+    const historicalMedian =
+      cleanPrices.length >= 2 ? cleanPrices[Math.floor(cleanPrices.length / 2)] : null;
+    const isHistoricalLow =
+      distinctWeeks >= 2 && historicalMin !== null && row.price <= historicalMin + 0.01;
+
+    const baseItem: FlyerItem = {
+      id: row.flyer_item_id,
+      flyerId: row.flyer_id,
+      merchant: row.merchant_name,
+      merchantId: row.merchant_id ?? undefined,
+      merchantLogo: resolveHighResBannerLogo(row.merchant_name, null),
+      name: row.product_name,
+      brand: row.brand,
+      description: null,
+      saleStory: row.sale_story,
+      price: row.price,
+      originalPrice: row.original_price,
+      priceDisplay,
+      prePriceText: null,
+      postPriceText: null,
+      cutoutImageUrl: row.cutout_image_url,
+      validFrom: row.valid_from,
+      validTo: row.valid_to,
+      left: 0,
+      right: 100,
+      top: 100,
+      bottom: 0,
+      aisle,
+      normalizedKey: row.normalized_key,
+      unitInfo,
+      discountPercent,
+      dietaryTags,
+      loyaltyInfo,
+      shrinkflation,
+      trapWarnings,
+    };
+
+    const quickScore10 = estimateQuickDealScore10(baseItem);
+    const seasonality = getProductSeasonality(row.product_name, currentMonth);
+    const durationDays = getDurationDays(row.valid_from, row.valid_to);
+    const isFlashOffer =
+      (durationDays !== null && durationDays <= 3) ||
+      trapWarnings.some((w) => w.type === "short_duration");
+
+    // Compute composite Surprise Score (0..100)
+    let surpriseScore = quickScore10 * 8.2;
+    if (isHistoricalLow) surpriseScore += 18;
+    if (discountPercent !== null && discountPercent >= 45) surpriseScore += 16;
+    else if (discountPercent !== null && discountPercent >= 35) surpriseScore += 11;
+    else if (discountPercent !== null && discountPercent >= 25) surpriseScore += 5;
+
+    if (loyaltyInfo && loyaltyInfo.dollarValue >= 1.5) surpriseScore += 8;
+    if (isFlashOffer) surpriseScore += 5;
+    if (seasonality?.status === "peak_season") surpriseScore += 4;
+    if (seasonality?.status === "off_season" && quickScore10 >= 7.8) surpriseScore += 9; // Surprise hors-saison!
+    if (hasStrictTrap(baseItem)) surpriseScore -= 7;
+    if (aisle === "Autres") surpriseScore -= 10;
+
+    surpriseScore = Math.max(0, Math.min(100, Math.round(surpriseScore)));
+
+    // Build human-friendly Quebec French surprise explanation
+    let surpriseTag = `Note ${quickScore10.toFixed(1).replace(".", ",")}/10`;
+    let surpriseReason = "Bon rabais repéré cette semaine";
+
+    if (isHistoricalLow && historicalMedian && historicalMedian > row.price) {
+      const pctUnder = Math.round(((historicalMedian - row.price) / historicalMedian) * 100);
+      surpriseTag = "🏆 Record historique";
+      surpriseReason =
+        pctUnder >= 10
+          ? `Plus bas vu sur ${distinctWeeks} sem. (-${pctUnder} % sous la médiane)`
+          : `Égale son plus bas prix historique (${distinctWeeks} sem.)`;
+    } else if (discountPercent !== null && discountPercent >= 40) {
+      surpriseTag = `🔥 Rabais choc -${discountPercent} %`;
+      surpriseReason =
+        row.original_price && row.original_price > row.price
+          ? `Économie directe de ${formatCAD(row.original_price - row.price)} sur le prix régulier`
+          : `Chute rare de ${discountPercent} % annoncée au circulaire`;
+    } else if (seasonality?.status === "off_season" && quickScore10 >= 7.8) {
+      surpriseTag = "❄️ Surprise hors-saison";
+      surpriseReason = `Habituellement plus cher ce mois-ci au Québec`;
+    } else if (loyaltyInfo && loyaltyInfo.dollarValue >= 1.5 && loyaltyInfo.netPrice !== null) {
+      surpriseTag = `🎁 Net ${formatCAD(loyaltyInfo.netPrice)}`;
+      surpriseReason = `${formatCAD(loyaltyInfo.dollarValue)} remis en points ${loyaltyInfo.programLabel}`;
+    } else if (isFlashOffer && quickScore10 >= 7.4) {
+      surpriseTag = "⚡ Offre éclair";
+      surpriseReason = "Promo courte durée — à saisir avant expiration";
+    } else if (quickScore10 >= 8.2) {
+      surpriseTag = `💎 Prix choc ${quickScore10.toFixed(1).replace(".", ",")}/10`;
+      surpriseReason = unitInfo?.displayBadge
+        ? `Excellent ratio qualité/prix (${unitInfo.displayBadge})`
+        : "Nettement sous le prix habituel au Québec";
+    } else if (discountPercent !== null && discountPercent >= 25) {
+      surpriseTag = `-${discountPercent} %`;
+      surpriseReason = `Rabais solide de ${discountPercent} % cette semaine`;
+    }
+
+    const seasonBadge =
+      seasonality?.status === "peak_season"
+        ? "🌿 En pleine saison QC"
+        : seasonality?.status === "off_season" && quickScore10 >= 7.8
+          ? "❄️ Rare hors-saison"
+          : null;
+
+    deduped.push({
+      ...baseItem,
+      quickScore10,
+      surpriseScore,
+      surpriseTag,
+      surpriseReason,
+      isHistoricalLow,
+      historicalMin,
+      historicalMedian,
+      historicalWeeksCount: distinctWeeks,
+      seasonBadge,
+      isFlashOffer,
+    });
+  }
+
+  // Sort globally by surpriseScore DESC, then quickScore10 DESC, then discountPercent DESC
+  const ranked = [...deduped].sort((a, b) => {
+    if (b.surpriseScore !== a.surpriseScore) return b.surpriseScore - a.surpriseScore;
+    if (b.quickScore10 !== a.quickScore10) return b.quickScore10 - a.quickScore10;
+    return (b.discountPercent ?? 0) - (a.discountPercent ?? 0);
+  });
+
+  // Ensure merchant diversity in Top Surprises (max 4 per banner so one store doesn't hog all 16 spots)
+  const biggestSurprises: PromoDealItem[] = [];
+  const surpriseMerchantCounts = new Map<string, number>();
+  for (const item of ranked) {
+    if (biggestSurprises.length >= 16) break;
+    if (item.quickScore10 < 7.2 && !item.isHistoricalLow && (item.discountPercent ?? 0) < 30) {
+      continue;
+    }
+    const mKey = item.merchant.toLowerCase();
+    const c = surpriseMerchantCounts.get(mKey) ?? 0;
+    if (c >= 4) continue;
+    surpriseMerchantCounts.set(mKey, c + 1);
+    biggestSurprises.push(item);
+  }
+
+  // Fallback if dataset is small
+  if (biggestSurprises.length < 6) {
+    for (const item of ranked) {
+      if (biggestSurprises.length >= 12) break;
+      if (!biggestSurprises.some((x) => x.id === item.id)) {
+        biggestSurprises.push(item);
+      }
+    }
+  }
+
+  const proteinShocks = ranked
+    .filter((i) => isProteinProduct(i))
+    .slice(0, 12);
+
+  const produceSurprises = ranked
+    .filter((i) => i.aisle === "Fruits & légumes")
+    .slice(0, 12);
+
+  const pantryDairyHits = ranked
+    .filter((i) => isPantryDairyEssential(i) && !isProteinProduct(i))
+    .slice(0, 12);
+
+  const loyaltyAndFlash = ranked
+    .filter((i) => Boolean(i.loyaltyInfo && i.loyaltyInfo.dollarValue >= 0.5) || i.isFlashOffer)
+    .slice(0, 12);
+
+  // Banner Leaderboard (Duel des bannières cette semaine)
+  const byMerchant = new Map<
+    string,
+    {
+      merchant: string;
+      merchantId: number;
+      merchantLogo: string | null;
+      items: PromoDealItem[];
+    }
+  >();
+
+  for (const item of ranked) {
+    const key = item.merchant.toLowerCase().trim();
+    const existing = byMerchant.get(key);
+    if (!existing) {
+      byMerchant.set(key, {
+        merchant: item.merchant,
+        merchantId: item.merchantId ?? 0,
+        merchantLogo: item.merchantLogo ?? resolveHighResBannerLogo(item.merchant, null),
+        items: [item],
+      });
+    } else {
+      existing.items.push(item);
+    }
+  }
+
+  const bannerLeaderboard: BannerPromoRank[] = Array.from(byMerchant.values())
+    .map((group) => {
+      const greatDeals = group.items.filter(
+        (i) => i.quickScore10 >= 8.0 || i.isHistoricalLow || (i.discountPercent ?? 0) >= 35
+      );
+      const top = group.items[0];
+      const avgScore10 =
+        Math.round(
+          (group.items.reduce((sum, i) => sum + i.quickScore10, 0) / group.items.length) * 10
+        ) / 10;
+      const discounts = group.items
+        .map((i) => i.discountPercent)
+        .filter((d): d is number => d !== null);
+      const bestDiscountPercent = discounts.length ? Math.max(...discounts) : null;
+
+      return {
+        merchant: group.merchant,
+        merchantId: group.merchantId,
+        merchantLogo: group.merchantLogo,
+        greatDealCount: greatDeals.length,
+        totalAnalyzed: group.items.length,
+        avgScore10,
+        bestDiscountPercent,
+        topDealName: top.name,
+        topDealPriceDisplay: top.priceDisplay,
+      };
+    })
+    .filter((b) => b.totalAnalyzed >= 2)
+    .sort((a, b) => {
+      if (b.greatDealCount !== a.greatDealCount) return b.greatDealCount - a.greatDealCount;
+      if (b.avgScore10 !== a.avgScore10) return b.avgScore10 - a.avgScore10;
+      return b.totalAnalyzed - a.totalAnalyzed;
+    })
+    .slice(0, 10);
+
+  const greatDealsCount = ranked.filter(
+    (i) => i.quickScore10 >= 8.0 || i.isHistoricalLow || (i.discountPercent ?? 0) >= 35
+  ).length;
+  const historicalLowsCount = ranked.filter((i) => i.isHistoricalLow).length;
+  const allDiscounts = ranked
+    .map((i) => i.discountPercent)
+    .filter((d): d is number => d !== null);
+  const maxDiscountPercent = allDiscounts.length ? Math.max(...allDiscounts) : null;
+
+  const leaderNames = bannerLeaderboard
+    .slice(0, 2)
+    .map((b) => b.merchant)
+    .join(" et ");
+
+  const headline =
+    greatDealsCount > 0 && leaderNames
+      ? `${greatDealsCount} vraies aubaines chocs repérées sur ${ranked.length} offres — ${leaderNames} mènent le bal cette semaine.`
+      : ranked.length > 0
+        ? `${ranked.length} offres analysées cette semaine autour de ${postalCode} pour repérer les meilleures surprises.`
+        : `Collecte des circulaires en cours pour le secteur ${postalCode}.`;
+
+  return {
+    postalCode,
+    halalOnly,
+    noTrapsOnly,
+    generatedAt: now.toISOString(),
+    backend,
+    headline,
+    stats: {
+      totalAnalyzed: ranked.length,
+      greatDealsCount,
+      historicalLowsCount,
+      maxDiscountPercent,
+      bannersCount: byMerchant.size,
+    },
+    biggestSurprises,
+    proteinShocks,
+    produceSurprises,
+    pantryDairyHits,
+    loyaltyAndFlash,
+    bannerLeaderboard,
+  };
+}

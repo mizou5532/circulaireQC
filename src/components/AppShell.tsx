@@ -5,6 +5,7 @@ import {
   BookOpen,
   Cloud,
   CreditCard,
+  Flame,
   Heart,
   MapPin,
   PanelRightClose,
@@ -39,6 +40,11 @@ import type {
   ShoppingListItem,
   UserProfileState,
 } from "@/lib/types";
+import {
+  buildNavUrlSearch,
+  parseNavUrlParams,
+  type NavTab,
+} from "@/lib/url-nav";
 import { BarcodeScannerModal } from "./BarcodeScannerModal";
 import { BudgetView } from "./BudgetView";
 import { CompareView } from "./CompareView";
@@ -49,13 +55,12 @@ import { LoyaltyWalletModal } from "./LoyaltyWalletModal";
 import { PlannerView } from "./PlannerView";
 import { PriceMatchSheet, type PriceMatchProofData } from "./PriceMatchSheet";
 import { ProductModal } from "./ProductModal";
+import { PromosView } from "./PromosView";
 import { RecordsStrip } from "./RecordsStrip";
 import { SettingsModal, type SettingsSectionId } from "./SettingsModal";
 import { ShoppingListView, type ItemCouponPatch } from "./ShoppingListView";
 import { SplitFlyerView } from "./SplitFlyerView";
 import { TopDealsStrip } from "./TopDealsStrip";
-
-type NavTab = "circulaires" | "comparer" | "planificateur" | "liste" | "favoris" | "budget";
 
 const STORAGE_KEY = "circulaireqc_profile_v1";
 
@@ -170,11 +175,13 @@ export function AppShell() {
   });
 
   const [selectedFlyer, setSelectedFlyer] = useState<FlyerSummary | null>(null);
+  const [pendingFlyerId, setPendingFlyerId] = useState<number | null>(null);
   const [splitViewActive, setSplitViewActive] = useState(false);
   const [splitLeftFlyer, setSplitLeftFlyer] = useState<FlyerSummary | null>(null);
   const [selectedItem, setSelectedItem] = useState<FlyerItem | null>(null);
   const [priceMatchProof, setPriceMatchProof] = useState<PriceMatchProofData | null>(null);
   const [compareQuery, setCompareQuery] = useState<string>("");
+  const [compareResetNonce, setCompareResetNonce] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SettingsSectionId>("theme");
   const [scannerOpen, setScannerOpen] = useState(false);
@@ -182,6 +189,23 @@ export function AppShell() {
   const [toast, setToast] = useState<string | null>(null);
   const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const profileUpdatedAtRef = useRef<string>(profile.updatedAt);
+  const isPopStateNavRef = useRef(false);
+
+  const effectiveSelectedFlyer = useMemo(() => {
+    if (selectedFlyer) return selectedFlyer;
+    if (pendingFlyerId && !splitViewActive) {
+      return flyers.find((f) => f.id === pendingFlyerId) ?? null;
+    }
+    return null;
+  }, [selectedFlyer, pendingFlyerId, splitViewActive, flyers]);
+
+  const effectiveSplitLeftFlyer = useMemo(() => {
+    if (splitLeftFlyer) return splitLeftFlyer;
+    if (pendingFlyerId && splitViewActive) {
+      return flyers.find((f) => f.id === pendingFlyerId) ?? flyers[0] ?? null;
+    }
+    return selectedFlyer ?? flyers[0] ?? null;
+  }, [splitLeftFlyer, pendingFlyerId, splitViewActive, selectedFlyer, flyers]);
 
   const appearance = useMemo<UserAppearanceSettings>(
     () => normalizeAppearance(profile.appearance),
@@ -191,6 +215,15 @@ export function AppShell() {
   const openSettings = useCallback((section: SettingsSectionId = "theme") => {
     setSettingsSection(section);
     setSettingsOpen(true);
+  }, []);
+
+  const navigateToTab = useCallback((tab: NavTab) => {
+    if (tab !== "circulaires") {
+      setSelectedFlyer(null);
+      setPendingFlyerId(null);
+      setSplitViewActive(false);
+    }
+    setActiveTab(tab);
   }, []);
 
   useEffect(() => {
@@ -219,6 +252,60 @@ export function AppShell() {
     }
   }, [appearance, hydrated]);
 
+  // Synchronize current page/tab/flyer/search to URL so Refresh (F5) stays on the exact page!
+  useEffect(() => {
+    if (!hydrated || typeof window === "undefined") return;
+    const flyerIdForUrl = splitViewActive
+      ? (effectiveSplitLeftFlyer?.id ?? pendingFlyerId)
+      : (effectiveSelectedFlyer?.id ?? pendingFlyerId);
+    const nextSearch = buildNavUrlSearch({
+      tab: activeTab,
+      flyerId: flyerIdForUrl,
+      split: splitViewActive,
+      query: compareQuery,
+    });
+    const currentSearch = window.location.search;
+    if (nextSearch !== currentSearch) {
+      const nextUrl = `${window.location.pathname}${nextSearch}${window.location.hash}`;
+      if (isPopStateNavRef.current) {
+        window.history.replaceState({}, "", nextUrl);
+        isPopStateNavRef.current = false;
+      } else {
+        window.history.pushState({}, "", nextUrl);
+      }
+    } else {
+      isPopStateNavRef.current = false;
+    }
+  }, [
+    hydrated,
+    activeTab,
+    effectiveSelectedFlyer,
+    effectiveSplitLeftFlyer,
+    pendingFlyerId,
+    splitViewActive,
+    compareQuery,
+  ]);
+
+  // Handle browser Back / Forward buttons seamlessly
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onPopState = () => {
+      const nav = parseNavUrlParams(window.location.search);
+      isPopStateNavRef.current = true;
+      setActiveTab(nav.tab);
+      setSplitViewActive(nav.split);
+      setSelectedFlyer(null);
+      setSplitLeftFlyer(null);
+      setPendingFlyerId(nav.flyerId);
+      if (nav.query) {
+        setCompareQuery(nav.query);
+        setCompareResetNonce((n) => n + 1);
+      }
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     setTimeout(() => {
@@ -243,7 +330,7 @@ export function AppShell() {
     [shoppingLists, profile.activeListId]
   );
 
-  // Hydrate profile from localStorage or ?sync= QR link + pull latest cloud state
+  // Hydrate profile from localStorage or ?sync= QR link + restore exact URL page on refresh
   useEffect(() => {
     let cancelled = false;
 
@@ -257,6 +344,11 @@ export function AppShell() {
       } catch {
         // ignore corrupted storage
       }
+
+      const initialUrlNav =
+        typeof window !== "undefined"
+          ? parseNavUrlParams(window.location.search)
+          : parseNavUrlParams("");
 
       const urlSyncCode =
         typeof window !== "undefined"
@@ -295,7 +387,17 @@ export function AppShell() {
         setShowDesktopDrawer(false);
       }
 
-      if (
+      // Priority 1: Explicit URL navigation (?tab=, ?flyer=, ?split=1, ?q=) -> ALWAYS honor on refresh!
+      if (initialUrlNav.hasExplicitNav) {
+        isPopStateNavRef.current = true;
+        setActiveTab(initialUrlNav.tab);
+        if (initialUrlNav.split) setSplitViewActive(true);
+        if (initialUrlNav.flyerId) setPendingFlyerId(initialUrlNav.flyerId);
+        if (initialUrlNav.query) {
+          setCompareQuery(initialUrlNav.query);
+          setCompareResetNonce((n) => n + 1);
+        }
+      } else if (
         typeof window !== "undefined" &&
         window.innerWidth < 768 &&
         (initial.shoppingList.length > 0 || Boolean(urlSyncCode))
@@ -810,7 +912,10 @@ export function AppShell() {
   const showSidePanel =
     showDesktopDrawer &&
     !splitViewActive &&
-    (activeTab === "circulaires" || activeTab === "comparer" || activeTab === "planificateur");
+    (activeTab === "circulaires" ||
+      activeTab === "promos" ||
+      activeTab === "comparer" ||
+      activeTab === "planificateur");
 
   const listHandlers = {
     lists: shoppingLists,
@@ -925,6 +1030,7 @@ export function AppShell() {
             type="button"
             onClick={() => {
               setSelectedFlyer(null);
+              setPendingFlyerId(null);
               setSplitViewActive(false);
               setActiveTab("circulaires");
             }}
@@ -937,20 +1043,21 @@ export function AppShell() {
               className="h-9 w-9 rounded-xl shadow-xs border border-[#114B3C]/15"
             />
             <div className="text-left">
-              <div className="font-extrabold text-base tracking-tight text-[#114B3C] leading-none">
+              <div className="font-extrabold text-base tracking-tight text-[#114B3C] leading-none whitespace-nowrap">
                 Circulaire<span className="text-[#D94E28]">QC</span>
               </div>
-              <div className="text-[10px] font-medium text-[#7F8782] hidden sm:block mt-0.5">
+              <div className="text-[10px] font-medium text-[#7F8782] hidden 2xl:block mt-0.5 whitespace-nowrap">
                 Circulaires & Aubaines du Québec
               </div>
             </div>
           </button>
 
           {/* Desktop Primary Nav Tabs */}
-          <nav className="hidden lg:flex items-center gap-1 rounded-xl bg-[#F7F5F0] p-1 border border-[#E5DFD3]">
+          <nav className="hidden lg:flex items-center gap-0.5 xl:gap-1 rounded-xl bg-[#F7F5F0] p-1 border border-[#E5DFD3] shrink-0">
             {(
               [
                 { id: "circulaires", label: "Circulaires", icon: BookOpen },
+                { id: "promos", label: "Grandes Promos", icon: Flame },
                 { id: "comparer", label: "Comparer", icon: Scale },
                 { id: "planificateur", label: "Planificateur", icon: Sparkles },
                 { id: "liste", label: "Mes Listes", icon: ShoppingBasket },
@@ -963,21 +1070,20 @@ export function AppShell() {
               return (
                 <button
                   key={tab.id}
-                  onClick={() => {
-                    if (tab.id !== "circulaires") {
-                      setSelectedFlyer(null);
-                      setSplitViewActive(false);
-                    }
-                    setActiveTab(tab.id);
-                  }}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                  type="button"
+                  onClick={() => navigateToTab(tab.id)}
+                  className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2 xl:px-2.5 2xl:px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
                     active
                       ? "bg-[#114B3C] text-white shadow-xs"
                       : "text-[#535C57] hover:text-[#181C1A] hover:bg-white/70"
                   }`}
                 >
-                  <Icon className="h-3.5 w-3.5" />
-                  {tab.label}
+                  <Icon
+                    className={`h-3.5 w-3.5 shrink-0 ${
+                      tab.id === "promos" && !active ? "text-[#D94E28]" : ""
+                    }`}
+                  />
+                  <span>{tab.label}</span>
                   {tab.id === "liste" && listMetrics.unchecked > 0 && (
                     <span
                       className={`ml-0.5 rounded-full px-1.5 py-0.2 text-[10px] font-mono ${
@@ -993,15 +1099,15 @@ export function AppShell() {
           </nav>
 
           {/* Right Controls: Loyalty Wallet + Barcode Scanner + Postal Code / Sync + Desktop Drawer Toggle + Settings Icon */}
-          <div className="flex items-center gap-1.5 sm:gap-2">
+          <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
               onClick={() => setWalletOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] px-2.5 py-1.5 text-xs font-bold text-[#181C1A] hover:border-[#114B3C] hover:text-[#114B3C] cursor-pointer"
+              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] px-2.5 py-1.5 text-xs font-bold text-[#181C1A] hover:border-[#114B3C] hover:text-[#114B3C] cursor-pointer"
               title="Portefeuille de cartes de fidélité (code-barres plein écran à la caisse)"
             >
-              <CreditCard className="h-4 w-4 text-[#114B3C]" />
-              <span className="hidden sm:inline">Cartes</span>
+              <CreditCard className="h-4 w-4 text-[#114B3C] shrink-0" />
+              <span className="hidden sm:inline lg:hidden 2xl:inline">Cartes</span>
               {(profile.loyaltyWallet ?? []).length > 0 && (
                 <span className="rounded-full bg-[#114B3C] px-1.5 text-[10px] font-mono text-white">
                   {(profile.loyaltyWallet ?? []).length}
@@ -1012,51 +1118,56 @@ export function AppShell() {
             <button
               type="button"
               onClick={() => setScannerOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] px-2.5 py-1.5 text-xs font-bold text-[#114B3C] hover:border-[#114B3C] cursor-pointer"
+              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] px-2.5 py-1.5 text-xs font-bold text-[#114B3C] hover:border-[#114B3C] cursor-pointer"
               title="Scanner un code-barres (mode En magasin)"
             >
-              <ScanBarcode className="h-4 w-4" />
-              <span className="hidden sm:inline">Scanner</span>
+              <ScanBarcode className="h-4 w-4 shrink-0" />
+              <span className="hidden sm:inline lg:hidden 2xl:inline">Scanner</span>
             </button>
 
             <button
               type="button"
               onClick={() => openSettings("sync")}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] px-2.5 sm:px-3 py-1.5 text-xs font-bold text-[#181C1A] hover:border-[#114B3C] transition cursor-pointer"
+              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] px-2.5 py-1.5 text-xs font-bold text-[#181C1A] hover:border-[#114B3C] transition cursor-pointer"
               title="Code postal, synchro QR téléphone, famille temps réel et Supabase"
             >
-              <MapPin className="h-3.5 w-3.5 text-[#114B3C]" />
+              <MapPin className="h-3.5 w-3.5 text-[#114B3C] shrink-0" />
               <span className="font-mono">{profile.postalCode}</span>
               <span className="hidden sm:inline text-[#CFC6B5]">|</span>
-              <Cloud className="h-3.5 w-3.5 text-[#114B3C] hidden sm:block" />
+              <Cloud className="h-3.5 w-3.5 text-[#114B3C] hidden sm:block shrink-0" />
               {profile.familySyncEnabled && (
                 <span
-                  className="h-2 w-2 rounded-full bg-[#1C9E63] hidden sm:inline-block"
+                  className="h-2 w-2 rounded-full bg-[#1C9E63] hidden sm:inline-block shrink-0"
                   title="Synchro famille temps réel active"
                 />
               )}
             </button>
 
             {(activeTab === "circulaires" ||
+              activeTab === "promos" ||
               activeTab === "comparer" ||
               activeTab === "planificateur") && (
               <button
                 type="button"
                 onClick={() => setShowDesktopDrawer((v) => !v)}
-                className="hidden xl:inline-flex items-center gap-1.5 rounded-xl border border-[#E5DFD3] bg-white px-3 py-1.5 text-xs font-bold text-[#114B3C] hover:bg-[#F3FAF7] cursor-pointer"
+                className="hidden xl:inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl border border-[#E5DFD3] bg-white px-2.5 py-1.5 text-xs font-bold text-[#114B3C] hover:bg-[#F3FAF7] cursor-pointer"
                 title="Afficher/masquer le panneau Mes Listes"
               >
                 {showDesktopDrawer ? (
-                  <PanelRightClose className="h-4 w-4" />
+                  <PanelRightClose className="h-4 w-4 shrink-0" />
                 ) : (
-                  <PanelRightOpen className="h-4 w-4" />
+                  <PanelRightOpen className="h-4 w-4 shrink-0" />
                 )}
-                <span className="inline-flex items-center gap-1.5">
+                <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
                   <span
-                    className="h-2 w-2 rounded-full"
+                    className="h-2 w-2 rounded-full shrink-0"
                     style={{ backgroundColor: activeList.color }}
                   />
-                  {activeList.name.slice(0, 14)} ({listMetrics.unchecked})
+                  <span className="hidden 2xl:inline max-w-[110px] truncate">
+                    {activeList.name}
+                  </span>
+                  <span className="2xl:hidden">Liste</span>
+                  <span>({listMetrics.unchecked})</span>
                 </span>
               </button>
             )}
@@ -1089,22 +1200,25 @@ export function AppShell() {
               (splitViewActive ? (
                 <SplitFlyerView
                   flyers={flyers}
-                  initialLeftFlyer={splitLeftFlyer ?? selectedFlyer ?? flyers[0] ?? null}
+                  initialLeftFlyer={effectiveSplitLeftFlyer}
                   favoriteMerchants={profile.favoriteMerchants}
                   postalCode={profile.postalCode}
                   isInList={isInList}
-                  onClose={() => setSplitViewActive(false)}
+                  onClose={() => {
+                    setSplitViewActive(false);
+                    setPendingFlyerId(null);
+                  }}
                   onSelectItem={(it) => setSelectedItem(it)}
                   onAddToList={(it) => handleAddToList(it)}
                   onRemoveFromListByFlyerItemId={handleRemoveFromListByFlyerItemId}
                 />
-              ) : selectedFlyer ? (
+              ) : effectiveSelectedFlyer ? (
                 <FlyerViewer
-                  key={selectedFlyer.id}
-                  flyer={selectedFlyer}
+                  key={effectiveSelectedFlyer.id}
+                  flyer={effectiveSelectedFlyer}
                   postalCode={profile.postalCode}
                   isFavoriteMerchant={profile.favoriteMerchants.some(
-                    (m) => m.merchantId === selectedFlyer.merchantId
+                    (m) => m.merchantId === effectiveSelectedFlyer.merchantId
                   )}
                   isInList={isInList}
                   defaultViewMode={appearance.defaultFlyerView}
@@ -1112,12 +1226,16 @@ export function AppShell() {
                   defaultShowHotspots={appearance.defaultShowHotspots}
                   defaultFullscreenBackdrop={appearance.defaultFullscreenBackdrop}
                   onToggleFavoriteMerchant={handleToggleFavoriteMerchant}
-                  onClose={() => setSelectedFlyer(null)}
+                  onClose={() => {
+                    setSelectedFlyer(null);
+                    setPendingFlyerId(null);
+                  }}
                   onSelectItem={(it) => setSelectedItem(it)}
                   onAddToList={(it) => handleAddToList(it)}
                   onRemoveFromListByFlyerItemId={handleRemoveFromListByFlyerItemId}
                   onOpenSplitView={(f) => {
                     setSplitLeftFlyer(f);
+                    setPendingFlyerId(f.id);
                     setSplitViewActive(true);
                   }}
                   onOpenShoppingList={() => {
@@ -1125,6 +1243,7 @@ export function AppShell() {
                       setShowDesktopDrawer(true);
                     } else {
                       setSelectedFlyer(null);
+                      setPendingFlyerId(null);
                       setActiveTab("liste");
                     }
                   }}
@@ -1138,15 +1257,21 @@ export function AppShell() {
                     favoriteMerchants={profile.favoriteMerchants}
                     gridStyle={appearance.flyerGridStyle}
                     density={appearance.density}
-                    onOpenFlyer={(f) => setSelectedFlyer(f)}
+                    onOpenFlyer={(f) => {
+                      setSelectedFlyer(f);
+                      setPendingFlyerId(f.id);
+                    }}
                     onToggleFavoriteMerchant={handleToggleFavoriteMerchant}
                     onRefresh={() => loadFlyers(profile.postalCode, true)}
                     onQuickSearch={(q) => {
                       setCompareQuery(q);
+                      setCompareResetNonce((n) => n + 1);
                       setActiveTab("comparer");
                     }}
                     onOpenSplitView={() => {
-                      setSplitLeftFlyer(flyers[0] ?? null);
+                      const first = flyers[0] ?? null;
+                      setSplitLeftFlyer(first);
+                      setPendingFlyerId(first?.id ?? null);
                       setSplitViewActive(true);
                     }}
                   />
@@ -1173,11 +1298,23 @@ export function AppShell() {
                 </div>
               ))}
 
+            {activeTab === "promos" && (
+              <PromosView
+                postalCode={profile.postalCode}
+                defaultHalal={profile.halalPreference}
+                favoriteMerchants={profile.favoriteMerchants}
+                isInList={isInList}
+                onSelectItem={(it) => setSelectedItem(it)}
+                onAddToList={(it) => handleAddToList(it)}
+              />
+            )}
+
             {activeTab === "comparer" && (
               <CompareView
-                key={compareQuery || "default"}
+                key={`cmp-${compareResetNonce}`}
                 postalCode={profile.postalCode}
                 initialQuery={compareQuery}
+                onQueryChange={(q) => setCompareQuery(q)}
                 priceMatchStore={profile.priceMatchStore}
                 loyaltyCards={profile.loyaltyCards}
                 flyers={flyers}
@@ -1272,7 +1409,9 @@ export function AppShell() {
                 favoriteMerchants={profile.favoriteMerchants}
                 favoriteProducts={profile.favoriteProducts}
                 onOpenFlyer={(f) => {
+                  setSplitViewActive(false);
                   setSelectedFlyer(f);
+                  setPendingFlyerId(f.id);
                   setActiveTab("circulaires");
                 }}
                 onToggleFavoriteMerchant={handleToggleFavoriteMerchant}
@@ -1405,11 +1544,12 @@ export function AppShell() {
 
       {/* Mobile Bottom Navigation Bar */}
       <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 border-t border-[#E5DFD3] bg-white/95 backdrop-blur-sm pb-safe">
-        <div className="grid grid-cols-5 px-1 pt-1.5">
+        <div className="grid grid-cols-6 px-0.5 pt-1.5">
           {(
             [
               { id: "liste", label: "Listes", icon: ShoppingBasket },
-              { id: "circulaires", label: "Circulaires", icon: BookOpen },
+              { id: "circulaires", label: "Circul.", icon: BookOpen },
+              { id: "promos", label: "Promos", icon: Flame },
               { id: "comparer", label: "Comparer", icon: Scale },
               { id: "planificateur", label: "Panier", icon: Sparkles },
               { id: "budget", label: "Budget", icon: PiggyBank },
@@ -1420,23 +1560,25 @@ export function AppShell() {
             return (
               <button
                 key={tab.id}
-                onClick={() => {
-                  if (tab.id !== "circulaires") setSelectedFlyer(null);
-                  setActiveTab(tab.id);
-                }}
+                type="button"
+                onClick={() => navigateToTab(tab.id)}
                 className={`relative flex flex-col items-center justify-center gap-0.5 py-1.5 text-[10px] font-bold transition cursor-pointer ${
                   active ? "text-[#114B3C]" : "text-[#7F8782]"
                 }`}
               >
                 <div className="relative">
-                  <Icon className={`h-5 w-5 ${active ? "stroke-[2.5]" : ""}`} />
+                  <Icon
+                    className={`h-5 w-5 ${active ? "stroke-[2.5]" : ""} ${
+                      tab.id === "promos" && !active ? "text-[#D94E28]" : ""
+                    }`}
+                  />
                   {tab.id === "liste" && listMetrics.unchecked > 0 && (
                     <span className="absolute -top-1.5 -right-2.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#D94E28] px-1 font-mono text-[10px] font-extrabold text-white">
                       {listMetrics.unchecked}
                     </span>
                   )}
                 </div>
-                <span>{tab.label}</span>
+                <span className="truncate max-w-full px-0.5">{tab.label}</span>
               </button>
             );
           })}
@@ -1569,6 +1711,8 @@ export function AppShell() {
           if (/^[A-Z]\d[A-Z]\d[A-Z]\d$/.test(clean)) {
             updateProfile((prev) => ({ ...prev, postalCode: clean }));
             setSelectedFlyer(null);
+            setPendingFlyerId(null);
+            setSplitViewActive(false);
             showToast(`Code postal mis à jour : ${clean}`);
           } else {
             showToast("Format invalide (exemple : H2X1Y4)");

@@ -438,6 +438,9 @@ export function LoyaltyWalletModal({
     <div
       className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-[2px] p-0 sm:p-4"
       onClick={handleClose}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Portefeuille de cartes de fidélité QC"
     >
       <div
         className="w-full max-w-xl max-h-[92vh] overflow-y-auto rounded-t-2xl sm:rounded-2xl bg-[#F7F5F0] border border-[#E5DFD3] shadow-2xl"

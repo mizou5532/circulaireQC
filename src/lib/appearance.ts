@@ -21,7 +21,7 @@ export type CornerStyleId = "sharp" | "rounded" | "pill";
 
 export type FontScaleId = "sm" | "md" | "lg";
 
-export type StartTabId = "circulaires" | "comparer" | "planificateur" | "liste";
+export type StartTabId = "circulaires" | "promos" | "comparer" | "planificateur" | "liste";
 
 export type DefaultFlyerViewId = "visual" | "grid";
 
@@ -229,7 +229,13 @@ const VALID_GRID_STYLES = new Set<FlyerGridStyleId>(["cards", "compact", "list"]
 const VALID_DENSITIES = new Set<DensityId>(["comfortable", "standard", "compact"]);
 const VALID_CORNERS = new Set<CornerStyleId>(["sharp", "rounded", "pill"]);
 const VALID_FONT_SCALES = new Set<FontScaleId>(["sm", "md", "lg"]);
-const VALID_START_TABS = new Set<StartTabId>(["circulaires", "comparer", "planificateur", "liste"]);
+const VALID_START_TABS = new Set<StartTabId>([
+  "circulaires",
+  "promos",
+  "comparer",
+  "planificateur",
+  "liste",
+]);
 const VALID_FLYER_VIEWS = new Set<DefaultFlyerViewId>(["visual", "grid"]);
 const VALID_BACKDROPS = new Set<FullscreenBackdropId>(["matched", "black", "white"]);
 

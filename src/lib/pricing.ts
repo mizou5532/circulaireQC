@@ -292,21 +292,21 @@ export function classifyAisle(name: string, description?: string | null): Grocer
     .replace(/[\u0300-\u036f]/g, "");
 
   if (
-    /\b(pomme|banane|fraise|bleuet|framboise|raisin|orange|clementine|citron|avocat|tomate|laitue|salade|carotte|brocoli|chou|concombre|poivron|oignon|ail|patate|pomme de terre|champignon|celeri|epinard|melon|ananas|mangue|poire|peche|courge|zucchini|legume|fruit)\b/.test(
+    /\b(pommes?|bananes?|fraises?|bleuets?|framboises?|mures?|raisins?|oranges?|clementines?|citrons?|limes?|avocats?|tomates?|laitues?|salades?|carottes?|brocolis?|choux?|concombres?|poivrons?|oignons?|ail|patates?|pommes? de terre|champignons?|celeris?|epinards?|melons?|ananas|mangues?|poires?|peches?|courges?|zucchinis?|legumes?|fruits?|raspberries|blackberries|strawberries|blueberries)\b/.test(
       t
     )
   ) {
     return "Fruits & légumes";
   }
   if (
-    /\b(poulet|boeuf|porc|steak|bifteck|hache|bacon|saucisse|jambon|dinde|agneau|veau|saumon|truite|crevette|poisson|thon|morue|tilapia|viande|cotelette|roti|filet|escalope|charcuterie|pepperoni)\b/.test(
+    /\b(poulets?|boeuf|porc|steaks?|biftecks?|hachee?s?|bacon|saucisses?|jambons?|dindes?|agneaux?|veau|saumons?|truites?|crevettes?|poissons?|thon|morue|tilapia|viandes?|cotelettes?|rotis?|filets?|escalopes?|charcuteries?|pepperoni|pilons?|cuisses?|ailes?|poitrines?)\b/.test(
       t
     )
   ) {
     return "Viandes & poissons";
   }
   if (
-    /\b(lait|beurre|fromage|yogourt|creme|oeuf|margarine|cheddar|mozzarella|brie|parmesan|kefir|cottage|ricotta)\b/.test(
+    /\b(lait|beurre|fromages?|yogourts?|cremes?|oeufs?|margarine|cheddar|mozzarella|brie|parmesan|kefir|cottage|ricotta)\b/.test(
       t
     )
   ) {

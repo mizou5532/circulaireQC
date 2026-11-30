@@ -47,6 +47,7 @@ import type {
 interface CompareViewProps {
   postalCode: string;
   initialQuery?: string;
+  onQueryChange?: (query: string) => void;
   priceMatchStore: string;
   loyaltyCards?: LoyaltyProgram[];
   flyers?: FlyerSummary[];
@@ -130,6 +131,7 @@ function tagToneClass(tone: "emerald" | "amber" | "slate" | "blue"): string {
 export function CompareView({
   postalCode,
   initialQuery = "",
+  onQueryChange,
   priceMatchStore,
   loyaltyCards = [],
   flyers = [],
@@ -204,6 +206,7 @@ export function CompareView({
     setInput(trimmed);
     setActiveQuery(trimmed);
     setRefinements({});
+    onQueryChange?.(trimmed);
     // Keep "Mes favoris" or custom preset active across searches! Only reset if it was a single store name
     if (
       storeFilter !== "Tous" &&

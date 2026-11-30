@@ -173,16 +173,16 @@ export function getBannerTheme(merchantName: string): BannerTheme {
   return found ? found.theme : DEFAULT_THEME;
 }
 
-const HD_BANNER_LOGOS: Array<{ match: string[]; src: string }> = [
+export const HD_BANNER_LOGOS: Array<{ match: string[]; src: string }> = [
   { match: ["walmart"], src: "/icons/logos/walmart.svg" },
   { match: ["maxi"], src: "/icons/logos/maxi.svg" },
   { match: ["pharmaprix", "shoppers drug mart"], src: "/icons/logos/pharmaprix.svg" },
-  { match: ["adonis"], src: "/icons/logos/adonis.svg" },
-  { match: ["super c"], src: "/icons/logos/super-c.svg" },
+  { match: ["adonis"], src: "/icons/logos/adonis.png" },
+  { match: ["super c"], src: "/icons/logos/super-c.png" },
   { match: ["iga"], src: "/icons/logos/iga.svg" },
   { match: ["metro"], src: "/icons/logos/metro.svg" },
-  { match: ["provigo"], src: "/icons/logos/provigo.svg" },
-  { match: ["costco"], src: "/icons/costco-logo.svg" },
+  { match: ["provigo"], src: "/icons/logos/provigo.png" },
+  { match: ["costco"], src: "/icons/logos/costco.svg" },
   { match: ["jean coutu"], src: "/icons/logos/jean-coutu.svg" },
   { match: ["tigre geant", "tigre géant", "giant tiger"], src: "/icons/logos/tigre-geant.svg" },
   { match: ["avril"], src: "/icons/logos/avril.svg" },
@@ -190,6 +190,10 @@ const HD_BANNER_LOGOS: Array<{ match: string[]; src: string }> = [
   { match: ["club entrepot", "club entrepôt", "wholesale club"], src: "/icons/logos/club-entrepot.svg" },
   { match: ["brunet"], src: "/icons/logos/brunet.svg" },
   { match: ["familiprix"], src: "/icons/logos/familiprix.svg" },
+  { match: ["mayrand"], src: "/icons/logos/mayrand.png" },
+  { match: ["rachelle bery", "rachelle-bery", "rachelle béry"], src: "/icons/logos/rachelle-bery.svg" },
+  { match: ["richelieu"], src: "/icons/logos/marche-richelieu.svg" },
+  { match: ["t&t", "t & t"], src: "/icons/logos/tnt.svg" },
 ];
 
 /**

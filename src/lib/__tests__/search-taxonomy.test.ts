@@ -1,6 +1,9 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import {
+  HD_BANNER_LOGOS,
   buildRefinementSteps,
   classifyItemAttributes,
   resolveHighResBannerLogo,
@@ -38,12 +41,23 @@ function makeFlyerItem(name: string, extra: Partial<FlyerItem> = {}): FlyerItem 
 }
 
 describe("search-taxonomy.ts — resolveHighResBannerLogo", () => {
-  it("resolves HD local SVGs for major Quebec banners", () => {
+  it("resolves authentic official local logos for major Quebec banners and every file exists on disk", () => {
     assert.equal(resolveHighResBannerLogo("Walmart", "https://blurry.jpg"), "/icons/logos/walmart.svg");
     assert.equal(resolveHighResBannerLogo("Maxi & Cie", "https://blurry.jpg"), "/icons/logos/maxi.svg");
     assert.equal(resolveHighResBannerLogo("Pharmaprix", null), "/icons/logos/pharmaprix.svg");
-    assert.equal(resolveHighResBannerLogo("Marché Adonis", null), "/icons/logos/adonis.svg");
+    assert.equal(resolveHighResBannerLogo("Marché Adonis", null), "/icons/logos/adonis.png");
+    assert.equal(resolveHighResBannerLogo("Super C", null), "/icons/logos/super-c.png");
+    assert.equal(resolveHighResBannerLogo("Provigo", null), "/icons/logos/provigo.png");
+    assert.equal(resolveHighResBannerLogo("Mayrand", null), "/icons/logos/mayrand.png");
+    assert.equal(resolveHighResBannerLogo("T&T Supermarket", null), "/icons/logos/tnt.svg");
     assert.equal(resolveHighResBannerLogo("IGA Extra", null), "/icons/logos/iga.svg");
+
+    for (const entry of HD_BANNER_LOGOS) {
+      const fullPath = path.join(process.cwd(), "public", entry.src.replace(/^\//, ""));
+      assert.ok(fs.existsSync(fullPath), `Missing official logo file on disk: ${entry.src}`);
+      const size = fs.statSync(fullPath).size;
+      assert.ok(size > 1500, `Logo file looks too small / placeholder: ${entry.src} (${size} bytes)`);
+    }
   });
 
   it("does not false-match short banner keys like 'iga' inside unrelated words", () => {

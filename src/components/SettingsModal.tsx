@@ -853,10 +853,11 @@ export function SettingsModal({
                     <div className="text-xs font-extrabold text-[#181C1A]">
                       Onglet ouvert au démarrage (ordinateur)
                     </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
                       {(
                         [
                           { id: "circulaires", label: "Circulaires" },
+                          { id: "promos", label: "Grandes Promos" },
                           { id: "comparer", label: "Comparer" },
                           { id: "planificateur", label: "Planificateur" },
                           { id: "liste", label: "Mes Listes" },

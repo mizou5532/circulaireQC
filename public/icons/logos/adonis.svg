@@ -1,6 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 120" role="img" aria-label="Marché Adonis">
-  <rect width="360" height="120" fill="#0F6A4A" rx="16" />
-  <text x="180" y="36" text-anchor="middle" font-family="Georgia, serif" font-weight="700" font-size="16" letter-spacing="5" fill="#F4C430">MARCHÉ</text>
-  <text x="180" y="84" text-anchor="middle" font-family="Georgia, serif" font-weight="900" font-size="54" letter-spacing="2" fill="#FFFFFF">ADONIS</text>
-  <rect x="75" y="96" width="210" height="4" rx="2" fill="#F4C430" />
-</svg>
