@@ -88,6 +88,8 @@ circulaireQC/
     │   ├── deal-score.ts              # ★ V3.5 : note d'aubaine unifiée fiche ↔ grille ↔ Aubaines (computeUnifiedDealScore)
     │   ├── dedupe.ts                  # ★ V3.5 : dédup articles (bannière canonique+nom+prix+format), circulaires, favoris
     │   ├── flyer-title.ts             # ★ V3.5 : titres Flipp anglais → français (Weekly Flyer → Circulaire de la semaine…)
+    │   ├── item-actions.ts            # ★ V3.5 : règles boutons (sans prix → + Rappel, Imbattable admissible, jamais chez le magasin lui-même)
+    │   ├── alert-matching.ts          # ★ V3.5 : alertes de prix (nettoyage libellé → requête, prix cible, correspondances pertinentes)
     │   ├── flyer-gestures.ts          # ★ NOUVEAU V3.4 : Logique pure pavé tactile MacBook (pincement-seulement zoom, pan 2 doigts, pinch tactile, clamp)
     │   ├── ai-key.ts                  # ★ NOUVEAU V3.4 : Génération/parsing/masquage clé API client+serveur (cqc_<SYNC>_<32hex>)
     │   ├── ai-auth.ts                 # ★ NOUVEAU V3.4 : Authentification serveur timingSafeEqual (Bearer / X-API-Key / ?apiKey) + lecture/écriture
@@ -209,7 +211,7 @@ circulaireQC/
 - [x] **Lot 1 (P0)** ✅ : Crash scanneur « Nutella 725g » (`BarcodeScannerModal.tsx` + `/api/barcode/[code]` + `ErrorBoundary.tsx` + `error.tsx` / `global-error.tsx`), bug `$/lb` vs `/kg` facteur `2,2×` (`pricing.ts`), tri comparateur multi-unités + tri note `/10` (`compare-sort.ts`), garde non alimentaire (`food-guard.ts`) & intention de recherche (`query-relevance.ts`).
 - [x] **Lot 2 (P0)** ✅ : Fiabilité Planificateur (`planner-engine.ts` : intention souple, dimension `$/lb`/`$/100 ml`, enrichissement top 5, unités explicites, `Économie : +X $`, aperçu avant envoi) & note unifiée (`deal-score.ts` dans `analytics.ts`, Podium trié par note `/10`, Duel sur aubaines qualifiées).
 - [x] **Lot 3 (P1)** ✅ : Déduplication (`dedupe.ts` : recherche canonique, grille, `SplitFlyerView`, favoris), refonte `classifyAisle` (priorités + `œ → oe`), « Avec os ? » seulement ≥ 60 % viandes, multipacks bière & zéro `$/100ml` non-food.
-- [ ] **Lot 4 (P1)** : Articles sans prix (« Voir circulaire »), cohérence compteurs/signe économies (`+4,02 $` vert)/Budget multi-listes, bascule Halal ON/OFF + reset + alertes pertinentes + fallback vignettes.
+- [x] **Lot 4 (P1)** ✅ : Articles sans prix (`item-actions.ts`, `+ Rappel`), `formatSavings` `+4,02 $` vert, compteurs `restants/total`, Budget liste active / toutes, Aubaines « Voir tout », Halal ON/OFF + reset + bandeau, alertes pertinentes (`alert-matching.ts`) + vignettes `SafeThumb`.
 - [ ] **Lot 5 (P1)** : Lecteur circulaire responsive bureau (`ResizeObserver`) + préchargement P+1 + recherche mobile (`A1`), Imbattable non autoréférentiel, StatCan fenêtre/cycle honnête/Ritz vs Triscuit, navigation mobile `Favoris` + renommage `Panier → Tournée`, `TopDealsStrip` & `SplitFlyerView` alimentaires, gestionnaire listes de magasins dans `FavoritesView`.
 - [ ] **Lot 6 (P1/P2)** : Espace insécable `\u00A0$` (`formatCAD`), traduction titres Flipp anglais, collures JSX, confirmations destructrices, statut synchro honnête sur profil neuf, `aria-label` & renommage « Expert (Escalier) ».
 - [ ] **Lot 7 (Validation)** : Rejeu E2E complet Chrome Bureau & Mobile + déploiement production.
@@ -251,6 +253,7 @@ circulaireQC/
 26. **Bannières canoniques (V3.5)** : `searchFlyerItems` renvoie désormais `merchant = canonicalizeQuebecMerchant(...)` (« Pharmaprix », « Club Entrepôt »). Toute comparaison de favoris / listes de magasins doit passer par `merchantCanonicalKey()` et non par `merchantId` ou `toLowerCase()`.
 27. **Rayons (V3.5)** : l'ordre de `classifyAisle` est volontaire (non-food → glacé → surgelés → beurre → garde-manger → boissons → laitiers → boulangerie → viandes → fruits & légumes). Ne jamais tester les fruits & légumes en premier ; « the » seul n'est PAS du thé (titres bilingues « … | THE BEST »).
 28. **Unités non alimentaires (V3.5)** : `NON_FOOD_UNIT_GUARD` (dans `pricing.ts`) court-circuite `parseNormalizedUnit` vers `parseCountUnit` ; ajouter ici tout nouvel article non alimentaire qui affiche un faux `$/100 ml`.
+29. **Boutons d'action (V3.5)** : ne jamais recalculer « Imbattable possible ? » avec `merchant.toLowerCase() !== priceMatchStore` — toujours `isPriceMatchEligible()` (`item-actions.ts`) qui gère prix nul, rabais par paquet et bannières canoniques. Les économies s'affichent avec `formatSavings()` (toujours `+`, vert).
 23. **Tri comparateur (V3.5)** : ne jamais trier sur `a.price - b.price` brut ni sur `per100g ?? per100ml ?? perUnit` mélangés — toujours passer par `sortCompareItems()` (`compare-sort.ts`).
 20. **Pièges découverts par l'audit QA du 30 nov. 2026 (à corriger en V3.5 — voir `QA_PLAN_V35.md`)** :
     - `pricing.ts` (`parseNormalizedUnit`) : Flipp envoie `postPriceText = "LB"` sans `/`, ce qui faisait rater la branche `/lb` et tomber sur `/kg` dans `description` (erreur facteur `2,20462×`).
@@ -323,4 +326,9 @@ circulaireQC/
 - `src/lib/dedupe.ts`, `src/lib/flyer-title.ts` (nouveaux) ; `flipp.ts` (bannières canoniques + dédup), `FlyerViewer.tsx` (grille dédupliquée + tris `compare-sort`), `SplitFlyerView.tsx` (libellés datés, dédup, défaut épicerie alimentaire), `AppShell.tsx` + `FavoritesView.tsx` (favoris canoniques), `CompareView.tsx` (clés canoniques).
 - `pricing.ts` : `classifyAisle` réécrit, multipacks, `NON_FOOD_UNIT_GUARD`, `guardBeveragePlausibility`, plages de poids `isEstimated`. `search-taxonomy.ts` : garde 60 % viandes. `product-matcher.ts` / `query-relevance.ts` : coupes de poulet anglaises, intention suffisante en mode strict.
 - Tests `v35-lot3.test.ts` → 149/149, lint 0/0, build OK ; vérif live « beurre » (Revlon, savon karité, St. Ives, guitare Les Paul retirés), « poulet » (Subway, aliments Home Hardware, plumeur retirés), « bière » (0 prix > 15 $/100 ml).
+
+### 2026-11-30 — Claude (Session 14 — V3.5 Lot 4 : Sans prix, compteurs, économies, Halal & alertes)
+- `src/lib/item-actions.ts`, `src/lib/alert-matching.ts` (nouveaux) ; `pricing.ts` (`formatSavings`) ; `promos-engine.ts` (`allGreatDeals`).
+- `CompareView.tsx` (+ Rappel, Prix à vérifier, Halal bascule/reset/bandeau), `ProductModal.tsx` & `BarcodeScannerModal.tsx` (Imbattable admissible seulement), `AppShell.tsx` (garde Imbattable, `allListsMetrics`, label d'alerte), `ShoppingListView.tsx` (`restants/total`, `+X $` vert, Prix à vérifier), `BudgetView.tsx` (portée active/toutes, ventilation, Preuves Imbattable), `PromosView.tsx` (« affichées sur », Voir tout), `FavoritesView.tsx` (alertes pertinentes, `SafeThumb`), `SettingsModal.tsx` (libellé historique).
+- Tests `v35-lot4.test.ts` → 158/158, lint 0/0, build OK.
 

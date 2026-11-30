@@ -32,9 +32,10 @@
 - [x] Tests : `src/lib/__tests__/v35-lot3.test.ts` (28 tests) — `npm test` 149/149, lint 0/0, build OK.
 
 ### Lot 4 — Listes, Compteurs, Signes Économies, Halal & Alertes
-- [ ] `[P1-10]` Articles sans prix : Imbattable désactivé, `+ Rappel` « Prix à vérifier ».
-- [ ] `[P1-11]` Compteurs cohérents, `Économies : +4,02 $` en vert partout, Budget liste active / toutes.
-- [ ] `[P1-12]` Halal ON/OFF au reclic + reset entre recherches + bandeau, alertes pertinentes, fallback vignettes.
+- [x] `[P1-10]` Règles uniques `src/lib/item-actions.ts` (`isUnpricedItem`, `isPriceMatchEligible`, `priceMatchUnavailableReason`, `addToListLabel`) : sans prix ou rabais par paquet → `+ Rappel` (infobulle « Prix à vérifier en magasin ») + pastille grisée « Prix à vérifier » au lieu d'Imbattable (`CompareView`, `ProductModal`, `BarcodeScannerModal`) ; `AppShell.handleAddToList` refuse tout Imbattable non admissible ; dans la liste, « Prix à vérifier » remplace `—` et les boutons Imbattable / Preuve caisse sont masqués.
+- [x] `[P1-11]` `formatSavings()` (`+4,02 $`, vert forêt) dans `ShoppingListView` (ventilation circulaires / coupons en infobulle), `BudgetView` et `PlannerView` ; pastilles de listes `restants/total` avec infobulle ; Budget : bascule **Liste active (nom) / Toutes mes listes**, « Panier en cours (Ma liste principale) », KPI renommé **Preuves Imbattable** (liste + archivées) ; Aubaines : « X affichées sur Y aubaines vérifiées » + bouton **Voir tout** (`allGreatDeals`) ; Réglages → Données : « Bannières dans l'historique ».
+- [x] `[P1-12]` `CompareView` : filtres diététiques ON/OFF au reclic (`aria-pressed`), remis à « Tous » à chaque nouvelle recherche (sauf requête « halal »), bandeau « Filtre 🌙 Halal actif — X sur Y — Effacer ». Alertes : `src/lib/alert-matching.ts` (`parseAlertInput` : « Beurre test QA ≤ 4,99 $ » → requête « beurre » + cible 4,99 $ + libellé conservé ; `selectAlertMatches` : garde + intention + tri par dimension), affichage « Recherche : « … » », vignettes `SafeThumb` avec repli emoji (`onError`).
+- [x] Tests : `src/lib/__tests__/v35-lot4.test.ts` (9 tests) — `npm test` 158/158, lint 0/0, build OK.
 
 ### Lot 5 — Lecteur Circulaire, Fiche Produit & Ergonomie Mobile
 - [ ] `[P1-13]` Lecteur responsive (`ResizeObserver`), zoom conservé, préchargement P+1, repère zones, recherche mobile pleine largeur, `Page X / Y`, bouton `↺ 100 %`.

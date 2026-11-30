@@ -9,7 +9,7 @@ import {
   TrendingUp,
   Wallet,
 } from "lucide-react";
-import { formatCAD } from "@/lib/pricing";
+import { formatCAD, formatSavings } from "@/lib/pricing";
 import type { BudgetEntry } from "@/lib/types";
 
 interface BudgetViewProps {
@@ -19,6 +19,18 @@ interface BudgetViewProps {
   currentListSavings: number;
   currentPriceMatchCount: number;
   currentItemCount: number;
+  /** V3.5 (P1-11) : nom de la liste active affiché dans « Panier en cours (…) ». */
+  activeListName?: string;
+  activeListBreakdown?: { flyerSavings: number; couponSavings: number };
+  allListsSummary?: {
+    listCount: number;
+    total: number;
+    savings: number;
+    couponSavings: number;
+    flyerSavings: number;
+    pmCount: number;
+    itemCount: number;
+  };
   onChangeBudgetTarget: (target: number) => void;
   onArchiveCurrentBasket: () => void;
   onDeleteEntry: (id: string) => void;
@@ -31,11 +43,22 @@ export function BudgetView({
   currentListSavings,
   currentPriceMatchCount,
   currentItemCount,
+  activeListName,
+  activeListBreakdown,
+  allListsSummary,
   onChangeBudgetTarget,
   onArchiveCurrentBasket,
   onDeleteEntry,
 }: BudgetViewProps) {
   const [targetInput, setTargetInput] = useState(String(weeklyBudgetTarget));
+  const [scope, setScope] = useState<"active" | "all">("active");
+  const useAll = scope === "all" && Boolean(allListsSummary) && (allListsSummary?.listCount ?? 0) > 1;
+  const basketTotal = useAll ? allListsSummary!.total : currentListEstimatedTotal;
+  const basketSavings = useAll ? allListsSummary!.savings : currentListSavings;
+  const basketPm = useAll ? allListsSummary!.pmCount : currentPriceMatchCount;
+  const breakdown = useAll
+    ? { flyerSavings: allListsSummary!.flyerSavings, couponSavings: allListsSummary!.couponSavings }
+    : (activeListBreakdown ?? { flyerSavings: currentListSavings, couponSavings: 0 });
 
   const totals = useMemo(() => {
     const spent = budgetHistory.reduce((acc, e) => acc + e.totalSpent, 0);
@@ -53,11 +76,36 @@ export function BudgetView({
 
   const currentPct = Math.min(
     100,
-    Math.round((currentListEstimatedTotal / Math.max(1, weeklyBudgetTarget)) * 100)
+    Math.round((basketTotal / Math.max(1, weeklyBudgetTarget)) * 100)
   );
 
   return (
     <div className="space-y-5">
+      {allListsSummary && allListsSummary.listCount > 1 && (
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <span className="font-semibold text-[#535C57]">Calculer sur :</span>
+          <div className="inline-flex rounded-xl border border-[#E5DFD3] bg-white p-0.5" role="group" aria-label="Portée du budget">
+            {(
+              [
+                { id: "active", label: `Liste active${activeListName ? ` (${activeListName})` : ""}` },
+                { id: "all", label: `Toutes mes listes (${allListsSummary.listCount})` },
+              ] as const
+            ).map((o) => (
+              <button
+                key={o.id}
+                type="button"
+                aria-pressed={scope === o.id}
+                onClick={() => setScope(o.id)}
+                className={`rounded-lg px-2.5 py-1 font-bold transition cursor-pointer ${
+                  scope === o.id ? "bg-[#114B3C] text-white" : "text-[#535C57] hover:bg-[#F3EFE6]"
+                }`}
+              >
+                {o.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       {/* KPI Summary Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
         <div className="qc-card p-4 bg-white">
@@ -65,21 +113,30 @@ export function BudgetView({
             <PiggyBank className="h-4 w-4 text-[#114B3C]" />
             Économies cumulées
           </div>
-          <div className="mt-1.5 font-mono text-2xl font-black text-[#114B3C] tabular-nums">
-            {formatCAD(totals.saved + currentListSavings)}
+          <div className="mt-1.5 font-mono text-2xl font-black text-[#114B3C] tabular-nums whitespace-nowrap">
+            {formatSavings(totals.saved + basketSavings)}
           </div>
           <div className="text-[11px] text-[#7F8782] mt-0.5">
-            Rabais circulaires & Imbattables
+            Panier : circulaires {formatCAD(breakdown.flyerSavings)} · coupons{" "}
+            {formatCAD(breakdown.couponSavings)}
+            {budgetHistory.length > 0 ? ` · archives ${formatCAD(totals.saved)}` : ""}
           </div>
         </div>
 
         <div className="qc-card p-4 bg-white">
           <div className="text-xs font-semibold text-[#535C57] flex items-center gap-1.5">
             <Wallet className="h-4 w-4 text-[#D94E28]" />
-            Panier en cours
+            <span className="truncate">
+              Panier en cours
+              {useAll
+                ? ` (${allListsSummary!.listCount} listes)`
+                : activeListName
+                  ? ` (${activeListName})`
+                  : ""}
+            </span>
           </div>
-          <div className="mt-1.5 font-mono text-2xl font-black text-[#D94E28] tabular-nums">
-            {formatCAD(currentListEstimatedTotal)}
+          <div className="mt-1.5 font-mono text-2xl font-black text-[#D94E28] tabular-nums whitespace-nowrap">
+            {formatCAD(basketTotal)}
           </div>
           <div className="text-[11px] text-[#7F8782] mt-0.5">
             {currentPct} % de ton objectif ({formatCAD(weeklyBudgetTarget)})
@@ -103,12 +160,14 @@ export function BudgetView({
         <div className="qc-card p-4 bg-white">
           <div className="text-xs font-semibold text-[#535C57] flex items-center gap-1.5">
             <ShieldCheck className="h-4 w-4 text-[#114B3C]" />
-            Imbattables utilisés
+            Preuves Imbattable
           </div>
           <div className="mt-1.5 font-mono text-2xl font-black text-[#181C1A] tabular-nums">
-            {totals.pms + currentPriceMatchCount}
+            {totals.pms + basketPm}
           </div>
-          <div className="text-[11px] text-[#7F8782] mt-0.5">Preuves caisse cumulées</div>
+          <div className="text-[11px] text-[#7F8782] mt-0.5">
+            {useAll ? "Toutes mes listes" : "Liste active"} ({basketPm}) + archivées ({totals.pms})
+          </div>
         </div>
       </div>
 
@@ -193,7 +252,7 @@ export function BudgetView({
                       <div className="flex items-center gap-2.5">
                         {entry.totalSavings > 0 && (
                           <span className="rounded-full bg-[#E6F2EE] px-2 py-0.5 font-mono text-[11px] font-bold text-[#114B3C]">
-                            Économisé {formatCAD(entry.totalSavings)}
+                            Économisé {formatSavings(entry.totalSavings)}
                           </span>
                         )}
                         <span className="font-mono font-extrabold text-sm text-[#181C1A] tabular-nums">

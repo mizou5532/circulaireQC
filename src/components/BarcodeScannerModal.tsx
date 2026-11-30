@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { formatCAD } from "@/lib/pricing";
 import type { FlyerItem } from "@/lib/types";
+import { isPriceMatchEligible } from "@/lib/item-actions";
 import { normalizeBarcodeLookupResult, type BarcodeLookupResult } from "@/lib/barcode-lookup";
 import type { PriceMatchProofData } from "./PriceMatchSheet";
 
@@ -341,6 +342,7 @@ export function BarcodeScannerModal({
                         <span className="font-mono text-sm font-extrabold text-[#D94E28]">
                           {offer.price !== null ? formatCAD(offer.price) : offer.priceDisplay}
                         </span>
+                        {isPriceMatchEligible(offer, priceMatchStore) && (
                         <button
                           type="button"
                           onClick={() =>
@@ -361,9 +363,13 @@ export function BarcodeScannerModal({
                         >
                           <ShieldCheck className="h-3.5 w-3.5" />
                         </button>
+                        )}
                         <button
                           type="button"
-                          onClick={() => onAddToList(offer, { isPriceMatch: true })}
+                          onClick={() =>
+                            onAddToList(offer, { isPriceMatch: isPriceMatchEligible(offer, priceMatchStore) })
+                          }
+                          aria-label={`Ajouter ${offer.name} à ma liste`}
                           className="rounded-lg border border-[#E5DFD3] bg-white p-1.5 text-[#181C1A] hover:bg-[#EFEAE0] cursor-pointer"
                           title="Ajouter à ma liste"
                         >

@@ -28,7 +28,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { classifyAisle, formatCAD } from "@/lib/pricing";
+import { classifyAisle, formatCAD, formatSavings } from "@/lib/pricing";
 import { getAisleEmoji } from "@/lib/search-taxonomy";
 import {
   AISLE_ROUTE_PRESETS,
@@ -307,12 +307,15 @@ export function ShoppingListView({
                   style={{ backgroundColor: isActive ? "#FFFFFF" : list.color }}
                 />
                 <span className="max-w-[140px] truncate">{list.name}</span>
+                {/* V3.5 (P1-11) : compteur explicite « restants/total » identique partout */}
                 <span
                   className={`font-mono text-[10px] ${
                     isActive ? "text-white/85" : "text-[#7F8782]"
                   }`}
+                  title={`${remaining} restant${remaining > 1 ? "s" : ""} sur ${list.items.length}`}
+                  aria-label={`${remaining} article${remaining > 1 ? "s" : ""} restant${remaining > 1 ? "s" : ""} sur ${list.items.length}`}
                 >
-                  ({remaining})
+                  {remaining}/{list.items.length}
                 </span>
               </button>
             );
@@ -603,13 +606,16 @@ export function ShoppingListView({
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 {stats.couponSavings > 0 && (
-                  <span className="rounded-full bg-[#E6F2EE] px-2 py-0.5 text-[11px] font-extrabold text-[#114B3C]">
-                    🎟️ -{formatCAD(stats.couponSavings)} coupons
+                  <span className="rounded-full bg-[#E6F2EE] px-2 py-0.5 text-[11px] font-extrabold text-[#114B3C] whitespace-nowrap">
+                    🎟️ {formatSavings(stats.couponSavings)} coupons
                   </span>
                 )}
                 {stats.totalSavings > 0 && (
-                  <span className="font-bold text-[#D94E28]">
-                    Économies totales : -{formatCAD(stats.totalSavings)}
+                  <span
+                    className="font-bold text-[#114B3C] whitespace-nowrap"
+                    title={`Circulaires : ${formatCAD(stats.flyerSavings)} · Coupons : ${formatCAD(stats.couponSavings)}`}
+                  >
+                    Économies : {formatSavings(stats.totalSavings)}
                   </span>
                 )}
               </div>
@@ -980,7 +986,16 @@ export function ShoppingListView({
                               </button>
                             )}
 
-                            {it.merchant !== "Ajout manuel" && (
+                            {it.merchant !== "Ajout manuel" && it.price === null && (
+                              <span
+                                className="inline-flex items-center gap-1 rounded-lg border border-[#ECD5A6] bg-[#FDF4E3] px-2 py-1 text-[11px] font-bold text-[#8F5D0B]"
+                                title="Article sans prix fixe au circulaire : rappel seulement, hors total et hors Imbattable"
+                              >
+                                Prix à vérifier
+                              </span>
+                            )}
+
+                            {it.merchant !== "Ajout manuel" && it.price !== null && (
                               <>
                                 <button
                                   type="button"
@@ -1074,8 +1089,10 @@ export function ShoppingListView({
                                 </div>
                               </>
                             ) : (
-                              <div className="font-mono text-sm sm:text-base font-extrabold text-[#D94E28] tabular-nums">
-                                {it.price !== null ? formatCAD(pricing.lineGross) : "—"}
+                              <div className="font-mono text-sm sm:text-base font-extrabold text-[#D94E28] tabular-nums whitespace-nowrap">
+                                {it.price !== null ? formatCAD(pricing.lineGross) : (
+                                  <span className="font-sans text-[11px] font-bold text-[#8F5D0B]">Prix à vérifier</span>
+                                )}
                               </div>
                             )}
                           </div>

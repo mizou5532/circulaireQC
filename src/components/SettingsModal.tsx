@@ -1964,7 +1964,7 @@ Commence par appeler \`get_profile\` pour connaître ma région, mes listes et m
                       <div className="font-mono text-lg font-extrabold text-[#181C1A]">
                         {dbStats.distinctMerchants}
                       </div>
-                      <div className="text-[10px] text-[#535C57]">Bannières suivies</div>
+                      <div className="text-[10px] text-[#535C57]">Bannières dans l&apos;historique</div>
                     </div>
                     <div className="rounded-xl bg-[#FAF8F4] p-2.5 border border-[#EFEAE0]">
                       <div className="font-mono text-lg font-extrabold text-[#181C1A]">

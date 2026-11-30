@@ -382,10 +382,17 @@ export function PromosView({
       ? list.filter((i) => i.merchant.toLowerCase() === selectedBanner.toLowerCase())
       : list;
 
+  // V3.5 (P1-11) : « Voir tout » affiche TOUTES les aubaines vérifiées (et plus seulement le Top)
+  const [showAllGreat, setShowAllGreat] = useState(false);
   const surprises = useMemo(
-    () => filterByBanner(data?.biggestSurprises ?? []),
+    () =>
+      filterByBanner(
+        showAllGreat && (data?.allGreatDeals?.length ?? 0) > 0
+          ? (data?.allGreatDeals ?? [])
+          : (data?.biggestSurprises ?? [])
+      ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data?.biggestSurprises, selectedBanner]
+    [data?.biggestSurprises, data?.allGreatDeals, selectedBanner, showAllGreat]
   );
   const proteins = useMemo(
     () => filterByBanner(data?.proteinShocks ?? []),
@@ -469,8 +476,8 @@ export function PromosView({
               </span>
               {data && (
                 <span className="text-[11px] font-semibold text-[#535C57]">
-                  {data.stats.greatDealsCount} aubaines vérifiées · {data.stats.bannersCount}{" "}
-                  bannières ({postalCode})
+                  {data.stats.greatDealsCount} aubaines vérifiées sur {data.stats.totalAnalyzed} offres ·{" "}
+                  {data.stats.bannersCount} bannières ({postalCode})
                 </span>
               )}
             </div>
@@ -820,8 +827,22 @@ export function PromosView({
                     </button>
                   )}
                   <span className="rounded-full bg-[#EFEAE0] px-2.5 py-0.5 text-[11px] font-bold text-[#535C57]">
-                    {activeItems.length} offre{activeItems.length > 1 ? "s" : ""}
+                    {aspect === "surprises" && data && !selectedBanner
+                      ? `${activeItems.length} affichée${activeItems.length > 1 ? "s" : ""} sur ${data.stats.greatDealsCount} aubaines vérifiées`
+                      : `${activeItems.length} offre${activeItems.length > 1 ? "s" : ""}`}
                   </span>
+                  {aspect === "surprises" &&
+                    data &&
+                    (data.allGreatDeals?.length ?? 0) > (data.biggestSurprises?.length ?? 0) && (
+                      <button
+                        type="button"
+                        onClick={() => setShowAllGreat((v) => !v)}
+                        aria-pressed={showAllGreat}
+                        className="rounded-full border border-[#114B3C]/30 bg-white px-2.5 py-0.5 text-[11px] font-bold text-[#114B3C] hover:bg-[#F3FAF7] cursor-pointer"
+                      >
+                        {showAllGreat ? "Revenir au Top" : `Voir tout (${data.allGreatDeals?.length ?? 0})`}
+                      </button>
+                    )}
                 </div>
               </div>
 

@@ -18,6 +18,16 @@ export function formatCAD(value: number | null | undefined): string {
   return `${value.toFixed(2).replace(".", ",")} $`;
 }
 
+/**
+ * V3.5 (P1-11) — Signe d'économies unique partout : toujours POSITIF avec « + » (affiché en vert forêt),
+ * jamais « -4,02 $ » en rouge pour une économie.
+ */
+export function formatSavings(value: number | null | undefined): string {
+  if (value === null || value === undefined || Number.isNaN(value)) return "—";
+  const abs = Math.abs(value);
+  return abs < 0.005 ? formatCAD(0) : `+${formatCAD(abs)}`;
+}
+
 export function normalizeHttpsUrl(url: string | null | undefined): string | null {
   if (!url) return null;
   const trimmed = url.trim();

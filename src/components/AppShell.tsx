@@ -55,6 +55,7 @@ import {
 import { BarcodeScannerModal } from "./BarcodeScannerModal";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { dedupeFavoriteMerchants } from "@/lib/dedupe";
+import { isPriceMatchEligible, isUnpricedItem } from "@/lib/item-actions";
 import { merchantCanonicalKey } from "@/lib/product-matcher";
 import { BudgetView } from "./BudgetView";
 import { CompareView } from "./CompareView";
@@ -795,7 +796,13 @@ export function AppShell() {
   });
 
   const handleAddToList = useCallback(
-    (item: FlyerItem, options?: { isPriceMatch?: boolean }) => {
+    (item: FlyerItem, rawOptions?: { isPriceMatch?: boolean }) => {
+      // V3.5 (P1-10) : jamais d'Imbattable sans prix fixe ni chez le magasin Imbattable lui-même
+      const unpriced = isUnpricedItem(item);
+      const options = {
+        ...rawOptions,
+        isPriceMatch: Boolean(rawOptions?.isPriceMatch) && isPriceMatchEligible(item, profile.priceMatchStore),
+      };
       updateActiveListItems((items, prev) => {
         const existing = items.find((i) => i.flyerItemId === item.id);
         if (existing) {
@@ -815,12 +822,14 @@ export function AppShell() {
         ];
       });
       showToast(
-        options?.isPriceMatch
-          ? `Imbattable ajouté à « ${activeList.name} »`
-          : `Ajouté à « ${activeList.name} »`
+        unpriced
+          ? `Rappel ajouté à « ${activeList.name} » — prix à vérifier en magasin`
+          : options.isPriceMatch
+            ? `Imbattable ajouté à « ${activeList.name} »`
+            : `Ajouté à « ${activeList.name} »`
       );
     },
-    [updateActiveListItems, activeList.name, showToast]
+    [updateActiveListItems, activeList.name, showToast, profile.priceMatchStore]
   );
 
   const handleRemoveFromListByFlyerItemId = useCallback(
@@ -929,6 +938,21 @@ export function AppShell() {
       pmCount: m.priceMatchCount,
     };
   }, [activeList.items]);
+
+  // V3.5 (P1-11) : vue Budget « Toutes mes listes visibles » en plus de la liste active
+  const allListsMetrics = useMemo(() => {
+    const visible = (profile.shoppingLists ?? []).filter((l) => !l.hidden);
+    const m = computeListMetrics(visible.flatMap((l) => l.items));
+    return {
+      listCount: visible.length,
+      total: m.netTotal,
+      savings: m.totalSavings,
+      couponSavings: m.couponSavings,
+      flyerSavings: m.flyerSavings,
+      pmCount: m.priceMatchCount,
+      itemCount: visible.reduce((acc, l) => acc + l.items.length, 0),
+    };
+  }, [profile.shoppingLists]);
 
   const handleArchiveCurrentBasket = useCallback(() => {
     if (!activeList.items.length) return;
@@ -1717,14 +1741,14 @@ export function AppShell() {
                     ),
                   }))
                 }
-                onAddFavoriteProduct={(query, targetPrice) =>
+                onAddFavoriteProduct={(query, targetPrice, label) =>
                   updateProfile((prev) => ({
                     ...prev,
                     favoriteProducts: [
                       {
                         id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
                         query,
-                        label: query,
+                        label: label || query,
                         targetPrice,
                         preferredUnit: "item",
                         createdAt: new Date().toISOString(),
@@ -1807,6 +1831,12 @@ export function AppShell() {
                 currentListSavings={listMetrics.savings}
                 currentPriceMatchCount={listMetrics.pmCount}
                 currentItemCount={activeList.items.length}
+                activeListName={activeList.name}
+                activeListBreakdown={{
+                  flyerSavings: Math.max(0, listMetrics.savings - listMetrics.couponSavings),
+                  couponSavings: listMetrics.couponSavings,
+                }}
+                allListsSummary={allListsMetrics}
                 onChangeBudgetTarget={(target) => {
                   updateProfile((prev) => ({ ...prev, weeklyBudgetTarget: target }));
                   showToast(`Objectif budget : ${formatCAD(target)} / sem.`);

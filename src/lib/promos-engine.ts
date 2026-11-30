@@ -72,6 +72,8 @@ export interface WeeklyPromosResponse {
   pantryDairyHits: PromoDealItem[];
   loyaltyAndFlash: PromoDealItem[];
   bannerLeaderboard: BannerPromoRank[];
+  /** V3.5 (P1-11) : toutes les aubaines vérifiées (8/10+, records, ≥ 35 %) pour le bouton « Voir tout ». */
+  allGreatDeals?: PromoDealItem[];
 }
 
 const CORE_QUEBEC_SUPERMARKETS = new Set([
@@ -502,9 +504,10 @@ export function buildWeeklyPromosReport(params: {
     })
     .slice(0, 10);
 
-  const greatDealsCount = ranked.filter(
+  const allGreatDeals = ranked.filter(
     (i) => i.quickScore10 >= 8.0 || i.isHistoricalLow || (i.discountPercent ?? 0) >= 35
-  ).length;
+  );
+  const greatDealsCount = allGreatDeals.length;
   const historicalLowsCount = ranked.filter((i) => i.isHistoricalLow).length;
   const allDiscounts = ranked
     .map((i) => i.discountPercent)
@@ -552,5 +555,6 @@ export function buildWeeklyPromosReport(params: {
     pantryDairyHits,
     loyaltyAndFlash,
     bannerLeaderboard,
+    allGreatDeals: allGreatDeals.slice(0, 80),
   };
 }

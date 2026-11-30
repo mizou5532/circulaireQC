@@ -36,6 +36,7 @@ import {
 import { getMonthlyQcHighlights } from "@/lib/seasonality-qc";
 import { isStrictlyRelevantToQuery, passesFoodGuard } from "@/lib/query-relevance";
 import { merchantCanonicalKey } from "@/lib/product-matcher";
+import { addToListLabel, isPriceMatchEligible, isUnpricedItem } from "@/lib/item-actions";
 import {
   COMPARE_SORT_OPTIONS,
   hasMixedPricingBases,
@@ -214,6 +215,9 @@ export function CompareView({
     setActiveQuery(trimmed);
     setRefinements({});
     onQueryChange?.(trimmed);
+    // V3.5 (P1-12) : un filtre diététique ne survit plus silencieusement à une nouvelle recherche
+    // (sauf si la requête elle-même demande « halal »).
+    setDietaryFilter(/\bhalal\b/i.test(trimmed) ? "halal" : "all");
     // Keep "Mes favoris" or custom preset active across searches! Only reset if it was a single store name
     if (
       storeFilter !== "Tous" &&
@@ -770,7 +774,9 @@ export function CompareView({
               <button
                 key={df.id}
                 type="button"
-                onClick={() => setDietaryFilter(df.id)}
+                // V3.5 (P1-12) : bascule ON/OFF au reclic (cohérent avec Aubaines)
+                onClick={() => setDietaryFilter((curr) => (curr === df.id || df.id === "all" ? "all" : df.id))}
+                aria-pressed={dietaryFilter === df.id}
                 className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-bold transition cursor-pointer ${
                   dietaryFilter === df.id
                     ? "bg-[#114B3C] text-white"
@@ -971,6 +977,27 @@ export function CompareView({
         )}
       </div>
 
+      {/* V3.5 (P1-12) : bandeau explicite quand un filtre diététique masque des résultats */}
+      {!loading && dietaryFilter !== "all" && rawItems.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#114B3C]/25 bg-[#F3FAF7] px-3 py-2 text-xs text-[#114B3C]">
+          <span className="font-bold">
+            Filtre {DIETARY_FILTERS.find((d) => d.id === dietaryFilter)?.emoji}{" "}
+            {DIETARY_FILTERS.find((d) => d.id === dietaryFilter)?.label} actif
+          </span>
+          <span className="text-[#535C57]">
+            — {baseFilteredItems.length} résultat{baseFilteredItems.length > 1 ? "s" : ""} affiché
+            {baseFilteredItems.length > 1 ? "s" : ""} sur {rawItems.length}
+          </span>
+          <button
+            type="button"
+            onClick={() => setDietaryFilter("all")}
+            className="rounded-lg bg-white px-2 py-0.5 font-bold text-[#D94E28] border border-[#E5DFD3] hover:bg-[#FCECE7] cursor-pointer"
+          >
+            Effacer
+          </button>
+        </div>
+      )}
+
       {/* V3.5 (P0-2) : formats mélangés (vendu au poids vs emballage) → aide au tri unitaire */}
       {!loading && sortBy === "price" && mixedPricingBases && sortedItems.length > 1 && (
         <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#E8D9B5] bg-[#FBF5E6] px-3 py-2 text-xs text-[#6B4E12]">
@@ -1024,7 +1051,9 @@ export function CompareView({
           {sortedItems.map((it, idx) => {
             const added = isInList(it.id);
             const isBest = idx === 0 && it.price !== null;
-            const canPriceMatch = it.merchant.toLowerCase() !== priceMatchStore.toLowerCase();
+            // V3.5 (P1-10) : jamais d'Imbattable sans prix ni chez le magasin Imbattable lui-même
+            const canPriceMatch = isPriceMatchEligible(it, priceMatchStore);
+            const unpriced = isUnpricedItem(it);
             const hasActiveLoyalty =
               it.loyaltyInfo && loyaltyCards.includes(it.loyaltyInfo.program);
             const cls = classifyItemAttributes(it);
@@ -1175,6 +1204,7 @@ export function CompareView({
                         e.stopPropagation();
                         onAddToList(it);
                       }}
+                      title={unpriced ? "Prix à vérifier en magasin : ajouté comme rappel (hors total)" : undefined}
                       className={`flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-extrabold transition cursor-pointer ${
                         added
                           ? "bg-[#E6F2EE] text-[#114B3C]"
@@ -1182,9 +1212,19 @@ export function CompareView({
                       }`}
                     >
                       {added ? <Check className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
-                      {added ? "Dans ma liste" : "Ajouter"}
+                      {addToListLabel(it, added)}
                     </button>
 
+                    {unpriced && (
+                      <span
+                        className="inline-flex items-center gap-1 rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] px-2.5 py-2 text-[11px] font-bold text-[#7F8782] cursor-not-allowed"
+                        title="Prix requis pour une preuve Imbattable"
+                        aria-disabled="true"
+                      >
+                        <ShieldCheck className="h-3.5 w-3.5" />
+                        Prix à vérifier
+                      </span>
+                    )}
                     {canPriceMatch && (
                       <button
                         type="button"
@@ -1223,7 +1263,9 @@ export function CompareView({
           {sortedItems.map((it, idx) => {
             const added = isInList(it.id);
             const isBest = idx === 0 && it.price !== null;
-            const canPriceMatch = it.merchant.toLowerCase() !== priceMatchStore.toLowerCase();
+            // V3.5 (P1-10) : jamais d'Imbattable sans prix ni chez le magasin Imbattable lui-même
+            const canPriceMatch = isPriceMatchEligible(it, priceMatchStore);
+            const unpriced = isUnpricedItem(it);
             const cls = classifyItemAttributes(it);
             const traps = it.trapWarnings ?? detectFlyerTraps(it);
 
@@ -1333,11 +1375,12 @@ export function CompareView({
                         e.stopPropagation();
                         onAddToList(it);
                       }}
+                      title={unpriced ? "Prix à vérifier en magasin : ajouté comme rappel (hors total)" : undefined}
                       className={`rounded-lg px-3 py-1.5 text-xs font-bold cursor-pointer ${
                         added ? "bg-[#E6F2EE] text-[#114B3C]" : "bg-[#114B3C] text-white"
                       }`}
                     >
-                      {added ? "Ajouté ✓" : "+ Liste"}
+                      {addToListLabel(it, added, true)}
                     </button>
                   </div>
                 </div>

@@ -1,5 +1,6 @@
 "use client";
 
+import { isPriceMatchEligible, isUnpricedItem, priceMatchUnavailableReason } from "@/lib/item-actions";
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -597,6 +598,7 @@ export function ProductModal({
                 </div>
               </div>
               <div className="flex items-center gap-2 shrink-0">
+                {isPriceMatchEligible(cheapestOffer, priceMatchStore) && (
                 <button
                   type="button"
                   onClick={() =>
@@ -617,12 +619,12 @@ export function ProductModal({
                   <ShieldCheck className="h-3.5 w-3.5" />
                   Preuve Imbattable
                 </button>
+                )}
                 <button
                   type="button"
                   onClick={() =>
                     onAddComparableToList(cheapestOffer, {
-                      isPriceMatch:
-                        cheapestOffer.merchant.toLowerCase() !== priceMatchStore.toLowerCase(),
+                      isPriceMatch: isPriceMatchEligible(cheapestOffer, priceMatchStore),
                     })
                   }
                   className="inline-flex items-center gap-1 rounded-xl bg-[#114B3C] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#0C392D] cursor-pointer"
@@ -800,29 +802,40 @@ export function ProductModal({
                     }`}
                   >
                     {added ? <Check className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
-                    {added ? "Dans ma liste" : "Ajouter à ma liste"}
+                    {added ? "Dans ma liste" : isUnpricedItem(item) ? "+ Rappel (prix à vérifier)" : "Ajouter à ma liste"}
                   </button>
 
+                  {/* V3.5 (P1-15) : jamais « Preuve Imbattable chez Maxi » pour un article déjà chez Maxi */}
+                  {priceMatchUnavailableReason(item, priceMatchStore) ? (
+                    <span
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] px-3.5 py-2.5 text-xs font-semibold text-[#535C57]"
+                      title={priceMatchUnavailableReason(item, priceMatchStore) ?? undefined}
+                    >
+                      <ShieldCheck className="h-4 w-4 text-[#7F8782]" />
+                      {priceMatchUnavailableReason(item, priceMatchStore)}
+                    </span>
+                  ) : (
                   <button
-                    onClick={() =>
-                      onOpenPriceMatch({
-                        name: item.name,
-                        merchant: item.merchant,
-                        price: item.price,
-                        priceDisplay: item.priceDisplay,
-                        cutoutImageUrl: item.cutoutImageUrl,
-                        validFrom: item.validFrom,
-                        validTo: item.validTo,
-                        saleStory: item.saleStory,
-                        unitBadge: effectiveItemUnit?.displayBadge ?? null,
-                      })
-                    }
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#E5DFD3] bg-white px-3.5 py-2.5 text-sm font-semibold text-[#181C1A] hover:bg-[#F7F5F0] cursor-pointer"
-                    title={`Afficher la preuve plein écran pour Imbattable chez ${priceMatchStore}`}
-                  >
-                    <ShieldCheck className="h-4 w-4 text-[#114B3C]" />
-                    Imbattable
-                  </button>
+                      onClick={() =>
+                        onOpenPriceMatch({
+                          name: item.name,
+                          merchant: item.merchant,
+                          price: item.price,
+                          priceDisplay: item.priceDisplay,
+                          cutoutImageUrl: item.cutoutImageUrl,
+                          validFrom: item.validFrom,
+                          validTo: item.validTo,
+                          saleStory: item.saleStory,
+                          unitBadge: effectiveItemUnit?.displayBadge ?? null,
+                        })
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-[#E5DFD3] bg-white px-3.5 py-2.5 text-sm font-semibold text-[#181C1A] hover:bg-[#F7F5F0] cursor-pointer"
+                      title={`Afficher la preuve plein écran pour Imbattable chez ${priceMatchStore}`}
+                    >
+                      <ShieldCheck className="h-4 w-4 text-[#114B3C]" />
+                      Imbattable
+                    </button>
+                  )}
 
                   {storeLink && (
                     <a
@@ -1149,6 +1162,7 @@ export function ProductModal({
                           );
                         })()}
 
+                        {isPriceMatchEligible(offer, priceMatchStore) && (
                         <button
                           type="button"
                           onClick={() =>
@@ -1169,6 +1183,7 @@ export function ProductModal({
                         >
                           <ShieldCheck className="h-4 w-4" />
                         </button>
+                        )}
 
                         <button
                           type="button"

@@ -1,5 +1,6 @@
 "use client";
 
+import { parseAlertInput, selectAlertMatches } from "@/lib/alert-matching";
 import { dedupeFavoriteMerchants } from "@/lib/dedupe";
 import { merchantCanonicalKey } from "@/lib/product-matcher";
 import { useEffect, useMemo, useState } from "react";
@@ -18,7 +19,7 @@ import {
   X,
 } from "lucide-react";
 import { getClientCache, setClientCache } from "@/lib/client-cache";
-import { formatCAD } from "@/lib/pricing";
+import { formatCAD, normalizeSearchText } from "@/lib/pricing";
 import {
   getBannerTheme,
   getFoodEmoji,
@@ -34,7 +35,7 @@ interface FavoritesViewProps {
   onOpenFlyer: (flyer: FlyerSummary) => void;
   onRemoveFavoriteMerchant: (merchantId: number) => void;
   onToggleFavoriteMerchant?: (flyer: FlyerSummary) => void;
-  onAddFavoriteProduct: (query: string, targetPrice: number | null) => void;
+  onAddFavoriteProduct: (query: string, targetPrice: number | null, label?: string) => void;
   onRemoveFavoriteProduct: (id: string) => void;
   onAddStarterStores: () => void;
   onAddStarterProducts: () => void;
@@ -56,6 +57,31 @@ const HALAL_QUICK_ALERTS: Array<{ query: string; target: number; emoji: string }
   { query: "Œufs", target: 3.49, emoji: "🥚" },
   { query: "Fraises", target: 2.99, emoji: "🍓" },
 ];
+
+/** V3.5 (P1-12) : vignette avec repli emoji si le CDN Flipp échoue (fini les carrés blancs). */
+function SafeThumb({ src, alt, fallback }: { src: string | null | undefined; alt: string; fallback: string }) {
+  const [failed, setFailed] = useState(false);
+  if (!src || failed) {
+    return (
+      <div
+        className="h-12 w-12 rounded-lg bg-[#FAF8F4] flex items-center justify-center text-lg shrink-0 border border-[#EFEAE0]"
+        aria-hidden
+      >
+        {fallback}
+      </div>
+    );
+  }
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={src}
+      alt={alt}
+      loading="lazy"
+      onError={() => setFailed(true)}
+      className="h-12 w-12 rounded-lg object-contain bg-[#FAF8F4] p-1 border border-[#EFEAE0] shrink-0"
+    />
+  );
+}
 
 export function FavoritesView({
   postalCode,
@@ -79,7 +105,7 @@ export function FavoritesView({
     merchantLogo: string | null;
     flyers: FlyerSummary[];
   } | null>(null);
-  const favSignature = `favs:${postalCode}:${favoriteProducts.map((f) => f.id).join(",")}`;
+  const favSignature = `favs:v35:${postalCode}:${favoriteProducts.map((f) => f.id).join(",")}`;
   const [cacheTick, setCacheTick] = useState(0);
 
   void cacheTick;
@@ -99,11 +125,8 @@ export function FavoritesView({
         const searchKey = `search:v2:${fav.query.trim().toLowerCase()}:${postalCode}`;
         const existing = getClientCache<FlyerItem[]>(searchKey);
         if (existing) {
-          const sorted = existing
-            .filter((i) => i.price !== null)
-            .sort((a, b) => (a.price ?? 999) - (b.price ?? 999))
-            .slice(0, 3);
-          return [fav.id, sorted] as const;
+          // V3.5 (P1-12) : correspondances filtrées par garde alimentaire + intention de famille
+          return [fav.id, selectAlertMatches(existing, fav.query)] as const;
         }
         try {
           const r = await fetch(
@@ -114,11 +137,7 @@ export function FavoritesView({
           const data = (await r.json()) as { items?: FlyerItem[] };
           const all = data.items ?? [];
           setClientCache(searchKey, all);
-          const sorted = all
-            .filter((i) => i.price !== null)
-            .sort((a, b) => (a.price ?? 999) - (b.price ?? 999))
-            .slice(0, 3);
-          return [fav.id, sorted] as const;
+          return [fav.id, selectAlertMatches(all, fav.query)] as const;
         } catch {
           return [fav.id, []] as const;
         }
@@ -409,11 +428,9 @@ export function FavoritesView({
             onSubmit={(e) => {
               e.preventDefault();
               if (!newQuery.trim()) return;
-              const parsed = Number.parseFloat(newTarget.replace(",", "."));
-              onAddFavoriteProduct(
-                newQuery.trim(),
-                Number.isFinite(parsed) && parsed > 0 ? parsed : null
-              );
+              // V3.5 (P1-12) : libellé personnel ≠ requête Flipp (« Beurre test QA ≤ 4,99 $ » → « beurre »)
+              const parsed = parseAlertInput(newQuery, newTarget);
+              onAddFavoriteProduct(parsed.query, parsed.targetPrice, parsed.label);
               setNewQuery("");
               setNewTarget("");
             }}
@@ -506,6 +523,11 @@ export function FavoritesView({
                         <span className="font-extrabold text-sm sm:text-base text-[#181C1A]">
                           {fav.label}
                         </span>
+                        {normalizeSearchText(fav.label) !== normalizeSearchText(fav.query) && (
+                          <span className="text-[11px] text-[#7F8782]">
+                            Recherche : « {fav.query} »
+                          </span>
+                        )}
                         {fav.targetPrice && (
                           <span className="rounded-full bg-white border border-[#E5DFD3] px-2.5 py-0.5 font-mono text-[11px] font-bold text-[#535C57]">
                             🎯 Cible ≤ {formatCAD(fav.targetPrice)}
@@ -538,18 +560,11 @@ export function FavoritesView({
                             className="flex items-center justify-between gap-2.5 rounded-xl border border-[#E5DFD3] bg-white p-2.5 hover:border-[#114B3C] hover:shadow-xs transition cursor-pointer"
                           >
                             <div className="flex items-center gap-2.5 min-w-0">
-                              {offer.cutoutImageUrl ? (
-                                // eslint-disable-next-line @next/next/no-img-element
-                                <img
-                                  src={offer.cutoutImageUrl}
-                                  alt={offer.name}
-                                  className="h-12 w-12 rounded-lg object-contain bg-[#FAF8F4] p-1 border border-[#EFEAE0] shrink-0"
-                                />
-                              ) : (
-                                <div className="h-12 w-12 rounded-lg bg-[#FAF8F4] flex items-center justify-center text-lg shrink-0">
-                                  {getFoodEmoji(offer.name)}
-                                </div>
-                              )}
+                              <SafeThumb
+                                src={offer.cutoutImageUrl}
+                                alt={offer.name}
+                                fallback={getFoodEmoji(offer.name)}
+                              />
                               <div className="min-w-0">
                                 <div className="text-[11px] font-extrabold text-[#114B3C] truncate">
                                   {offer.merchant}
