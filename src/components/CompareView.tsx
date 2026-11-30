@@ -6,16 +6,20 @@ import {
   BarChart3,
   Check,
   GitBranch,
+  Heart,
   LayoutGrid,
   List,
   Loader2,
+  Pencil,
   Plus,
   RotateCcw,
   Scale,
   Search,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Store,
+  Trash2,
   X,
 } from "lucide-react";
 import { getClientCache, setClientCache } from "@/lib/client-cache";
@@ -30,13 +34,25 @@ import {
   type RefinementSelections,
   type RefinementStep,
 } from "@/lib/search-taxonomy";
-import type { DietaryTag, FlyerItem, LoyaltyProgram } from "@/lib/types";
+import type {
+  CustomStoreFilter,
+  DietaryTag,
+  FavoriteMerchant,
+  FlyerItem,
+  FlyerSummary,
+  LoyaltyProgram,
+} from "@/lib/types";
 
 interface CompareViewProps {
   postalCode: string;
   initialQuery?: string;
   priceMatchStore: string;
   loyaltyCards?: LoyaltyProgram[];
+  flyers?: FlyerSummary[];
+  favoriteMerchants?: FavoriteMerchant[];
+  customStoreFilters?: CustomStoreFilter[];
+  onSaveCustomStoreFilter?: (filter: CustomStoreFilter) => void;
+  onDeleteCustomStoreFilter?: (id: string) => void;
   isInList: (flyerItemId: number) => boolean;
   onSelectItem: (item: FlyerItem) => void;
   onAddToList: (item: FlyerItem, options?: { isPriceMatch?: boolean }) => void;
@@ -64,6 +80,8 @@ const DIETARY_FILTERS: Array<{ id: DietaryTag | "all"; label: string; emoji: str
   { id: "bio", label: "Bio", emoji: "🌿" },
   { id: "sans_gluten", label: "Sans gluten", emoji: "🌾" },
 ];
+
+const PRESET_EMOJIS = ["🏪", "🚗", "🌙", "💰", "⭐", "🏠", "🥩", "🛒"];
 
 const REFINEMENT_LABELS: Record<string, string> = {
   raw_fresh: "🥩 Viande fraîche",
@@ -113,6 +131,11 @@ export function CompareView({
   initialQuery = "",
   priceMatchStore,
   loyaltyCards = [],
+  flyers = [],
+  favoriteMerchants = [],
+  customStoreFilters = [],
+  onSaveCustomStoreFilter,
+  onDeleteCustomStoreFilter,
   isInList,
   onSelectItem,
   onAddToList,
@@ -122,11 +145,20 @@ export function CompareView({
   const searchKey = `search:v2:${activeQuery.trim().toLowerCase()}:${postalCode}`;
   const [cacheTick, setCacheTick] = useState(0);
   const [sortBy, setSortBy] = useState<"price" | "unit" | "discount">("price");
+
+  // Store filter can be: "Tous" | "__FAVORITES__" | "preset:<id>" | "<exact merchant name>"
   const [storeFilter, setStoreFilter] = useState<string>("Tous");
   const [dietaryFilter, setDietaryFilter] = useState<DietaryTag | "all">("all");
   const [strictRelevance, setStrictRelevance] = useState(true);
   const [refinements, setRefinements] = useState<RefinementSelections>({});
   const [layoutMode, setLayoutMode] = useState<"cards" | "rows">("cards");
+
+  // Custom Store Filter Builder drawer state
+  const [builderOpen, setBuilderOpen] = useState(false);
+  const [editingPresetId, setEditingPresetId] = useState<string | null>(null);
+  const [presetName, setPresetName] = useState("");
+  const [presetEmoji, setPresetEmoji] = useState("🚗");
+  const [presetMerchants, setPresetMerchants] = useState<string[]>([]);
 
   const cachedItems = useMemo(() => {
     void cacheTick;
@@ -151,7 +183,6 @@ export function CompareView({
         if (!cancelled) {
           setClientCache(searchKey, data.items ?? []);
           setCacheTick((t) => t + 1);
-          setStoreFilter("Tous");
         }
       })
       .catch(() => {
@@ -172,18 +203,94 @@ export function CompareView({
     setInput(trimmed);
     setActiveQuery(trimmed);
     setRefinements({});
-    setStoreFilter("Tous");
+    // Keep "Mes favoris" or custom preset active across searches! Only reset if it was a single store name
+    if (
+      storeFilter !== "Tous" &&
+      storeFilter !== "__FAVORITES__" &&
+      !storeFilter.startsWith("preset:")
+    ) {
+      setStoreFilter("Tous");
+    }
   };
 
-  // Step 1: Strict relevance + dietary + store pre-filtering
+  // All selectable Quebec banners for the custom filter creator (flyers + current results + favorites)
+  const allSelectableBanners = useMemo(() => {
+    const map = new Map<string, { name: string; logo: string | null; isMajor: boolean }>();
+    for (const f of flyers) {
+      if (!map.has(f.merchant)) {
+        map.set(f.merchant, {
+          name: f.merchant,
+          logo: f.merchantLogo,
+          isMajor: f.isMajorQuebecGrocery,
+        });
+      }
+    }
+    for (const fav of favoriteMerchants) {
+      if (!map.has(fav.merchantName)) {
+        map.set(fav.merchantName, {
+          name: fav.merchantName,
+          logo: fav.merchantLogo,
+          isMajor: true,
+        });
+      }
+    }
+    for (const it of rawItems) {
+      if (!map.has(it.merchant)) {
+        map.set(it.merchant, {
+          name: it.merchant,
+          logo: it.merchantLogo ?? null,
+          isMajor: false,
+        });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => {
+      if (a.isMajor !== b.isMajor) return a.isMajor ? -1 : 1;
+      return a.name.localeCompare(b.name, "fr-CA");
+    });
+  }, [flyers, favoriteMerchants, rawItems]);
+
+  const favoriteMerchantNamesSet = useMemo(
+    () => new Set(favoriteMerchants.map((m) => m.merchantName.toLowerCase())),
+    [favoriteMerchants]
+  );
+
+  const activePreset = useMemo(() => {
+    if (!storeFilter.startsWith("preset:")) return null;
+    const id = storeFilter.slice("preset:".length);
+    return customStoreFilters.find((f) => f.id === id) ?? null;
+  }, [storeFilter, customStoreFilters]);
+
+  const activePresetSet = useMemo(
+    () => new Set((activePreset?.merchants ?? []).map((m) => m.toLowerCase())),
+    [activePreset]
+  );
+
+  // Step 1: Strict relevance + dietary + store/favorites/preset pre-filtering
   const baseFilteredItems = useMemo(() => {
     return rawItems.filter((i) => {
       if (strictRelevance && !isStrictlyRelevantToQuery(i, activeQuery)) return false;
-      if (storeFilter !== "Tous" && i.merchant !== storeFilter) return false;
+
+      if (storeFilter === "__FAVORITES__") {
+        if (!favoriteMerchantNamesSet.has(i.merchant.toLowerCase())) return false;
+      } else if (storeFilter.startsWith("preset:")) {
+        if (activePreset && !activePresetSet.has(i.merchant.toLowerCase())) return false;
+      } else if (storeFilter !== "Tous") {
+        if (i.merchant !== storeFilter) return false;
+      }
+
       if (dietaryFilter !== "all" && !(i.dietaryTags ?? []).includes(dietaryFilter)) return false;
       return true;
     });
-  }, [rawItems, strictRelevance, activeQuery, storeFilter, dietaryFilter]);
+  }, [
+    rawItems,
+    strictRelevance,
+    activeQuery,
+    storeFilter,
+    favoriteMerchantNamesSet,
+    activePreset,
+    activePresetSet,
+    dietaryFilter,
+  ]);
 
   const excludedByRelevance = useMemo(() => {
     if (!strictRelevance) return 0;
@@ -196,7 +303,7 @@ export function CompareView({
     [baseFilteredItems, refinements]
   );
 
-  // Step 3: Dynamically compute the NEXT contextual refinement questions based on current items!
+  // Step 3: Dynamically compute the NEXT contextual refinement questions
   const refinementSteps: RefinementStep[] = useMemo(
     () => buildRefinementSteps(refinedItems, refinements),
     [refinedItems, refinements]
@@ -241,6 +348,48 @@ export function CompareView({
 
   const activeQueryEmoji = getFoodEmoji(activeQuery);
 
+  const openNewPresetBuilder = () => {
+    setEditingPresetId(null);
+    setPresetName("");
+    setPresetEmoji("🚗");
+    // Pre-tick favorite merchants if user has any, otherwise empty
+    setPresetMerchants(favoriteMerchants.map((m) => m.merchantName));
+    setBuilderOpen(true);
+  };
+
+  const openEditPresetBuilder = (preset: CustomStoreFilter) => {
+    setEditingPresetId(preset.id);
+    setPresetName(preset.name);
+    setPresetEmoji(preset.emoji || "🏪");
+    setPresetMerchants(preset.merchants);
+    setBuilderOpen(true);
+  };
+
+  const handleSavePreset = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = presetName.trim();
+    if (!trimmed || presetMerchants.length === 0 || !onSaveCustomStoreFilter) return;
+    const id = editingPresetId ?? `sf-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    onSaveCustomStoreFilter({
+      id,
+      name: trimmed,
+      emoji: presetEmoji,
+      merchants: presetMerchants,
+      createdAt: new Date().toISOString(),
+    });
+    setStoreFilter(`preset:${id}`);
+    setBuilderOpen(false);
+    setEditingPresetId(null);
+  };
+
+  const toggleMerchantInPreset = (merchantName: string) => {
+    setPresetMerchants((prev) =>
+      prev.includes(merchantName)
+        ? prev.filter((m) => m !== merchantName)
+        : [...prev, merchantName]
+    );
+  };
+
   return (
     <div className="space-y-5">
       <div className="qc-card p-4 sm:p-5 bg-white space-y-4">
@@ -252,7 +401,7 @@ export function CompareView({
           <p className="text-xs sm:text-sm text-[#535C57] mt-1">
             Compare toutes les bannières du Québec autour de{" "}
             <span className="font-mono font-bold text-[#114B3C]">{postalCode}</span> et affine
-            instantanément par coupe, format ou préparation.
+            instantanément par magasins favoris, groupes personnalisés ou coupe exacte.
           </p>
         </div>
 
@@ -299,6 +448,270 @@ export function CompareView({
               <span>{chip.query}</span>
             </button>
           ))}
+        </div>
+
+        {/* STORE FILTER BAR: All / Mes favoris / Custom Saved Store Filters + "+ Créer un filtre" */}
+        <div className="rounded-2xl border border-[#EFEAE0] bg-[#FAF8F4] p-3 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#181C1A]">
+              <SlidersHorizontal className="h-3.5 w-3.5 text-[#114B3C]" />
+              <span>Magasins inclus dans la comparaison</span>
+            </div>
+            {onSaveCustomStoreFilter && (
+              <button
+                type="button"
+                onClick={() => (builderOpen ? setBuilderOpen(false) : openNewPresetBuilder())}
+                className="inline-flex items-center gap-1 rounded-lg bg-white border border-[#D5CEC0] px-2.5 py-1 text-[11px] font-bold text-[#114B3C] hover:border-[#114B3C] hover:bg-[#F3FAF7] transition cursor-pointer"
+              >
+                {builderOpen ? <X className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
+                {builderOpen ? "Fermer" : "Nouveau filtre magasins"}
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {/* Tous */}
+            <button
+              type="button"
+              onClick={() => setStoreFilter("Tous")}
+              className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                storeFilter === "Tous"
+                  ? "bg-[#114B3C] text-white shadow-xs"
+                  : "bg-white border border-[#E5DFD3] text-[#535C57] hover:border-[#114B3C]"
+              }`}
+            >
+              <span>🏪</span>
+              <span>Tous</span>
+            </button>
+
+            {/* Mes favoris */}
+            <button
+              type="button"
+              onClick={() => setStoreFilter("__FAVORITES__")}
+              disabled={favoriteMerchants.length === 0}
+              title={
+                favoriteMerchants.length === 0
+                  ? "Ajoute d'abord des bannières dans l'onglet Favoris"
+                  : `Afficher uniquement tes ${favoriteMerchants.length} bannières favorites (${favoriteMerchants
+                      .map((m) => m.merchantName)
+                      .join(", ")})`
+              }
+              className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                storeFilter === "__FAVORITES__"
+                  ? "bg-[#D94E28] text-white shadow-xs"
+                  : "bg-white border border-[#E5DFD3] text-[#181C1A] hover:border-[#D94E28] hover:text-[#D94E28]"
+              }`}
+            >
+              <Heart
+                className={`h-3.5 w-3.5 ${
+                  storeFilter === "__FAVORITES__" ? "fill-current" : "text-[#D94E28]"
+                }`}
+              />
+              <span>Mes favoris</span>
+              <span
+                className={`rounded-full px-1.5 text-[10px] font-extrabold ${
+                  storeFilter === "__FAVORITES__"
+                    ? "bg-white/25 text-white"
+                    : "bg-[#FCECE7] text-[#D94E28]"
+                }`}
+              >
+                {favoriteMerchants.length}
+              </span>
+            </button>
+
+            {/* User's Custom Store Filter Presets */}
+            {customStoreFilters.map((preset) => {
+              const active = storeFilter === `preset:${preset.id}`;
+              return (
+                <div
+                  key={preset.id}
+                  className={`inline-flex items-center rounded-xl border transition ${
+                    active
+                      ? "border-[#114B3C] bg-[#114B3C] text-white shadow-xs"
+                      : "border-[#E5DFD3] bg-white text-[#181C1A] hover:border-[#114B3C]"
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setStoreFilter(`preset:${preset.id}`)}
+                    title={preset.merchants.join(", ")}
+                    className="inline-flex items-center gap-1.5 pl-3 pr-2 py-1.5 text-xs font-bold cursor-pointer"
+                  >
+                    <span>{preset.emoji || "🏪"}</span>
+                    <span>{preset.name}</span>
+                    <span
+                      className={`rounded-full px-1.5 text-[10px] font-extrabold ${
+                        active ? "bg-white/20 text-white" : "bg-[#EFEAE0] text-[#535C57]"
+                      }`}
+                    >
+                      {preset.merchants.length}
+                    </span>
+                  </button>
+                  {onSaveCustomStoreFilter && (
+                    <button
+                      type="button"
+                      onClick={() => openEditPresetBuilder(preset)}
+                      className={`p-1.5 transition cursor-pointer ${
+                        active
+                          ? "text-white/75 hover:text-white"
+                          : "text-[#7F8782] hover:text-[#114B3C]"
+                      }`}
+                      title={`Modifier « ${preset.name} »`}
+                    >
+                      <Pencil className="h-3 w-3" />
+                    </button>
+                  )}
+                  {onDeleteCustomStoreFilter && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (active) setStoreFilter("Tous");
+                        onDeleteCustomStoreFilter(preset.id);
+                      }}
+                      className={`pr-2 pl-0.5 py-1.5 transition cursor-pointer ${
+                        active
+                          ? "text-white/75 hover:text-[#FFD100]"
+                          : "text-[#7F8782] hover:text-[#D94E28]"
+                      }`}
+                      title={`Supprimer « ${preset.name} »`}
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Active preset / favorites store list reminder */}
+          {storeFilter === "__FAVORITES__" && favoriteMerchants.length > 0 && (
+            <div className="text-[11px] text-[#535C57]">
+              Bannières incluses :{" "}
+              <strong className="text-[#181C1A]">
+                {favoriteMerchants.map((m) => m.merchantName).join(" · ")}
+              </strong>
+            </div>
+          )}
+          {activePreset && (
+            <div className="text-[11px] text-[#535C57]">
+              Magasins dans « {activePreset.name} » :{" "}
+              <strong className="text-[#181C1A]">{activePreset.merchants.join(" · ")}</strong>
+            </div>
+          )}
+
+          {/* Inline Custom Store Filter Creator / Editor */}
+          {builderOpen && (
+            <form
+              onSubmit={handleSavePreset}
+              className="mt-2 rounded-xl border border-[#B6DDD0] bg-white p-3.5 space-y-3 shadow-xs"
+            >
+              <div className="flex items-center justify-between">
+                <div className="text-xs font-extrabold text-[#114B3C]">
+                  {editingPresetId
+                    ? "✏️ Modifier ton filtre personnalisé"
+                    : "✨ Créer un filtre personnalisé de magasins"}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setBuilderOpen(false)}
+                  className="rounded p-1 text-[#7F8782] hover:bg-[#EFEAE0] cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="text"
+                  value={presetName}
+                  onChange={(e) => setPresetName(e.target.value)}
+                  placeholder="Titre du filtre (ex. Proche de chez moi, Tournée Halal, Prix bas…)"
+                  className="flex-1 rounded-xl border border-[#D5CEC0] bg-[#FAF8F4] px-3 py-2 text-xs font-semibold focus:border-[#114B3C] focus:bg-white focus:outline-none"
+                  required
+                />
+                <div className="flex items-center gap-1">
+                  {PRESET_EMOJIS.map((em) => (
+                    <button
+                      key={em}
+                      type="button"
+                      onClick={() => setPresetEmoji(em)}
+                      className={`h-8 w-8 rounded-lg border text-sm transition cursor-pointer ${
+                        presetEmoji === em
+                          ? "border-[#114B3C] bg-[#E6F2EE] scale-105"
+                          : "border-[#E5DFD3] bg-[#FAF8F4] hover:bg-white"
+                      }`}
+                    >
+                      {em}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-[11px] text-[#535C57]">
+                  <span className="font-bold">
+                    Coche uniquement les magasins à inclure ({presetMerchants.length} sélectionné
+                    {presetMerchants.length > 1 ? "s" : ""}) :
+                  </span>
+                  {presetMerchants.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setPresetMerchants([])}
+                      className="text-[#D94E28] font-bold hover:underline cursor-pointer"
+                    >
+                      Tout décocher
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto p-1">
+                  {allSelectableBanners.map((b) => {
+                    const checked = presetMerchants.includes(b.name);
+                    return (
+                      <button
+                        key={b.name}
+                        type="button"
+                        onClick={() => toggleMerchantInPreset(b.name)}
+                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition cursor-pointer ${
+                          checked
+                            ? "border-[#114B3C] bg-[#114B3C] text-white"
+                            : "border-[#E5DFD3] bg-[#FAF8F4] text-[#181C1A] hover:border-[#114B3C]"
+                        }`}
+                      >
+                        {checked && <Check className="h-3 w-3" />}
+                        {b.logo && (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={b.logo}
+                            alt=""
+                            className="h-4 w-4 rounded-xs object-contain bg-white p-0.5"
+                          />
+                        )}
+                        <span>{b.name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setBuilderOpen(false)}
+                  className="rounded-xl border border-[#E5DFD3] px-3.5 py-1.5 text-xs font-bold text-[#535C57] hover:bg-[#FAF8F4] cursor-pointer"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="submit"
+                  disabled={!presetName.trim() || presetMerchants.length === 0}
+                  className="rounded-xl bg-[#114B3C] px-4 py-1.5 text-xs font-bold text-white hover:bg-[#0C392D] disabled:opacity-45 cursor-pointer"
+                >
+                  {editingPresetId ? "Enregistrer les modifications" : "Créer et activer ce filtre"}
+                </button>
+              </div>
+            </form>
+          )}
         </div>
 
         {/* Dietary filter bar + Strict Relevance Toggle */}
@@ -350,7 +763,9 @@ export function CompareView({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs font-extrabold text-[#114B3C]">
                 <GitBranch className="h-4 w-4" />
-                <span>Affiner « {activeQueryEmoji} {activeQuery} » étape par étape</span>
+                <span>
+                  Affiner « {activeQueryEmoji} {activeQuery} » étape par étape
+                </span>
               </div>
               {activeRefinementEntries.length > 0 && (
                 <button
@@ -364,7 +779,6 @@ export function CompareView({
               )}
             </div>
 
-            {/* Active breadcrumb trail of answered branches */}
             {activeRefinementEntries.length > 0 && (
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="rounded-full bg-white border border-[#D4E6DF] px-2.5 py-1 text-[11px] font-bold text-[#535C57]">
@@ -393,7 +807,6 @@ export function CompareView({
               </div>
             )}
 
-            {/* Next contextual questions (shows up to 2 most informative branch rows at once) */}
             {refinementSteps.slice(0, 2).map((step) => (
               <div key={step.key} className="space-y-1.5">
                 <div className="text-[11px] font-bold text-[#535C57]">{step.question}</div>
@@ -420,7 +833,7 @@ export function CompareView({
           </div>
         )}
 
-        {/* Sort, Store Filter & Visual Layout Toggle */}
+        {/* Sort, Store Filter Dropdown & Visual Layout Toggle */}
         {rawItems.length > 0 && (
           <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-[#EFEAE0]">
             <div className="flex flex-wrap items-center gap-1.5">
@@ -443,11 +856,27 @@ export function CompareView({
                 className="rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] px-3 py-1.5 text-xs font-semibold"
               >
                 <option value="Tous">🏪 Toutes les bannières ({stores.length})</option>
-                {stores.map((s) => (
-                  <option key={s} value={s}>
-                    {s}
+                {favoriteMerchants.length > 0 && (
+                  <option value="__FAVORITES__">
+                    ❤️ Mes favoris uniquement ({favoriteMerchants.length})
                   </option>
-                ))}
+                )}
+                {customStoreFilters.length > 0 && (
+                  <optgroup label="Mes filtres personnalisés">
+                    {customStoreFilters.map((preset) => (
+                      <option key={preset.id} value={`preset:${preset.id}`}>
+                        {preset.emoji} {preset.name} ({preset.merchants.length})
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                <optgroup label="Par bannière">
+                  {stores.map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </optgroup>
               </select>
 
               <select
@@ -505,7 +934,9 @@ export function CompareView({
             Aucun article trouvé pour « <strong>{activeQuery}</strong> » avec ces filtres cette
             semaine.
           </p>
-          {(activeRefinementEntries.length > 0 || dietaryFilter !== "all" || storeFilter !== "Tous") && (
+          {(activeRefinementEntries.length > 0 ||
+            dietaryFilter !== "all" ||
+            storeFilter !== "Tous") && (
             <button
               type="button"
               onClick={() => {
@@ -515,7 +946,7 @@ export function CompareView({
               }}
               className="rounded-xl bg-[#114B3C] px-4 py-2 text-xs font-bold text-white hover:bg-[#0C392D] cursor-pointer"
             >
-              Réinitialiser les filtres
+              Afficher toutes les bannières
             </button>
           )}
         </div>
@@ -538,7 +969,6 @@ export function CompareView({
                   isBest ? "ring-2 ring-[#114B3C]" : ""
                 }`}
               >
-                {/* HERO LARGE PRODUCT IMAGE STAGE */}
                 <div className="relative flex h-52 sm:h-56 w-full items-center justify-center bg-white border-b border-[#EFEAE0] p-4">
                   {it.cutoutImageUrl ? (
                     // eslint-disable-next-line @next/next/no-img-element
@@ -555,7 +985,6 @@ export function CompareView({
                     </div>
                   )}
 
-                  {/* Top-left: Store badge + #1 winner */}
                   <div className="absolute top-2.5 left-2.5 flex flex-wrap items-center gap-1.5 max-w-[72%]">
                     {isBest && (
                       <span className="rounded-full bg-[#114B3C] px-2.5 py-0.5 text-[11px] font-extrabold text-white shadow-sm">
@@ -575,7 +1004,6 @@ export function CompareView({
                     </span>
                   </div>
 
-                  {/* Top-right: Discount & Dietary badges */}
                   <div className="absolute top-2.5 right-2.5 flex flex-col items-end gap-1">
                     {it.discountPercent && it.discountPercent >= 10 && (
                       <span className="rounded-lg bg-[#D94E28] px-2 py-0.5 text-xs font-extrabold text-white shadow-xs">
@@ -600,9 +1028,7 @@ export function CompareView({
                   </div>
                 </div>
 
-                {/* CLEAN STACKED DETAILS: Full-width title first, then clean price + unit row (NEVER overlaps!) */}
                 <div className="p-4 flex flex-col flex-1 gap-3">
-                  {/* Category + Classification pill */}
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#7F8782]">
                       <span>{getAisleEmoji(it.aisle)}</span>
@@ -620,12 +1046,10 @@ export function CompareView({
                     )}
                   </div>
 
-                  {/* Full-width readable Product Title */}
                   <h3 className="font-extrabold text-sm sm:text-[15px] text-[#181C1A] line-clamp-2 leading-snug">
                     {it.name}
                   </h3>
 
-                  {/* Bottom Info Row: Unit Price Left + Big Price Right (flex-wrap safe!) */}
                   <div className="mt-auto flex flex-wrap items-end justify-between gap-2 pt-1">
                     <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                       {it.unitInfo?.displayBadge && (
@@ -656,7 +1080,6 @@ export function CompareView({
                     </div>
                   </div>
 
-                  {/* Clean Action Footer */}
                   <div className="flex items-center gap-1.5 pt-2.5 border-t border-[#EFEAE0]">
                     <button
                       type="button"

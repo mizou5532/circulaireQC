@@ -1,4 +1,12 @@
 import {
+  fetchCostcoFlyerDetail,
+  fetchCostcoItemDetail,
+  fetchCostcoQuebecFlyers,
+  isCostcoFlyerId,
+  isCostcoItemId,
+  searchCostcoQuebecItems,
+} from "./costco";
+import {
   classifyAisle,
   detectDietaryTags,
   detectLoyaltyReward,
@@ -142,11 +150,14 @@ export async function fetchFlyersByPostalCode(
     if (cached) return cached;
   }
 
-  const raw = await fetchJson<{ refreshed_at?: string; flyers?: RawFlippFlyer[] }>(
-    `${FLIPP_BASE}/flyers?locale=fr-ca&postal_code=${encodeURIComponent(postalCode)}`
-  );
+  const [raw, costcoFlyers] = await Promise.all([
+    fetchJson<{ refreshed_at?: string; flyers?: RawFlippFlyer[] }>(
+      `${FLIPP_BASE}/flyers?locale=fr-ca&postal_code=${encodeURIComponent(postalCode)}`
+    ),
+    fetchCostcoQuebecFlyers(postalCode).catch(() => [] as FlyerSummary[]),
+  ]);
 
-  const flyers: FlyerSummary[] = (raw.flyers ?? [])
+  const flippFlyers: FlyerSummary[] = (raw.flyers ?? [])
     .filter((f) => Boolean(f.id && f.merchant))
     .map((f) => {
       const merchant = (f.merchant ?? "").trim();
@@ -175,16 +186,22 @@ export async function fetchFlyersByPostalCode(
         status: computeFlyerStatus(validFrom, validTo, availableFrom),
         isMajorQuebecGrocery: rank < 999 || categories.includes("Groceries"),
       };
-    })
-    .sort((a, b) => {
-      // Preview flyers first, then major Quebec grocery banners, then alphabetical
-      if (a.status === "preview" && b.status !== "preview") return -1;
-      if (b.status === "preview" && a.status !== "preview") return 1;
-      const ra = getBannerRank(a.merchant);
-      const rb = getBannerRank(b.merchant);
-      if (ra !== rb) return ra - rb;
-      return a.merchant.localeCompare(b.merchant, "fr-CA");
     });
+
+  // Add Costco Quebec circulars whenever Flipp does not include Costco for this postal code
+  const hasFlippCostco = flippFlyers.some((f) => f.merchant.toLowerCase().includes("costco"));
+  const flyers: FlyerSummary[] = [
+    ...flippFlyers,
+    ...(hasFlippCostco ? [] : costcoFlyers),
+  ].sort((a, b) => {
+    // Preview flyers first, then major Quebec grocery banners, then alphabetical
+    if (a.status === "preview" && b.status !== "preview") return -1;
+    if (b.status === "preview" && a.status !== "preview") return 1;
+    const ra = getBannerRank(a.merchant);
+    const rb = getBannerRank(b.merchant);
+    if (ra !== rb) return ra - rb;
+    return a.merchant.localeCompare(b.merchant, "fr-CA");
+  });
 
   const payload = {
     postalCode,
@@ -232,6 +249,11 @@ export async function fetchFlyerDetail(
   postalCodeRaw?: string | null
 ): Promise<{ flyer: FlyerSummary; pages: FlyerPage[]; items: FlyerItem[] }> {
   const postalCode = sanitizePostalCode(postalCodeRaw);
+  if (isCostcoFlyerId(flyerId)) {
+    const costcoDetail = await fetchCostcoFlyerDetail(flyerId, postalCode);
+    if (costcoDetail) return costcoDetail;
+  }
+
   const cacheKey = `flyer_detail:${postalCode}:${flyerId}`;
   const cached = getCached<{ flyer: FlyerSummary; pages: FlyerPage[]; items: FlyerItem[] }>(
     cacheKey
@@ -386,13 +408,16 @@ export async function searchFlyerItems(
   const cached = getCached<FlyerItem[]>(cacheKey);
   if (cached) return cached;
 
-  const raw = await fetchJson<{ items?: RawSearchItem[] }>(
-    `${FLIPP_BASE}/items/search?locale=fr-ca&postal_code=${encodeURIComponent(
-      postalCode
-    )}&q=${encodeURIComponent(q)}`
-  );
+  const [raw, costcoMatches] = await Promise.all([
+    fetchJson<{ items?: RawSearchItem[] }>(
+      `${FLIPP_BASE}/items/search?locale=fr-ca&postal_code=${encodeURIComponent(
+        postalCode
+      )}&q=${encodeURIComponent(q)}`
+    ),
+    searchCostcoQuebecItems(q, postalCode).catch(() => [] as FlyerItem[]),
+  ]);
 
-  const items: FlyerItem[] = (raw.items ?? [])
+  const flippItems: FlyerItem[] = (raw.items ?? [])
     .filter((it) => Boolean(it.name && it.merchant_name))
     .map((it) => {
       const name = (it.name ?? "").trim();
@@ -448,6 +473,7 @@ export async function searchFlyerItems(
       };
     });
 
+  const items: FlyerItem[] = [...flippItems, ...costcoMatches];
   setCached(cacheKey, items, 10 * 60 * 1000);
   return items;
 }
@@ -506,6 +532,10 @@ export async function fetchItemDetail(
   postalCodeRaw?: string | null
 ): Promise<EnrichedItemDetail | null> {
   const postalCode = sanitizePostalCode(postalCodeRaw);
+  if (isCostcoItemId(itemId)) {
+    return fetchCostcoItemDetail(itemId, postalCode);
+  }
+
   const cacheKey = `item_detail:v2:${postalCode}:${itemId}`;
   const cached = getCached<EnrichedItemDetail | null>(cacheKey);
   if (cached !== null) return cached;

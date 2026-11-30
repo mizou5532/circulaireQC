@@ -327,6 +327,7 @@ interface ProfileExtras {
   weeklyBudgetTarget?: number;
   familySyncEnabled?: boolean;
   analyticsViewStyle?: UserProfileState["analyticsViewStyle"];
+  customStoreFilters?: UserProfileState["customStoreFilters"];
   shoppingLists?: UserProfileState["shoppingLists"];
   activeListId?: string;
   staples?: UserProfileState["staples"];
@@ -364,6 +365,7 @@ export function getUserProfile(syncCode: string): UserProfileState | null {
     weeklyBudgetTarget: Number(extras.weeklyBudgetTarget ?? 150),
     familySyncEnabled: extras.familySyncEnabled ?? true,
     analyticsViewStyle: extras.analyticsViewStyle ?? "courbe",
+    customStoreFilters: extras.customStoreFilters ?? [],
     favoriteMerchants: safeJsonParse<FavoriteMerchant[]>(row.favorite_merchants_json, []),
     favoriteProducts: safeJsonParse<FavoriteProduct[]>(row.favorite_products_json, []),
     shoppingList: safeJsonParse<ShoppingListItem[]>(row.shopping_list_json, []),
@@ -386,6 +388,7 @@ export function upsertUserProfile(profile: UserProfileState): UserProfileState {
     weeklyBudgetTarget: Number(profile.weeklyBudgetTarget ?? 150),
     familySyncEnabled: profile.familySyncEnabled ?? true,
     analyticsViewStyle: profile.analyticsViewStyle ?? "courbe",
+    customStoreFilters: profile.customStoreFilters ?? [],
     shoppingLists: profile.shoppingLists,
     activeListId: profile.activeListId,
     staples: profile.staples ?? [],

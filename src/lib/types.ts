@@ -241,6 +241,14 @@ export interface BudgetEntry {
   itemCount: number;
 }
 
+export interface CustomStoreFilter {
+  id: string;
+  name: string;
+  emoji: string;
+  merchants: string[];
+  createdAt: string;
+}
+
 export interface UserProfileState {
   syncCode: string;
   postalCode: string;
@@ -250,6 +258,7 @@ export interface UserProfileState {
   weeklyBudgetTarget: number;
   familySyncEnabled: boolean;
   analyticsViewStyle?: AnalyticsViewStyle;
+  customStoreFilters?: CustomStoreFilter[];
   favoriteMerchants: FavoriteMerchant[];
   favoriteProducts: FavoriteProduct[];
   shoppingList: ShoppingListItem[];

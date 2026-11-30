@@ -18,6 +18,7 @@ import { getClientCache, setClientCache } from "@/lib/client-cache";
 import { classifyAisle, formatCAD } from "@/lib/pricing";
 import type {
   ComparableOffer,
+  CustomStoreFilter,
   FlyerItem,
   FlyerSummary,
   GroceryAisle,
@@ -72,6 +73,7 @@ function defaultProfile(): UserProfileState {
     weeklyBudgetTarget: 150,
     familySyncEnabled: true,
     analyticsViewStyle: "courbe",
+    customStoreFilters: [],
     favoriteMerchants: [],
     favoriteProducts: [],
     shoppingList: [],
@@ -110,6 +112,7 @@ function mergeProfileDefaults(raw: Partial<UserProfileState>): UserProfileState 
     weeklyBudgetTarget: Number(raw.weeklyBudgetTarget ?? base.weeklyBudgetTarget),
     familySyncEnabled: raw.familySyncEnabled ?? true,
     analyticsViewStyle: raw.analyticsViewStyle ?? "courbe",
+    customStoreFilters: raw.customStoreFilters ?? [],
     favoriteMerchants: raw.favoriteMerchants ?? [],
     favoriteProducts: raw.favoriteProducts ?? [],
     shoppingLists: lists,
@@ -978,6 +981,28 @@ export function AppShell() {
                 initialQuery={compareQuery}
                 priceMatchStore={profile.priceMatchStore}
                 loyaltyCards={profile.loyaltyCards}
+                flyers={flyers}
+                favoriteMerchants={profile.favoriteMerchants}
+                customStoreFilters={profile.customStoreFilters ?? []}
+                onSaveCustomStoreFilter={(filter: CustomStoreFilter) => {
+                  updateProfile((prev) => {
+                    const existing = prev.customStoreFilters ?? [];
+                    const idx = existing.findIndex((f) => f.id === filter.id);
+                    const next =
+                      idx >= 0
+                        ? existing.map((f) => (f.id === filter.id ? filter : f))
+                        : [...existing, filter];
+                    return { ...prev, customStoreFilters: next };
+                  });
+                  showToast(`Filtre « ${filter.name} » enregistré !`);
+                }}
+                onDeleteCustomStoreFilter={(id: string) => {
+                  updateProfile((prev) => ({
+                    ...prev,
+                    customStoreFilters: (prev.customStoreFilters ?? []).filter((f) => f.id !== id),
+                  }));
+                  showToast("Filtre personnalisé supprimé");
+                }}
                 isInList={isInList}
                 onSelectItem={(it) => setSelectedItem(it)}
                 onAddToList={handleAddToList}

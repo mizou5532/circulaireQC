@@ -46,6 +46,7 @@ export async function PUT(request: NextRequest) {
       weeklyBudgetTarget: Number(body.weeklyBudgetTarget ?? 150),
       familySyncEnabled: body.familySyncEnabled ?? true,
       analyticsViewStyle: body.analyticsViewStyle ?? "courbe",
+      customStoreFilters: body.customStoreFilters ?? [],
       favoriteMerchants: body.favoriteMerchants ?? [],
       favoriteProducts: body.favoriteProducts ?? [],
       shoppingList: body.shoppingList ?? [],

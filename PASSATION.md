@@ -165,6 +165,17 @@ circulaireQC/
   4. Corriger le bug empêchant la fiche produit de s'ouvrir en **mode plein écran** (`createPortal` dans `document.fullscreenElement ?? document.body` pour `ProductModal` et `PriceMatchSheet`).
   5. Ajouter un bouton **« Ouvrir sur le site »** sur la fiche produit (utilisant `ttm_url` direct de Flipp quand disponible + liens officiels des catalogues QC majeurs).
   6. Refonte complète du **mode plein écran circulaire** : suppression des 3 grosses bandes blanches, fond assorti à la couleur du circulaire / Noir pur / Blanc pur, contrôles flottants en verre dépoli très discrets, **zoom direct à la molette** (centré sur le curseur, sans `Ctrl`) et **déplacement libre au clic-glisser**.
-- **Fichiers créés / modifiés** : `src/lib/search-taxonomy.ts`, `src/lib/pricing.ts`, `src/lib/flipp.ts`, `src/components/CompareView.tsx`, `src/components/FavoritesView.tsx`, `src/components/FlyerViewer.tsx`, `src/components/ProductModal.tsx`, `src/components/PriceMatchSheet.tsx`, `src/components/TopDealsStrip.tsx`, `src/components/AppShell.tsx`, `PASSATION.md`.
+- **Fichiers créés / modifiés** : `src/lib/search-taxonomy.ts`, `src/lib/pricing.ts`, `src/lib/flipp.ts`, `src/components/CompareView.tsx`, `src/components/FavoritesView.tsx`, `src/components/FlyerViewer.tsx`, `src/components/ProductModal.tsx`, `src/components/PriceMatchSheet.tsx`, `src/components/TopDealsStrip.tsx`, `src/components/AppShell.tsx`, `PASSATION.md`. Commit `a92e4c9`.
+
+### 2026-11-29 — Antigravity (Session 6 — V2.3 Costco Québec, Filtres Magasins Personnalisés, Zoom Ultra-HD & Détourage Tactile)
+- **Demandes utilisateur** :
+  1. Ajouter une option **« Mes favoris »** et des **filtres personnalisés de magasins** (titre, emoji, sélection précise de bannières, création/modification/suppression) dans **Comparer**.
+  2. Corriger la baisse de qualité au zoom dans les circulaires (`pasted.png`) pour garder une netteté maximale même à 200 %–300 %, et améliorer la sensation/le détourage au survol des aliments.
+  3. Ajouter **Costco Québec** (absent de l'API Flipp locale) dans les circulaires, le comparateur, les favoris et les filtres personnalisés.
+- **Réalisations** :
+  - **Costco Québec complet (`src/lib/costco.ts`, `public/icons/costco-logo.svg`, `src/lib/flipp.ts`)** : Intégration en direct des circulaires et rabais relevés en entrepôt Costco Québec (550+ articles/semaine avec photos réelles, prix exacts en entrepôt, économies instantanées, dates d'expiration et lien `Costco.ca`), injectés dans l'accueil (logo HD vectoriel + sélecteur multi-circulaires), le lecteur, le comparateur et les favoris.
+  - **Filtres de magasins dans Comparer (`CompareView.tsx`, `types.ts`, `db.ts`, `storage.ts`, `api/profile/route.ts`, `AppShell.tsx`)** : Pilule **❤️ Mes favoris** + créateur/éditeur illimité de **filtres personnalisés de magasins** (titre, emoji, cases à cocher des bannières QC) synchronisés sur Supabase.
+  - **Zoom Ultra-HD sans flou + Détourage tactile (`FlyerViewer.tsx`)** : Suppression du double `scale()` sous `willChange: "transform"` qui pixellisait les tuiles GPU ; rendu direct aux pixels natifs (`res = 1.0`, jusqu'à 4K) + effet projecteur/élévation fluide (`scale-[1.022]`, contour lumineux blanc+forêt, pilule flottante aperçu + bouton `+ Liste`).
+
 
 

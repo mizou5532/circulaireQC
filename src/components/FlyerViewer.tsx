@@ -39,7 +39,7 @@ type FullscreenBackdrop = "matched" | "black" | "white";
 
 const TILE_SIZE = 256;
 const MIN_ZOOM = 0.55;
-const MAX_ZOOM = 3.0;
+const MAX_ZOOM = 3.2;
 
 export function FlyerViewer({
   flyer,
@@ -127,7 +127,6 @@ export function FlyerViewer({
     const vp = viewportRef.current;
     if (vp && clientX !== undefined && clientY !== undefined) {
       const rect = vp.getBoundingClientRect();
-      // Cursor offset from center of viewport
       const cx = clientX - (rect.left + rect.width / 2);
       const cy = clientY - (rect.top + rect.height / 2);
       const ratio = nextZoom / prevZoom;
@@ -200,7 +199,6 @@ export function FlyerViewer({
       const fs = Boolean(document.fullscreenElement);
       setIsFullscreen(fs);
       setPagePopoverOpen(false);
-      // Re-center cleanly when entering or leaving fullscreen
       setPan({ x: 0, y: 0 });
       panRef.current = { x: 0, y: 0 };
       setZoom(1);
@@ -218,20 +216,20 @@ export function FlyerViewer({
       const clamped = Math.max(0, Math.min(Math.max(0, pages.length - 1), idx));
       setCurrentPageIdx(clamped);
       setPagePopoverOpen(false);
+      setHoveredItemId(null);
       setPan({ x: 0, y: 0 });
       panRef.current = { x: 0, y: 0 };
     },
     [pages.length]
   );
 
-  // Direct non-passive mouse-wheel zoom directly on the visual flyer canvas (no Ctrl needed!)
+  // Direct non-passive mouse-wheel zoom anchored around cursor (no Ctrl needed!)
   useEffect(() => {
     const vp = viewportRef.current;
     if (!vp || viewMode !== "visual") return;
 
     const handleWheel = (e: WheelEvent) => {
       e.preventDefault();
-      // Smooth proportional zoom factor (works cleanly for both mouse wheel clicks & trackpads)
       const delta = -e.deltaY;
       const factor = Math.exp(Math.max(-120, Math.min(120, delta)) * 0.0022);
       updateZoomAnchored(zoomRef.current * factor, e.clientX, e.clientY);
@@ -263,19 +261,22 @@ export function FlyerViewer({
   }, [pages.length, currentPageIdx, goToPage, toggleFullscreen, updateZoomAnchored, resetCamera]);
 
   /**
-   * Exact Wishabi TMS (bottom-up) tile geometry verified pixel-for-pixel:
-   * - tileX = c * 256 - pageLeftPx
-   * - tileY = (scaledH - (r + 1) * 256) - pageTopPx
+   * ULTRA-HD ZERO-BLUR WISHABI TMS ENGINE:
+   * - ALWAYS uses maximum native resolution (res = 1.0, 2560px–4096px) from zoom >= 0.95!
+   * - Renders tiles & hotspots directly at real pixel dimensions (displayW × displayH) with ZERO nested CSS scale(),
+   *   preventing browser GPU compositor bitmap upscaling blur when zooming to 200%-300%!
    */
   const visualCanvas = useMemo(() => {
     if (!detail || !activePage || !detail.flyer.path || !detail.flyer.resolutions.length) {
       return null;
     }
     const resolutions = detail.flyer.resolutions;
-    let zoomIdx = Math.max(0, resolutions.length - 2);
-    if (zoom <= 0.8) zoomIdx = Math.max(0, resolutions.length - 3);
-    if (zoom >= 1.35) zoomIdx = resolutions.length - 1;
-    const res = resolutions[zoomIdx] || 1.55;
+    // Maximum native resolution (1.0 = full 2560px–4096px master print) by default for razor-sharp zoom!
+    const zoomIdx =
+      zoom < 0.78 && resolutions.length >= 2
+        ? resolutions.length - 2
+        : resolutions.length - 1;
+    const res = resolutions[zoomIdx] || 1.0;
 
     const scaledH = detail.flyer.height / res;
     const maxRow = Math.ceil(scaledH / TILE_SIZE) - 1;
@@ -312,10 +313,11 @@ export function FlyerViewer({
       return cx >= activePage.left && cx <= activePage.right;
     });
 
-    // Base fit dimensions: in fullscreen fit cleanly to screen height (~88vh)
-    const baseFitH = isFullscreen ? 820 : 680;
-    const baseFitW = isFullscreen ? 1100 : 820;
+    // Base fit dimensions; multiply directly by zoom so every <img> decodes directly at crisp screen resolution!
+    const baseFitH = isFullscreen ? 840 : 680;
+    const baseFitW = isFullscreen ? 1120 : 840;
     const fitScale = Math.min(baseFitW / pageW, baseFitH / pageH);
+    const totalScale = fitScale * zoom;
 
     return {
       res,
@@ -323,9 +325,9 @@ export function FlyerViewer({
       pageTopPx,
       pageW,
       pageH,
-      fitScale,
-      baseW: Math.round(pageW * fitScale),
-      baseH: Math.round(pageH * fitScale),
+      totalScale,
+      displayW: Math.round(pageW * totalScale),
+      displayH: Math.round(pageH * totalScale),
       tiles,
       pageItems,
     };
@@ -530,7 +532,7 @@ export function FlyerViewer({
       {loading ? (
         <div className="flex flex-1 flex-col items-center justify-center py-24 gap-3 text-[#535C57]">
           <Loader2 className="h-7 w-7 animate-spin text-[#114B3C]" />
-          <p className="text-sm font-medium">Chargement du circulaire {flyer.merchant}…</p>
+          <p className="text-sm font-medium">Chargement du circulaire HD {flyer.merchant}…</p>
         </div>
       ) : error ? (
         <div className="flex flex-1 flex-col items-center justify-center py-20 px-4 text-center">
@@ -586,7 +588,6 @@ export function FlyerViewer({
           {/* FULLSCREEN FLOATING ULTRA-DISCREET TOP GLASS PILL */}
           {isFullscreen && (
             <div className="pointer-events-none absolute top-3 inset-x-3 z-30 flex items-center justify-between gap-2">
-              {/* Compact store pill */}
               <div
                 className={`pointer-events-auto inline-flex items-center gap-2 rounded-full px-3 py-1.5 backdrop-blur-md transition opacity-75 hover:opacity-100 shadow-lg ${
                   isLightBackdrop
@@ -603,6 +604,9 @@ export function FlyerViewer({
                   />
                 )}
                 <span className="text-xs font-extrabold">{flyer.merchant}</span>
+                <span className="rounded bg-white/15 px-1.5 py-0.5 font-mono text-[9px] font-bold text-[#A7E5CE]">
+                  HD
+                </span>
                 <button
                   type="button"
                   onClick={() => onToggleFavoriteMerchant(flyer)}
@@ -615,7 +619,6 @@ export function FlyerViewer({
                 </button>
               </div>
 
-              {/* Discreet right controls pill (Zoom, Backdrop, Zones, Grille, Exit) */}
               <div
                 className={`pointer-events-auto flex items-center gap-1 rounded-full px-2 py-1 backdrop-blur-md transition opacity-75 hover:opacity-100 shadow-lg ${
                   isLightBackdrop
@@ -764,7 +767,7 @@ export function FlyerViewer({
             </>
           )}
 
-          {/* INTERACTIVE CAMERA CANVAS (Direct Mouse-Wheel Zoom + Free Click-and-Drag Pan!) */}
+          {/* ULTRA-HD INTERACTIVE CAMERA CANVAS (True Native Pixels — ZERO CSS Scale Blur!) */}
           <div
             ref={viewportRef}
             style={canvasBackgroundStyle}
@@ -813,130 +816,138 @@ export function FlyerViewer({
               isFullscreen ? "h-full w-full" : "min-h-[68vh] p-4"
             } ${isPanning ? "cursor-grabbing" : "cursor-grab"}`}
           >
-            {/* Camera Transform Layer */}
+            {/* Pan-Only Transform Layer (NO scale() here -> native crisp Retina tile rendering!) */}
             <div
               style={{
-                transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
-                transformOrigin: "center center",
-                willChange: "transform",
+                transform: `translate3d(${pan.x}px, ${pan.y}px, 0)`,
+                width: `${visualCanvas.displayW}px`,
+                height: `${visualCanvas.displayH}px`,
               }}
               className="relative bg-white shadow-[0_24px_70px_rgba(0,0,0,0.55)] rounded-md overflow-hidden shrink-0"
             >
-              <div
-                style={{
-                  position: "relative",
-                  width: `${visualCanvas.baseW}px`,
-                  height: `${visualCanvas.baseH}px`,
-                }}
-              >
-                {/* Rendered high-res Wishabi TMS tiles */}
-                <div
+              {/* Rendered ULTRA-HD Native Wishabi TMS Tiles directly at true display pixels */}
+              {visualCanvas.tiles.map((tile) => (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  key={tile.key}
+                  src={tile.url}
+                  alt=""
+                  loading="eager"
+                  decoding="async"
+                  draggable={false}
                   style={{
                     position: "absolute",
-                    inset: 0,
-                    transformOrigin: "top left",
-                    transform: `scale(${visualCanvas.fitScale})`,
-                    width: `${visualCanvas.pageW}px`,
-                    height: `${visualCanvas.pageH}px`,
-                    overflow: "hidden",
+                    left: `${tile.x * visualCanvas.totalScale}px`,
+                    top: `${tile.y * visualCanvas.totalScale}px`,
+                    width: `${(TILE_SIZE + 0.9) * visualCanvas.totalScale}px`,
+                    height: `${(TILE_SIZE + 0.9) * visualCanvas.totalScale}px`,
+                    maxWidth: "none",
+                    userSelect: "none",
+                    display: "block",
                   }}
-                >
-                  {visualCanvas.tiles.map((tile) => (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      key={tile.key}
-                      src={tile.url}
-                      alt=""
-                      loading="eager"
-                      draggable={false}
+                />
+              ))}
+
+              {/* Subtle dim veil over non-hovered areas ONLY when hovering a product for crisp focus! */}
+              {showHotspots && hoveredItemId !== null && !isPanning && (
+                <div className="pointer-events-none absolute inset-0 bg-black/[0.08] transition-opacity duration-200" />
+              )}
+
+              {/* Premium Tactile Interactive Product Hotspots (Crisp Real Screen Pixels!) */}
+              {showHotspots &&
+                visualCanvas.pageItems.map((it) => {
+                  const s = visualCanvas.totalScale;
+                  const leftPx = (it.left / visualCanvas.res - visualCanvas.pageLeftPx) * s;
+                  const topPx = (-it.top / visualCanvas.res - visualCanvas.pageTopPx) * s;
+                  const wPx = ((it.right - it.left) / visualCanvas.res) * s;
+                  const hPx = ((it.top - it.bottom) / visualCanvas.res) * s;
+                  if (wPx < 18 || hPx < 18) return null;
+
+                  const hovered = hoveredItemId === it.id && !isPanning;
+                  const added = isInList(it.id);
+                  const nearBottom = topPx + hPx > visualCanvas.displayH - 56;
+
+                  return (
+                    <div
+                      key={it.id}
+                      role="button"
+                      tabIndex={0}
+                      onMouseEnter={() => setHoveredItemId(it.id)}
+                      onMouseLeave={() => setHoveredItemId((cur) => (cur === it.id ? null : cur))}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (dragRef.current.moved) {
+                          dragRef.current.moved = false;
+                          return;
+                        }
+                        onSelectItem(it);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          onSelectItem(it);
+                        }
+                      }}
                       style={{
                         position: "absolute",
-                        left: `${tile.x}px`,
-                        top: `${tile.y}px`,
-                        width: `${TILE_SIZE + 0.6}px`,
-                        height: `${TILE_SIZE + 0.6}px`,
-                        maxWidth: "none",
-                        userSelect: "none",
-                        display: "block",
+                        left: `${leftPx}px`,
+                        top: `${topPx}px`,
+                        width: `${wPx}px`,
+                        height: `${hPx}px`,
+                        zIndex: hovered ? 25 : added ? 12 : 5,
                       }}
-                    />
-                  ))}
+                      className={`group cursor-pointer rounded-xl transition-all duration-200 ease-out ${
+                        hovered
+                          ? "scale-[1.022] bg-white/[0.06] ring-[3px] ring-white shadow-[0_0_0_5px_rgba(17,75,60,0.85),0_14px_34px_rgba(0,0,0,0.42)]"
+                          : added
+                            ? "ring-2 ring-[#114B3C] bg-[#114B3C]/10 shadow-sm"
+                            : "hover:ring-2 hover:ring-white/90"
+                      }`}
+                    >
+                      {/* Corner crisp tick badge when already in list */}
+                      {added && !hovered && (
+                        <span className="absolute top-1.5 right-1.5 inline-flex items-center gap-0.5 rounded-full bg-[#114B3C] px-2 py-0.5 text-[10px] font-extrabold text-white shadow-md">
+                          <Check className="h-3 w-3" />
+                          Liste
+                        </span>
+                      )}
 
-                  {/* Interactive product hotspots aligned pixel-for-pixel */}
-                  {showHotspots &&
-                    visualCanvas.pageItems.map((it) => {
-                      const leftPx = it.left / visualCanvas.res - visualCanvas.pageLeftPx;
-                      const topPx = -it.top / visualCanvas.res - visualCanvas.pageTopPx;
-                      const wPx = (it.right - it.left) / visualCanvas.res;
-                      const hPx = (it.top - it.bottom) / visualCanvas.res;
-                      if (wPx < 14 || hPx < 14) return null;
-
-                      const hovered = hoveredItemId === it.id;
-                      const added = isInList(it.id);
-
-                      return (
+                      {/* Sleek Floating Product Preview & Quick-Add Pill on Hover */}
+                      {hovered && (
                         <div
-                          key={it.id}
-                          role="button"
-                          tabIndex={0}
-                          onMouseEnter={() => setHoveredItemId(it.id)}
-                          onMouseLeave={() => setHoveredItemId(null)}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            if (dragRef.current.moved) {
-                              dragRef.current.moved = false;
-                              return;
-                            }
-                            onSelectItem(it);
-                          }}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter" || e.key === " ") {
-                              e.preventDefault();
-                              onSelectItem(it);
-                            }
-                          }}
-                          style={{
-                            position: "absolute",
-                            left: `${leftPx}px`,
-                            top: `${topPx}px`,
-                            width: `${wPx}px`,
-                            height: `${hPx}px`,
-                          }}
-                          className={`cursor-pointer transition-all duration-150 rounded-xs ${
-                            added
-                              ? "ring-2 ring-[#114B3C] bg-[#114B3C]/12"
-                              : hovered
-                                ? "ring-2 ring-[#D94E28] bg-[#D94E28]/10 shadow-sm"
-                                : "hover:ring-2 hover:ring-[#D94E28]"
+                          className={`absolute left-1/2 -translate-x-1/2 flex items-center gap-2 rounded-full bg-[#111513]/92 backdrop-blur-md border border-white/20 pl-2.5 pr-1.5 py-1 text-white shadow-2xl whitespace-nowrap max-w-[280px] transition-all duration-150 ${
+                            nearBottom ? "-top-10" : "-bottom-10"
                           }`}
-                          title={`${it.name} — ${it.priceDisplay} (cliquer pour fiche & comparateur)`}
                         >
-                          {(hovered || added) && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onAddToList(it);
-                              }}
-                              style={{
-                                transform: `scale(${1 / (visualCanvas.fitScale * zoom)})`,
-                                transformOrigin: "top right",
-                              }}
-                              className={`absolute top-1.5 right-1.5 inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-extrabold shadow-lg cursor-pointer whitespace-nowrap ${
-                                added
-                                  ? "bg-[#114B3C] text-white"
-                                  : "bg-[#D94E28] text-white hover:bg-[#114B3C]"
-                              }`}
-                            >
-                              {added ? <Check className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
-                              {it.price ? formatCAD(it.price) : "Liste"}
-                            </button>
+                          <span className="text-xs shrink-0">{getFoodEmoji(it.name, it.aisle)}</span>
+                          <span className="text-[11px] font-bold truncate max-w-[135px]">
+                            {it.name}
+                          </span>
+                          {it.price !== null && (
+                            <span className="font-mono text-xs font-black text-[#FFD100] shrink-0">
+                              {formatCAD(it.price)}
+                            </span>
                           )}
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onAddToList(it);
+                            }}
+                            className={`inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-[10px] font-extrabold transition cursor-pointer shrink-0 ${
+                              added
+                                ? "bg-[#114B3C] text-white"
+                                : "bg-[#D94E28] text-white hover:bg-[#114B3C]"
+                            }`}
+                          >
+                            {added ? <Check className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
+                            {added ? "Ajouté" : "Liste"}
+                          </button>
                         </div>
-                      );
-                    })}
-                </div>
-              </div>
+                      )}
+                    </div>
+                  );
+                })}
             </div>
           </div>
 
@@ -978,7 +989,7 @@ export function FlyerViewer({
                 </button>
                 <span className="h-3 w-px bg-white/25" />
                 <span className="text-white/75 hidden sm:inline">
-                  Molette = Zoom · Glisser = Déplacer · Clic produit = Fiche & Prix
+                  Molette = Zoom HD · Glisser = Déplacer · Clic produit = Fiche & Prix
                 </span>
               </div>
             </div>
@@ -991,11 +1002,11 @@ export function FlyerViewer({
                 <strong>
                   Page {activePage?.page ?? 1} / {pages.length}
                 </strong>{" "}
-                · {visualCanvas.pageItems.length} produits cliquables — clique sur un produit pour
-                ouvrir sa <strong>fiche complète</strong>.
+                · {visualCanvas.pageItems.length} produits cliquables — survole un aliment pour le
+                détourer et clique pour voir ses <strong>stats & prix concurrents</strong>.
               </span>
               <span className="hidden sm:inline font-mono text-[11px] text-[#7F8782]">
-                Molette zoom · Glisser déplacer · Double-clic zoom · F plein écran
+                Molette zoom HD · Glisser déplacer · Double-clic zoom · F plein écran
               </span>
             </div>
           )}
@@ -1070,7 +1081,6 @@ export function FlyerViewer({
                     )}
                   </div>
 
-                  {/* Clean Zero-Overlap Stacked Footer */}
                   <div className="p-3.5 flex flex-col flex-1 gap-2">
                     <div className="text-[11px] font-medium text-[#7F8782]">
                       {getAisleEmoji(it.aisle)} {it.aisle}
