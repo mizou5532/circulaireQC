@@ -248,6 +248,10 @@ export interface ShoppingListItem {
   validTo: string | null;
   saleStory: string | null;
   notes: string | null;
+  couponDiscount?: number | null;
+  cashbackDiscount?: number | null;
+  loyaltyBonusDollars?: number | null;
+  couponNote?: string | null;
   createdAt: string;
 }
 
@@ -286,11 +290,34 @@ export interface CustomStoreFilter {
   createdAt: string;
 }
 
+export type LoyaltyWalletProgramId =
+  | "pc_optimum"
+  | "scene_plus"
+  | "moi"
+  | "costco"
+  | "jean_coutu"
+  | "adonis"
+  | "air_miles"
+  | "custom";
+
+export interface LoyaltyWalletCard {
+  id: string;
+  programId: LoyaltyWalletProgramId;
+  label: string;
+  cardNumber: string;
+  barcodeFormat: "CODE128" | "EAN13" | "QR";
+  color: string;
+  createdAt: string;
+}
+
 export interface UserProfileState {
   syncCode: string;
   postalCode: string;
   priceMatchStore: string; // e.g. "Maxi" or "Walmart"
   loyaltyCards: LoyaltyProgram[];
+  loyaltyWallet?: LoyaltyWalletCard[];
+  customAisleOrder?: GroceryAisle[];
+  aisleOrderByStore?: Record<string, GroceryAisle[]>;
   halalPreference: boolean;
   weeklyBudgetTarget: number;
   familySyncEnabled: boolean;

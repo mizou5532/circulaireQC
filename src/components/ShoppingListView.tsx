@@ -2,12 +2,17 @@
 
 import { useMemo, useState } from "react";
 import {
+  ArrowDown,
   ArrowRightLeft,
+  ArrowUp,
+  ArrowUpDown,
   Check,
   CheckCircle2,
+  CreditCard,
   Eye,
   EyeOff,
   FolderPlus,
+  GripVertical,
   ListChecks,
   Minus,
   Palette,
@@ -19,10 +24,21 @@ import {
   ShoppingBasket,
   Sparkles,
   Store,
+  Ticket,
   Trash2,
   X,
 } from "lucide-react";
 import { classifyAisle, formatCAD } from "@/lib/pricing";
+import { getAisleEmoji } from "@/lib/search-taxonomy";
+import {
+  AISLE_ROUTE_PRESETS,
+  computeItemNetPricing,
+  computeListMetrics,
+  moveAisleInOrder,
+  normalizeAisleOrder,
+  reorderAisleOrder,
+  sortAisleGroups,
+} from "@/lib/shopping-helpers";
 import type { GroceryAisle, ShoppingListCollection, ShoppingListItem } from "@/lib/types";
 import type { PriceMatchProofData } from "./PriceMatchSheet";
 
@@ -37,11 +53,23 @@ export const LIST_COLORS = [
   { name: "Ardoise", hex: "#334155" },
 ];
 
+export interface ItemCouponPatch {
+  couponDiscount?: number | null;
+  cashbackDiscount?: number | null;
+  loyaltyBonusDollars?: number | null;
+  couponNote?: string | null;
+}
+
 interface ShoppingListViewProps {
   lists: ShoppingListCollection[];
   activeListId: string;
   priceMatchStore: string;
   compact?: boolean;
+  walletCardCount?: number;
+  customAisleOrder?: GroceryAisle[];
+  aisleOrderByStore?: Record<string, GroceryAisle[]>;
+  onUpdateAisleOrder?: (order: GroceryAisle[], storeKey?: string | null) => void;
+  onUpdateItemCoupons?: (itemId: string, patch: ItemCouponPatch) => void;
   onSelectList: (listId: string) => void;
   onCreateList: (name: string, color: string) => void;
   onUpdateListMeta: (
@@ -57,8 +85,17 @@ interface ShoppingListViewProps {
   onClearChecked: () => void;
   onAddManualItem: (name: string, aisle: GroceryAisle) => void;
   onOpenPriceMatch: (proof: PriceMatchProofData) => void;
+  onOpenWallet?: () => void;
   onOpenScanner?: () => void;
   onArchiveBasket?: () => void;
+}
+
+function parseDollarInput(raw: string): number | null {
+  const cleaned = raw.replace(",", ".").trim();
+  if (!cleaned) return null;
+  const val = Number.parseFloat(cleaned);
+  if (!Number.isFinite(val) || val <= 0) return null;
+  return Math.round(val * 100) / 100;
 }
 
 export function ShoppingListView({
@@ -66,6 +103,11 @@ export function ShoppingListView({
   activeListId,
   priceMatchStore,
   compact = false,
+  walletCardCount = 0,
+  customAisleOrder,
+  aisleOrderByStore,
+  onUpdateAisleOrder,
+  onUpdateItemCoupons,
   onSelectList,
   onCreateList,
   onUpdateListMeta,
@@ -78,6 +120,7 @@ export function ShoppingListView({
   onClearChecked,
   onAddManualItem,
   onOpenPriceMatch,
+  onOpenWallet,
   onOpenScanner,
   onArchiveBasket,
 }: ShoppingListViewProps) {
@@ -93,6 +136,14 @@ export function ShoppingListView({
   const [renameValue, setRenameValue] = useState("");
   const [showHiddenLists, setShowHiddenLists] = useState(false);
   const [movingItemId, setMovingItemId] = useState<string | null>(null);
+
+  // V3 #10 Couponing inline drawer state
+  const [couponItemId, setCouponItemId] = useState<string | null>(null);
+
+  // V3 #11 Custom Aisle Order editor state
+  const [aisleEditorOpen, setAisleEditorOpen] = useState(false);
+  const [selectedRouteStore, setSelectedRouteStore] = useState<string>("__DEFAULT__");
+  const [dragAisleIdx, setDragAisleIdx] = useState<number | null>(null);
 
   const visibleLists = useMemo(() => lists.filter((l) => !l.hidden), [lists]);
   const hiddenLists = useMemo(() => lists.filter((l) => l.hidden), [lists]);
@@ -118,24 +169,31 @@ export function ShoppingListView({
     [lists, activeList.id]
   );
 
+  // Effective aisle order (supports optional per-store profile!)
+  const activeAisleOrder = useMemo(() => {
+    if (selectedRouteStore !== "__DEFAULT__" && aisleOrderByStore?.[selectedRouteStore]) {
+      return normalizeAisleOrder(aisleOrderByStore[selectedRouteStore]);
+    }
+    return normalizeAisleOrder(customAisleOrder);
+  }, [selectedRouteStore, aisleOrderByStore, customAisleOrder]);
+
+  const storeRouteChoices = useMemo(() => {
+    const base = ["Maxi", "Super C", "IGA", "Metro", "Walmart", "Costco", "Adonis"];
+    const fromItems = items
+      .map((i) => i.merchant)
+      .filter((m) => m && m !== "Ajout manuel");
+    return Array.from(new Set([...base, ...fromItems]));
+  }, [items]);
+
   const stats = useMemo(() => {
-    let total = 0;
-    let savings = 0;
-    let checkedCount = 0;
-    let priceMatchCount = 0;
+    const metrics = computeListMetrics(items);
     const byStore = new Map<string, { count: number; subtotal: number }>();
 
     for (const it of items) {
-      if (it.checked) checkedCount += 1;
-      if (it.isPriceMatch) priceMatchCount += 1;
-      const lineTotal = (it.price ?? 0) * it.quantity;
-      total += lineTotal;
-      if (it.originalPrice && it.price && it.originalPrice > it.price) {
-        savings += (it.originalPrice - it.price) * it.quantity;
-      }
+      const p = computeItemNetPricing(it);
       const key = it.isPriceMatch ? `${priceMatchStore} (Imbattable)` : it.merchant;
       const curr = byStore.get(key) ?? { count: 0, subtotal: 0 };
-      byStore.set(key, { count: curr.count + 1, subtotal: curr.subtotal + lineTotal });
+      byStore.set(key, { count: curr.count + 1, subtotal: curr.subtotal + p.lineNet });
     }
 
     const storeBreakdown = Array.from(byStore.entries())
@@ -145,10 +203,7 @@ export function ShoppingListView({
     const distinctOriginalStores = new Set(items.map((i) => i.merchant)).size;
 
     return {
-      total,
-      savings,
-      checkedCount,
-      priceMatchCount,
+      ...metrics,
       storeBreakdown,
       distinctOriginalStores,
     };
@@ -170,15 +225,27 @@ export function ShoppingListView({
       map.set(key, list);
     }
 
-    return Array.from(map.entries())
-      .map(([group, list]) => ({
-        group,
-        items: [...list].sort((a, b) => Number(a.checked) - Number(b.checked)),
-      }))
-      .sort((a, b) => a.group.localeCompare(b.group, "fr-CA"));
-  }, [items, groupBy]);
+    const entries = Array.from(map.entries()).map(([group, list]) => ({
+      group,
+      items: [...list].sort((a, b) => Number(a.checked) - Number(b.checked)),
+    }));
+
+    if (groupBy === "aisle") {
+      return sortAisleGroups(entries, activeAisleOrder);
+    }
+
+    return entries.sort((a, b) => a.group.localeCompare(b.group, "fr-CA"));
+  }, [items, groupBy, activeAisleOrder]);
 
   const progressPct = items.length ? Math.round((stats.checkedCount / items.length) * 100) : 0;
+
+  const commitAisleOrder = (nextOrder: GroceryAisle[]) => {
+    if (!onUpdateAisleOrder) return;
+    onUpdateAisleOrder(
+      nextOrder,
+      selectedRouteStore === "__DEFAULT__" ? null : selectedRouteStore
+    );
+  };
 
   return (
     <div className="space-y-4">
@@ -383,13 +450,31 @@ export function ShoppingListView({
             <p className="text-xs text-[#535C57] mt-0.5">
               {items.length === 0
                 ? "Liste vide — ajoute des rabais depuis les circulaires ou le comparateur."
-                : `${stats.checkedCount} / ${items.length} dans le panier · Estimé ${formatCAD(
-                    stats.total
+                : `${stats.checkedCount} / ${items.length} dans le panier · Net estimé ${formatCAD(
+                    stats.netTotal
                   )}`}
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
+            {/* V3 #9 — 1-Tap Loyalty Wallet Button (In-store checkout!) */}
+            {onOpenWallet && (
+              <button
+                type="button"
+                onClick={onOpenWallet}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#181C1A]/20 bg-[#181C1A] px-3 py-1.5 text-xs font-extrabold text-white hover:bg-[#114B3C] transition cursor-pointer"
+                title="Afficher tes cartes de fidélité en code-barres plein écran à la caisse"
+              >
+                <CreditCard className="h-3.5 w-3.5 text-[#FFD100]" />
+                <span>{compact ? "Cartes" : "Mes cartes"}</span>
+                {walletCardCount > 0 && (
+                  <span className="rounded-full bg-white/20 px-1.5 text-[10px] font-mono">
+                    {walletCardCount}
+                  </span>
+                )}
+              </button>
+            )}
+
             {onOpenScanner && !compact && (
               <button
                 type="button"
@@ -496,7 +581,7 @@ export function ShoppingListView({
           </div>
         )}
 
-        {/* Progress Bar */}
+        {/* Progress Bar + Net Couponing Total (#10) */}
         {items.length > 0 && (
           <div className="space-y-1.5">
             <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#EFEAE0]">
@@ -506,14 +591,28 @@ export function ShoppingListView({
               />
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <span className="font-mono font-bold text-[#114B3C] tabular-nums">
-                Total estimé : {formatCAD(stats.total)}
-              </span>
-              {stats.savings > 0 && (
-                <span className="font-semibold text-[#D94E28]">
-                  Économies circulaires : -{formatCAD(stats.savings)}
+              <div className="flex items-center gap-2">
+                <span className="font-mono font-extrabold text-[#114B3C] tabular-nums">
+                  Total net : {formatCAD(stats.netTotal)}
                 </span>
-              )}
+                {stats.couponSavings > 0 && (
+                  <span className="font-mono text-[11px] text-[#7F8782] line-through tabular-nums">
+                    {formatCAD(stats.grossTotal)}
+                  </span>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {stats.couponSavings > 0 && (
+                  <span className="rounded-full bg-[#E6F2EE] px-2 py-0.5 text-[11px] font-extrabold text-[#114B3C]">
+                    🎟️ -{formatCAD(stats.couponSavings)} coupons
+                  </span>
+                )}
+                {stats.totalSavings > 0 && (
+                  <span className="font-bold text-[#D94E28]">
+                    Économies totales : -{formatCAD(stats.totalSavings)}
+                  </span>
+                )}
+              </div>
             </div>
           </div>
         )}
@@ -548,37 +647,166 @@ export function ShoppingListView({
 
         {/* Grouping tabs */}
         {items.length > 0 && (
-          <div className="grid grid-cols-3 gap-1 rounded-xl bg-[#F7F5F0] p-1 border border-[#E5DFD3]">
-            <button
-              onClick={() => setGroupBy("store")}
-              className={`rounded-lg py-1.5 text-[11px] font-bold transition cursor-pointer ${
-                groupBy === "store"
-                  ? "bg-white text-[#114B3C] shadow-xs"
-                  : "text-[#535C57] hover:text-[#181C1A]"
-              }`}
-            >
-              Par magasin
-            </button>
-            <button
-              onClick={() => setGroupBy("aisle")}
-              className={`rounded-lg py-1.5 text-[11px] font-bold transition cursor-pointer ${
-                groupBy === "aisle"
-                  ? "bg-white text-[#114B3C] shadow-xs"
-                  : "text-[#535C57] hover:text-[#181C1A]"
-              }`}
-            >
-              Par rayon
-            </button>
-            <button
-              onClick={() => setGroupBy("pricematch")}
-              className={`rounded-lg py-1.5 text-[11px] font-bold transition cursor-pointer ${
-                groupBy === "pricematch"
-                  ? "bg-white text-[#114B3C] shadow-xs"
-                  : "text-[#535C57] hover:text-[#181C1A]"
-              }`}
-            >
-              Imbattables ({stats.priceMatchCount})
-            </button>
+          <div className="space-y-2">
+            <div className="grid grid-cols-3 gap-1 rounded-xl bg-[#F7F5F0] p-1 border border-[#E5DFD3]">
+              <button
+                onClick={() => setGroupBy("store")}
+                className={`rounded-lg py-1.5 text-[11px] font-bold transition cursor-pointer ${
+                  groupBy === "store"
+                    ? "bg-white text-[#114B3C] shadow-xs"
+                    : "text-[#535C57] hover:text-[#181C1A]"
+                }`}
+              >
+                Par magasin
+              </button>
+              <button
+                onClick={() => setGroupBy("aisle")}
+                className={`rounded-lg py-1.5 text-[11px] font-bold transition cursor-pointer ${
+                  groupBy === "aisle"
+                    ? "bg-white text-[#114B3C] shadow-xs"
+                    : "text-[#535C57] hover:text-[#181C1A]"
+                }`}
+              >
+                Par rayon
+              </button>
+              <button
+                onClick={() => setGroupBy("pricematch")}
+                className={`rounded-lg py-1.5 text-[11px] font-bold transition cursor-pointer ${
+                  groupBy === "pricematch"
+                    ? "bg-white text-[#114B3C] shadow-xs"
+                    : "text-[#535C57] hover:text-[#181C1A]"
+                }`}
+              >
+                Imbattables ({stats.priceMatchCount})
+              </button>
+            </div>
+
+            {/* V3 #11 — Custom Aisle Order Bar & Editor (when sorted "Par rayon") */}
+            {groupBy === "aisle" && onUpdateAisleOrder && (
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setAisleEditorOpen((v) => !v)}
+                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-extrabold transition cursor-pointer ${
+                      aisleEditorOpen
+                        ? "border-[#114B3C] bg-[#114B3C] text-white"
+                        : "border-[#B6DDD0] bg-[#F3FAF7] text-[#114B3C] hover:bg-[#E6F2EE]"
+                    }`}
+                  >
+                    <ArrowUpDown className="h-3.5 w-3.5" />
+                    ↕️ Ordre des rayons
+                    {selectedRouteStore !== "__DEFAULT__" ? ` (${selectedRouteStore})` : ""}
+                  </button>
+
+                  {!aisleEditorOpen && (
+                    <span className="text-[11px] text-[#7F8782]">
+                      Adapte le parcours à ton magasin pour zéro aller-retour
+                    </span>
+                  )}
+                </div>
+
+                {aisleEditorOpen && (
+                  <div className="rounded-xl border border-[#B6DDD0] bg-[#FAF8F4] p-3 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-extrabold text-[#114B3C]">
+                        Personnalise ton parcours en magasin
+                      </span>
+                      <select
+                        value={selectedRouteStore}
+                        onChange={(e) => setSelectedRouteStore(e.target.value)}
+                        className="rounded-lg border border-[#D5CEC0] bg-white px-2.5 py-1 text-[11px] font-bold text-[#181C1A]"
+                      >
+                        <option value="__DEFAULT__">Parcours par défaut</option>
+                        {storeRouteChoices.map((st) => (
+                          <option key={st} value={st}>
+                            Parcours {st}
+                            {aisleOrderByStore?.[st] ? " ✓" : ""}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {/* Quick Route Presets */}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[10px] font-bold text-[#7F8782]">Modèles :</span>
+                      {AISLE_ROUTE_PRESETS.map((preset) => (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => commitAisleOrder(preset.order)}
+                          title={preset.description}
+                          className="rounded-lg border border-[#D5CEC0] bg-white px-2.5 py-1 text-[11px] font-bold text-[#181C1A] hover:border-[#114B3C] hover:bg-[#E6F2EE] transition cursor-pointer"
+                        >
+                          {preset.emoji} {preset.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {/* Tactile Up/Down + Desktop Drag-and-Drop Aisle List */}
+                    <div className="space-y-1">
+                      {activeAisleOrder.map((aisle, idx) => (
+                        <div
+                          key={aisle}
+                          draggable
+                          onDragStart={() => setDragAisleIdx(idx)}
+                          onDragOver={(e) => e.preventDefault()}
+                          onDrop={() => {
+                            if (dragAisleIdx !== null && dragAisleIdx !== idx) {
+                              commitAisleOrder(
+                                reorderAisleOrder(activeAisleOrder, dragAisleIdx, idx)
+                              );
+                            }
+                            setDragAisleIdx(null);
+                          }}
+                          onDragEnd={() => setDragAisleIdx(null)}
+                          className={`flex items-center justify-between gap-2 rounded-lg border bg-white px-2.5 py-1.5 text-xs transition ${
+                            dragAisleIdx === idx
+                              ? "border-[#114B3C] opacity-60"
+                              : "border-[#EFEAE0] hover:border-[#CFC6B5]"
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <GripVertical className="h-3.5 w-3.5 text-[#7F8782] shrink-0 cursor-grab hidden sm:block" />
+                            <span className="font-mono text-[10px] font-bold text-[#7F8782] w-4">
+                              {idx + 1}.
+                            </span>
+                            <span className="font-bold text-[#181C1A] truncate">
+                              {getAisleEmoji(aisle)} {aisle}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              disabled={idx === 0}
+                              onClick={() =>
+                                commitAisleOrder(moveAisleInOrder(activeAisleOrder, aisle, -1))
+                              }
+                              className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#E5DFD3] bg-[#FAF8F4] text-[#181C1A] hover:bg-[#114B3C] hover:text-white disabled:opacity-30 cursor-pointer"
+                              aria-label={`Monter ${aisle}`}
+                            >
+                              <ArrowUp className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={idx === activeAisleOrder.length - 1}
+                              onClick={() =>
+                                commitAisleOrder(moveAisleInOrder(activeAisleOrder, aisle, 1))
+                              }
+                              className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#E5DFD3] bg-[#FAF8F4] text-[#181C1A] hover:bg-[#114B3C] hover:text-white disabled:opacity-30 cursor-pointer"
+                              aria-label={`Descendre ${aisle}`}
+                            >
+                              <ArrowDown className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -588,7 +816,7 @@ export function ShoppingListView({
         <div className="qc-card p-4 bg-[#F3FAF7] border-[#B6DDD0] space-y-2">
           <div className="flex items-center gap-2 text-sm font-extrabold text-[#114B3C]">
             <Sparkles className="h-4 w-4" />
-            Optimiseur de tournée & Imbattable ({priceMatchStore})
+            Optimiseur de tournée &amp; Imbattable ({priceMatchStore})
           </div>
           <p className="text-xs text-[#2D4F44] leading-relaxed">
             Cette liste couvre <strong>{stats.distinctOriginalStores} bannières</strong>. Au lieu de
@@ -635,7 +863,7 @@ export function ShoppingListView({
             <div key={group} className="qc-card overflow-hidden">
               <div className="flex items-center justify-between bg-[#FAF8F4] border-b border-[#EFEAE0] px-3.5 py-2">
                 <span className="text-xs font-extrabold uppercase tracking-wide text-[#114B3C]">
-                  {group}
+                  {groupBy === "aisle" ? `${getAisleEmoji(group)} ${group}` : group}
                 </span>
                 <span className="text-[11px] font-mono font-semibold text-[#535C57]">
                   {groupItems.filter((i) => i.checked).length}/{groupItems.length}
@@ -643,180 +871,352 @@ export function ShoppingListView({
               </div>
 
               <div className="divide-y divide-[#EFEAE0]">
-                {groupItems.map((it) => (
-                  <div
-                    key={it.id}
-                    className={`p-3 flex items-start gap-3 transition ${
-                      it.checked ? "bg-[#FAF8F4] opacity-60" : "bg-white"
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => onToggleChecked(it.id)}
-                      aria-label={it.checked ? "Décocher" : "Cocher comme pris"}
-                      style={
-                        it.checked
-                          ? { backgroundColor: activeList.color, borderColor: activeList.color }
-                          : undefined
-                      }
-                      className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border-2 transition cursor-pointer ${
-                        it.checked
-                          ? "text-white"
-                          : "border-[#CFC6B5] bg-white hover:border-[#114B3C]"
+                {groupItems.map((it) => {
+                  const pricing = computeItemNetPricing(it);
+                  const couponOpen = couponItemId === it.id;
+
+                  return (
+                    <div
+                      key={it.id}
+                      className={`p-3 flex flex-col gap-2 transition ${
+                        it.checked ? "bg-[#FAF8F4] opacity-65" : "bg-white"
                       }`}
                     >
-                      {it.checked && <Check className="h-4 w-4 stroke-[3]" />}
-                    </button>
+                      <div className="flex items-start gap-3">
+                        <button
+                          type="button"
+                          onClick={() => onToggleChecked(it.id)}
+                          aria-label={it.checked ? "Décocher" : "Cocher comme pris"}
+                          style={
+                            it.checked
+                              ? { backgroundColor: activeList.color, borderColor: activeList.color }
+                              : undefined
+                          }
+                          className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border-2 transition cursor-pointer ${
+                            it.checked
+                              ? "text-white"
+                              : "border-[#CFC6B5] bg-white hover:border-[#114B3C]"
+                          }`}
+                        >
+                          {it.checked && <Check className="h-4 w-4 stroke-[3]" />}
+                        </button>
 
-                    {it.cutoutImageUrl && !compact && (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={it.cutoutImageUrl}
-                        alt={it.name}
-                        className="h-14 w-14 rounded-lg object-contain bg-white border border-[#EFEAE0] p-1 shrink-0"
-                      />
-                    )}
-
-                    <div className="flex-1 min-w-0">
-                      <div
-                        className={`text-sm font-bold leading-snug ${
-                          it.checked ? "line-through text-[#7F8782]" : "text-[#181C1A]"
-                        }`}
-                      >
-                        {it.name}
-                      </div>
-
-                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-[#535C57]">
-                        <span className="font-semibold text-[#114B3C]">{it.merchant}</span>
-                        {it.unitBadge && (
-                          <span className="font-mono text-[#7F8782]">· {it.unitBadge}</span>
+                        {it.cutoutImageUrl && !compact && (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={it.cutoutImageUrl}
+                            alt={it.name}
+                            className="h-14 w-14 rounded-lg object-contain bg-white border border-[#EFEAE0] p-1 shrink-0"
+                          />
                         )}
-                        {it.isPriceMatch && (
-                          <span className="inline-flex items-center gap-0.5 rounded bg-[#E6F2EE] px-1.5 py-0.5 text-[10px] font-bold text-[#114B3C]">
-                            <ShieldCheck className="h-3 w-3" />
-                            Imbattable
-                          </span>
-                        )}
-                      </div>
 
-                      <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                        <div className="inline-flex items-center rounded-lg border border-[#E5DFD3] bg-[#FAF8F4]">
-                          <button
-                            type="button"
-                            onClick={() => onChangeQty(it.id, -1)}
-                            className="p-1 text-[#535C57] hover:text-[#181C1A] cursor-pointer"
-                            aria-label="Diminuer quantité"
+                        <div className="flex-1 min-w-0">
+                          <div
+                            className={`text-sm font-bold leading-snug ${
+                              it.checked ? "line-through text-[#7F8782]" : "text-[#181C1A]"
+                            }`}
                           >
-                            <Minus className="h-3.5 w-3.5" />
-                          </button>
-                          <span className="px-2 font-mono text-xs font-bold tabular-nums">
-                            {it.quantity}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => onChangeQty(it.id, 1)}
-                            className="p-1 text-[#535C57] hover:text-[#181C1A] cursor-pointer"
-                            aria-label="Augmenter quantité"
-                          >
-                            <Plus className="h-3.5 w-3.5" />
-                          </button>
+                            {it.name}
+                          </div>
+
+                          <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-[#535C57]">
+                            <span className="font-semibold text-[#114B3C]">{it.merchant}</span>
+                            {it.unitBadge && (
+                              <span className="font-mono text-[#7F8782]">· {it.unitBadge}</span>
+                            )}
+                            {it.isPriceMatch && (
+                              <span className="inline-flex items-center gap-0.5 rounded bg-[#E6F2EE] px-1.5 py-0.5 text-[10px] font-bold text-[#114B3C]">
+                                <ShieldCheck className="h-3 w-3" />
+                                Imbattable
+                              </span>
+                            )}
+                            {pricing.hasCoupons && (
+                              <span className="inline-flex items-center gap-0.5 rounded bg-[#FDF4E3] border border-[#ECD5A6] px-1.5 py-0.5 text-[10px] font-extrabold text-[#8F5D0B]">
+                                🎟️ -{formatCAD(pricing.unitCouponStack)} cumulés
+                                {it.couponNote ? ` (${it.couponNote})` : ""}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                            <div className="inline-flex items-center rounded-lg border border-[#E5DFD3] bg-[#FAF8F4]">
+                              <button
+                                type="button"
+                                onClick={() => onChangeQty(it.id, -1)}
+                                className="p-1 text-[#535C57] hover:text-[#181C1A] cursor-pointer"
+                                aria-label="Diminuer quantité"
+                              >
+                                <Minus className="h-3.5 w-3.5" />
+                              </button>
+                              <span className="px-2 font-mono text-xs font-bold tabular-nums">
+                                {it.quantity}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => onChangeQty(it.id, 1)}
+                                className="p-1 text-[#535C57] hover:text-[#181C1A] cursor-pointer"
+                                aria-label="Augmenter quantité"
+                              >
+                                <Plus className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+
+                            {/* V3 #10 — Inline Couponing Calculator Button */}
+                            {onUpdateItemCoupons && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setCouponItemId((curr) => (curr === it.id ? null : it.id))
+                                }
+                                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-bold transition cursor-pointer ${
+                                  pricing.hasCoupons || couponOpen
+                                    ? "border-[#B87A14]/40 bg-[#FDF4E3] text-[#8F5D0B]"
+                                    : "border-[#E5DFD3] bg-white text-[#535C57] hover:border-[#B87A14] hover:text-[#8F5D0B]"
+                                }`}
+                                title="Cumuler un coupon papier, une remise Checkout 51 / Caddle / Eclipsa ou des points perso"
+                              >
+                                <Ticket className="h-3 w-3" />
+                                {pricing.hasCoupons ? "Coupon ✓" : "+ Coupon"}
+                              </button>
+                            )}
+
+                            {it.merchant !== "Ajout manuel" && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => onTogglePriceMatch(it.id)}
+                                  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold cursor-pointer ${
+                                    it.isPriceMatch
+                                      ? "border-[#114B3C]/30 bg-[#E6F2EE] text-[#114B3C]"
+                                      : "border-[#E5DFD3] bg-white text-[#535C57] hover:bg-[#F7F5F0]"
+                                  }`}
+                                  title="Marquer pour Imbattable à la caisse"
+                                >
+                                  <ShieldCheck className="h-3 w-3" />
+                                  {compact ? "" : "Imbattable"}
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onOpenPriceMatch({
+                                      name: it.name,
+                                      merchant: it.merchant,
+                                      price: it.price,
+                                      priceDisplay:
+                                        it.price !== null ? formatCAD(it.price) : "Voir circulaire",
+                                      cutoutImageUrl: it.cutoutImageUrl,
+                                      validFrom: it.validFrom,
+                                      validTo: it.validTo,
+                                      saleStory: it.saleStory,
+                                      unitBadge: it.unitBadge,
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 rounded-lg bg-[#181C1A] px-2.5 py-1 text-[11px] font-bold text-white hover:bg-[#114B3C] cursor-pointer"
+                                >
+                                  <CheckCircle2 className="h-3 w-3" />
+                                  Preuve caisse
+                                </button>
+                              </>
+                            )}
+
+                            {otherVisibleLists.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setMovingItemId((curr) => (curr === it.id ? null : it.id))
+                                }
+                                className="inline-flex items-center gap-1 rounded-lg border border-[#E5DFD3] bg-white px-2 py-1 text-[11px] font-semibold text-[#535C57] hover:bg-[#FAF8F4] cursor-pointer"
+                                title="Déplacer vers une autre liste"
+                              >
+                                <ArrowRightLeft className="h-3 w-3" />
+                              </button>
+                            )}
+                          </div>
+
+                          {movingItemId === it.id && otherVisibleLists.length > 0 && (
+                            <div className="mt-2 flex flex-wrap items-center gap-1 rounded-lg bg-[#FAF8F4] border border-[#E5DFD3] p-2">
+                              <span className="text-[10px] font-bold text-[#7F8782] mr-1">
+                                Déplacer vers :
+                              </span>
+                              {otherVisibleLists.map((target) => (
+                                <button
+                                  key={target.id}
+                                  type="button"
+                                  onClick={() => {
+                                    onMoveItemToList(it.id, target.id);
+                                    setMovingItemId(null);
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded-full bg-white border border-[#E5DFD3] px-2 py-0.5 text-[11px] font-bold text-[#181C1A] hover:border-[#114B3C] cursor-pointer"
+                                >
+                                  <span
+                                    className="h-2 w-2 rounded-full"
+                                    style={{ backgroundColor: target.color }}
+                                  />
+                                  {target.name}
+                                </button>
+                              ))}
+                            </div>
+                          )}
                         </div>
 
-                        {it.merchant !== "Ajout manuel" && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => onTogglePriceMatch(it.id)}
-                              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold cursor-pointer ${
-                                it.isPriceMatch
-                                  ? "border-[#114B3C]/30 bg-[#E6F2EE] text-[#114B3C]"
-                                  : "border-[#E5DFD3] bg-white text-[#535C57] hover:bg-[#F7F5F0]"
-                              }`}
-                              title="Marquer pour Imbattable à la caisse"
-                            >
-                              <ShieldCheck className="h-3 w-3" />
-                              {compact ? "" : "Imbattable"}
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onOpenPriceMatch({
-                                  name: it.name,
-                                  merchant: it.merchant,
-                                  price: it.price,
-                                  priceDisplay:
-                                    it.price !== null ? formatCAD(it.price) : "Voir circulaire",
-                                  cutoutImageUrl: it.cutoutImageUrl,
-                                  validFrom: it.validFrom,
-                                  validTo: it.validTo,
-                                  saleStory: it.saleStory,
-                                  unitBadge: it.unitBadge,
-                                })
-                              }
-                              className="inline-flex items-center gap-1 rounded-lg bg-[#181C1A] px-2.5 py-1 text-[11px] font-bold text-white hover:bg-[#114B3C] cursor-pointer"
-                            >
-                              <CheckCircle2 className="h-3 w-3" />
-                              Preuve caisse
-                            </button>
-                          </>
-                        )}
-
-                        {otherVisibleLists.length > 0 && (
+                        {/* Right Price Column: Shows strikethrough gross -> real net price (#10) */}
+                        <div className="flex flex-col items-end justify-between gap-2 shrink-0">
+                          <div className="text-right">
+                            {pricing.hasCoupons && pricing.unitGross !== null ? (
+                              <>
+                                <div className="font-mono text-[11px] text-[#7F8782] line-through tabular-nums leading-none">
+                                  {formatCAD(pricing.lineGross)}
+                                </div>
+                                <div className="font-mono text-sm sm:text-base font-black text-[#114B3C] tabular-nums leading-tight">
+                                  {formatCAD(pricing.lineNet)}{" "}
+                                  <span className="text-[10px] font-sans font-bold">net</span>
+                                </div>
+                              </>
+                            ) : (
+                              <div className="font-mono text-sm sm:text-base font-extrabold text-[#D94E28] tabular-nums">
+                                {it.price !== null ? formatCAD(pricing.lineGross) : "—"}
+                              </div>
+                            )}
+                          </div>
                           <button
                             type="button"
-                            onClick={() =>
-                              setMovingItemId((curr) => (curr === it.id ? null : it.id))
-                            }
-                            className="inline-flex items-center gap-1 rounded-lg border border-[#E5DFD3] bg-white px-2 py-1 text-[11px] font-semibold text-[#535C57] hover:bg-[#FAF8F4] cursor-pointer"
-                            title="Déplacer vers une autre liste"
+                            onClick={() => onRemoveItem(it.id)}
+                            className="rounded-lg p-1.5 text-[#7F8782] hover:bg-[#FCECE7] hover:text-[#D94E28] cursor-pointer"
+                            aria-label="Supprimer de la liste"
                           >
-                            <ArrowRightLeft className="h-3 w-3" />
+                            <Trash2 className="h-3.5 w-3.5" />
                           </button>
-                        )}
+                        </div>
                       </div>
 
-                      {movingItemId === it.id && otherVisibleLists.length > 0 && (
-                        <div className="mt-2 flex flex-wrap items-center gap-1 rounded-lg bg-[#FAF8F4] border border-[#E5DFD3] p-2">
-                          <span className="text-[10px] font-bold text-[#7F8782] mr-1">
-                            Déplacer vers :
-                          </span>
-                          {otherVisibleLists.map((target) => (
-                            <button
-                              key={target.id}
-                              type="button"
-                              onClick={() => {
-                                onMoveItemToList(it.id, target.id);
-                                setMovingItemId(null);
-                              }}
-                              className="inline-flex items-center gap-1 rounded-full bg-white border border-[#E5DFD3] px-2 py-0.5 text-[11px] font-bold text-[#181C1A] hover:border-[#114B3C] cursor-pointer"
-                            >
-                              <span
-                                className="h-2 w-2 rounded-full"
-                                style={{ backgroundColor: target.color }}
+                      {/* V3 #10 — Inline Couponing Calculator Drawer */}
+                      {couponOpen && onUpdateItemCoupons && (
+                        <div className="rounded-xl border border-[#ECD5A6] bg-[#FFFBF2] p-3 space-y-2.5 text-xs">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-extrabold text-[#8F5D0B]">
+                              🎟️ Calculateur Couponing (par unité)
+                            </span>
+                            <div className="flex items-center gap-1">
+                              {[0.5, 1, 2].map((preset) => (
+                                <button
+                                  key={preset}
+                                  type="button"
+                                  onClick={() =>
+                                    onUpdateItemCoupons(it.id, {
+                                      couponDiscount:
+                                        Math.round(((it.couponDiscount ?? 0) + preset) * 100) /
+                                        100,
+                                    })
+                                  }
+                                  className="rounded-md bg-white border border-[#ECD5A6] px-2 py-0.5 font-mono text-[11px] font-bold text-[#8F5D0B] hover:bg-[#B87A14] hover:text-white transition cursor-pointer"
+                                >
+                                  +{formatCAD(preset)}
+                                </button>
+                              ))}
+                              {pricing.hasCoupons && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onUpdateItemCoupons(it.id, {
+                                      couponDiscount: null,
+                                      cashbackDiscount: null,
+                                      loyaltyBonusDollars: null,
+                                      couponNote: null,
+                                    })
+                                  }
+                                  className="rounded-md px-1.5 py-0.5 text-[11px] font-bold text-[#D94E28] hover:underline cursor-pointer"
+                                >
+                                  Effacer
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                            <label className="space-y-1">
+                              <span className="block text-[10px] font-bold text-[#535C57]">
+                                Coupon papier / Websaver ($)
+                              </span>
+                              <input
+                                type="number"
+                                step="0.25"
+                                min="0"
+                                value={it.couponDiscount ?? ""}
+                                onChange={(e) =>
+                                  onUpdateItemCoupons(it.id, {
+                                    couponDiscount: parseDollarInput(e.target.value),
+                                  })
+                                }
+                                placeholder="0,00"
+                                className="w-full rounded-lg border border-[#D5CEC0] bg-white px-2.5 py-1 font-mono text-xs font-bold"
                               />
-                              {target.name}
+                            </label>
+
+                            <label className="space-y-1">
+                              <span className="block text-[10px] font-bold text-[#535C57]">
+                                Checkout 51 / Caddle / Eclipsa ($)
+                              </span>
+                              <input
+                                type="number"
+                                step="0.25"
+                                min="0"
+                                value={it.cashbackDiscount ?? ""}
+                                onChange={(e) =>
+                                  onUpdateItemCoupons(it.id, {
+                                    cashbackDiscount: parseDollarInput(e.target.value),
+                                  })
+                                }
+                                placeholder="0,00"
+                                className="w-full rounded-lg border border-[#D5CEC0] bg-white px-2.5 py-1 font-mono text-xs font-bold"
+                              />
+                            </label>
+
+                            <label className="space-y-1">
+                              <span className="block text-[10px] font-bold text-[#535C57]">
+                                Offre points perso PC / Moi ($)
+                              </span>
+                              <input
+                                type="number"
+                                step="0.25"
+                                min="0"
+                                value={it.loyaltyBonusDollars ?? ""}
+                                onChange={(e) =>
+                                  onUpdateItemCoupons(it.id, {
+                                    loyaltyBonusDollars: parseDollarInput(e.target.value),
+                                  })
+                                }
+                                placeholder="0,00"
+                                className="w-full rounded-lg border border-[#D5CEC0] bg-white px-2.5 py-1 font-mono text-xs font-bold"
+                              />
+                            </label>
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <input
+                              type="text"
+                              value={it.couponNote ?? ""}
+                              onChange={(e) =>
+                                onUpdateItemCoupons(it.id, {
+                                  couponNote: e.target.value || null,
+                                })
+                              }
+                              placeholder="Note rapide (ex. Checkout 51 + 2000 pts PC)…"
+                              className="flex-1 min-w-[180px] rounded-lg border border-[#D5CEC0] bg-white px-2.5 py-1 text-xs"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setCouponItemId(null)}
+                              className="rounded-lg bg-[#114B3C] px-3 py-1 text-xs font-bold text-white cursor-pointer"
+                            >
+                              OK
                             </button>
-                          ))}
+                          </div>
                         </div>
                       )}
                     </div>
-
-                    <div className="flex flex-col items-end justify-between gap-2 shrink-0">
-                      <div className="font-mono text-sm sm:text-base font-extrabold text-[#D94E28] tabular-nums">
-                        {it.price !== null ? formatCAD(it.price * it.quantity) : "—"}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => onRemoveItem(it.id)}
-                        className="rounded-lg p-1.5 text-[#7F8782] hover:bg-[#FCECE7] hover:text-[#D94E28] cursor-pointer"
-                        aria-label="Supprimer de la liste"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           ))}

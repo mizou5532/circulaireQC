@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   BookOpen,
   Cloud,
+  CreditCard,
   Heart,
   MapPin,
   PanelRightClose,
@@ -16,6 +17,7 @@ import {
 } from "lucide-react";
 import { getClientCache, setClientCache } from "@/lib/client-cache";
 import { classifyAisle, formatCAD } from "@/lib/pricing";
+import { computeListMetrics } from "@/lib/shopping-helpers";
 import type {
   ComparableOffer,
   CustomStoreFilter,
@@ -23,6 +25,7 @@ import type {
   FlyerSummary,
   GroceryAisle,
   LoyaltyProgram,
+  LoyaltyWalletCard,
   ShoppingListCollection,
   ShoppingListItem,
   UserProfileState,
@@ -33,11 +36,12 @@ import { CompareView } from "./CompareView";
 import { FavoritesView } from "./FavoritesView";
 import { FlyerGrid } from "./FlyerGrid";
 import { FlyerViewer } from "./FlyerViewer";
+import { LoyaltyWalletModal } from "./LoyaltyWalletModal";
 import { PlannerView } from "./PlannerView";
 import { PriceMatchSheet, type PriceMatchProofData } from "./PriceMatchSheet";
 import { ProductModal } from "./ProductModal";
 import { RecordsStrip } from "./RecordsStrip";
-import { ShoppingListView } from "./ShoppingListView";
+import { ShoppingListView, type ItemCouponPatch } from "./ShoppingListView";
 import { SplitFlyerView } from "./SplitFlyerView";
 import { SyncModal } from "./SyncModal";
 import { TopDealsStrip } from "./TopDealsStrip";
@@ -71,6 +75,9 @@ function defaultProfile(): UserProfileState {
     postalCode: "H2X1Y4",
     priceMatchStore: "Maxi",
     loyaltyCards: ["pc_optimum", "scene_plus", "moi"],
+    loyaltyWallet: [],
+    customAisleOrder: undefined,
+    aisleOrderByStore: {},
     halalPreference: false,
     weeklyBudgetTarget: 150,
     familySyncEnabled: true,
@@ -110,6 +117,9 @@ function mergeProfileDefaults(raw: Partial<UserProfileState>): UserProfileState 
     ...base,
     ...raw,
     loyaltyCards: raw.loyaltyCards ?? base.loyaltyCards,
+    loyaltyWallet: raw.loyaltyWallet ?? [],
+    customAisleOrder: raw.customAisleOrder,
+    aisleOrderByStore: raw.aisleOrderByStore ?? {},
     halalPreference: Boolean(raw.halalPreference),
     weeklyBudgetTarget: Number(raw.weeklyBudgetTarget ?? base.weeklyBudgetTarget),
     familySyncEnabled: raw.familySyncEnabled ?? true,
@@ -156,6 +166,7 @@ export function AppShell() {
   const [compareQuery, setCompareQuery] = useState<string>("");
   const [syncModalOpen, setSyncModalOpen] = useState(false);
   const [scannerOpen, setScannerOpen] = useState(false);
+  const [walletOpen, setWalletOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const profileUpdatedAtRef = useRef<string>(profile.updatedAt);
@@ -713,19 +724,15 @@ export function AppShell() {
   );
 
   const listMetrics = useMemo(() => {
-    let total = 0;
-    let savings = 0;
-    let unchecked = 0;
-    let pmCount = 0;
-    for (const i of activeList.items) {
-      if (!i.checked) unchecked += 1;
-      if (i.isPriceMatch) pmCount += 1;
-      total += (i.price ?? 0) * i.quantity;
-      if (i.originalPrice && i.price && i.originalPrice > i.price) {
-        savings += (i.originalPrice - i.price) * i.quantity;
-      }
-    }
-    return { total, savings, unchecked, pmCount };
+    const m = computeListMetrics(activeList.items);
+    return {
+      total: m.netTotal,
+      grossTotal: m.grossTotal,
+      savings: m.totalSavings,
+      couponSavings: m.couponSavings,
+      unchecked: m.unchecked,
+      pmCount: m.priceMatchCount,
+    };
   }, [activeList.items]);
 
   const handleArchiveCurrentBasket = useCallback(() => {
@@ -757,6 +764,33 @@ export function AppShell() {
   const listHandlers = {
     lists: shoppingLists,
     activeListId: activeList.id,
+    walletCardCount: (profile.loyaltyWallet ?? []).length,
+    customAisleOrder: profile.customAisleOrder,
+    aisleOrderByStore: profile.aisleOrderByStore,
+    onOpenWallet: () => setWalletOpen(true),
+    onUpdateAisleOrder: (order: GroceryAisle[], storeKey?: string | null) => {
+      updateProfile((prev) =>
+        storeKey
+          ? {
+              ...prev,
+              aisleOrderByStore: {
+                ...(prev.aisleOrderByStore ?? {}),
+                [storeKey]: order,
+              },
+            }
+          : {
+              ...prev,
+              customAisleOrder: order,
+            }
+      );
+      showToast(
+        storeKey ? `Parcours rayons enregistré pour ${storeKey} !` : "Ordre des rayons mis à jour !"
+      );
+    },
+    onUpdateItemCoupons: (itemId: string, patch: ItemCouponPatch) =>
+      updateActiveListItems((items) =>
+        items.map((i) => (i.id === itemId ? { ...i, ...patch } : i))
+      ),
     onSelectList: handleSelectList,
     onCreateList: handleCreateList,
     onUpdateListMeta: handleUpdateListMeta,
@@ -891,8 +925,23 @@ export function AppShell() {
             })}
           </nav>
 
-          {/* Right Controls: Barcode Scanner + Postal Code / Sync + Desktop Drawer Toggle */}
+          {/* Right Controls: Loyalty Wallet + Barcode Scanner + Postal Code / Sync + Desktop Drawer Toggle */}
           <div className="flex items-center gap-1.5 sm:gap-2">
+            <button
+              type="button"
+              onClick={() => setWalletOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] px-2.5 py-1.5 text-xs font-bold text-[#181C1A] hover:border-[#114B3C] hover:text-[#114B3C] cursor-pointer"
+              title="Portefeuille de cartes de fidélité (code-barres plein écran à la caisse)"
+            >
+              <CreditCard className="h-4 w-4 text-[#114B3C]" />
+              <span className="hidden sm:inline">Cartes</span>
+              {(profile.loyaltyWallet ?? []).length > 0 && (
+                <span className="rounded-full bg-[#114B3C] px-1.5 text-[10px] font-mono text-white">
+                  {(profile.loyaltyWallet ?? []).length}
+                </span>
+              )}
+            </button>
+
             <button
               type="button"
               onClick={() => setScannerOpen(true)}
@@ -1341,6 +1390,27 @@ export function AppShell() {
         onOpenPriceMatch={(proof) => {
           setScannerOpen(false);
           setPriceMatchProof(proof);
+        }}
+      />
+
+      {/* Loyalty Cards Wallet Modal (#9) */}
+      <LoyaltyWalletModal
+        open={walletOpen}
+        cards={profile.loyaltyWallet ?? []}
+        onClose={() => setWalletOpen(false)}
+        onAddCard={(card: LoyaltyWalletCard) => {
+          updateProfile((prev) => ({
+            ...prev,
+            loyaltyWallet: [card, ...(prev.loyaltyWallet ?? [])],
+          }));
+          showToast(`Carte « ${card.label} » ajoutée au portefeuille !`);
+        }}
+        onDeleteCard={(cardId: string) => {
+          updateProfile((prev) => ({
+            ...prev,
+            loyaltyWallet: (prev.loyaltyWallet ?? []).filter((c) => c.id !== cardId),
+          }));
+          showToast("Carte retirée du portefeuille");
         }}
       />
 

@@ -323,7 +323,7 @@ export function getWeeklyRecordCandidates(params: {
 } {
   const db = getDb();
   const cleanPostal = params.postalCode.toUpperCase().replace(/\s+/g, "");
-  const limit = Math.min(Math.max(params.limit ?? 350, 50), 600);
+  const limit = Math.min(Math.max(params.limit ?? 600, 100), 1000);
   const nowIso = new Date().toISOString();
 
   const activeSql = `
@@ -337,7 +337,13 @@ export function getWeeklyRecordCandidates(params: {
       AND price >= 0.79 AND price <= 40
       AND cutout_image_url IS NOT NULL
       AND (valid_to IS NULL OR valid_to >= ?)
-    ORDER BY observed_at DESC
+    ORDER BY
+      CASE WHEN original_price IS NOT NULL AND original_price > price
+           THEN ((original_price - price) / original_price)
+           ELSE 0 END DESC,
+      CASE WHEN aisle IN ('Viandes & poissons', 'Fruits & légumes', 'Produits laitiers & œufs', 'Garde-manger', 'Boulangerie')
+           THEN 1 ELSE 0 END DESC,
+      observed_at DESC
     LIMIT ?
   `;
 
@@ -392,6 +398,9 @@ export function generateSyncCode(): string {
 
 interface ProfileExtras {
   loyaltyCards?: UserProfileState["loyaltyCards"];
+  loyaltyWallet?: UserProfileState["loyaltyWallet"];
+  customAisleOrder?: UserProfileState["customAisleOrder"];
+  aisleOrderByStore?: UserProfileState["aisleOrderByStore"];
   halalPreference?: boolean;
   weeklyBudgetTarget?: number;
   familySyncEnabled?: boolean;
@@ -430,6 +439,9 @@ export function getUserProfile(syncCode: string): UserProfileState | null {
     postalCode: row.postal_code,
     priceMatchStore: row.price_match_store,
     loyaltyCards: extras.loyaltyCards ?? ["pc_optimum", "scene_plus", "moi"],
+    loyaltyWallet: extras.loyaltyWallet ?? [],
+    customAisleOrder: extras.customAisleOrder,
+    aisleOrderByStore: extras.aisleOrderByStore,
     halalPreference: Boolean(extras.halalPreference),
     weeklyBudgetTarget: Number(extras.weeklyBudgetTarget ?? 150),
     familySyncEnabled: extras.familySyncEnabled ?? true,
@@ -453,6 +465,9 @@ export function upsertUserProfile(profile: UserProfileState): UserProfileState {
 
   const extras: ProfileExtras = {
     loyaltyCards: profile.loyaltyCards ?? ["pc_optimum", "scene_plus", "moi"],
+    loyaltyWallet: profile.loyaltyWallet ?? [],
+    customAisleOrder: profile.customAisleOrder,
+    aisleOrderByStore: profile.aisleOrderByStore,
     halalPreference: Boolean(profile.halalPreference),
     weeklyBudgetTarget: Number(profile.weeklyBudgetTarget ?? 150),
     familySyncEnabled: profile.familySyncEnabled ?? true,

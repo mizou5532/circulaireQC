@@ -335,7 +335,7 @@ export async function getWeeklyRecordCandidatesStore(params: {
   if (!sb) return sqlite.getWeeklyRecordCandidates(params);
 
   const cleanPostal = params.postalCode.toUpperCase().replace(/\s+/g, "");
-  const limit = Math.min(Math.max(params.limit ?? 350, 50), 600);
+  const limit = Math.min(Math.max(params.limit ?? 650, 100), 1000);
   const nowIso = new Date().toISOString();
 
   const { data: activeData, error: activeError } = await sb
@@ -348,6 +348,7 @@ export async function getWeeklyRecordCandidatesStore(params: {
     .lte("price", 40)
     .not("cutout_image_url", "is", null)
     .or(`valid_to.is.null,valid_to.gte.${nowIso}`)
+    .order("original_price", { ascending: false, nullsFirst: false })
     .order("observed_at", { ascending: false })
     .limit(limit);
 
@@ -404,6 +405,9 @@ export async function getUserProfileStore(syncCode: string): Promise<UserProfile
     postalCode: data.postal_code,
     priceMatchStore: data.price_match_store,
     loyaltyCards: extras.loyaltyCards ?? ["pc_optimum", "scene_plus", "moi"],
+    loyaltyWallet: extras.loyaltyWallet ?? [],
+    customAisleOrder: extras.customAisleOrder,
+    aisleOrderByStore: extras.aisleOrderByStore,
     halalPreference: Boolean(extras.halalPreference),
     weeklyBudgetTarget: Number(extras.weeklyBudgetTarget ?? 150),
     familySyncEnabled: extras.familySyncEnabled ?? true,
@@ -437,6 +441,9 @@ export async function upsertUserProfileStore(profile: UserProfileState): Promise
       shopping_list_json: profile.shoppingList ?? [],
       extras_json: {
         loyaltyCards: profile.loyaltyCards ?? ["pc_optimum", "scene_plus", "moi"],
+        loyaltyWallet: profile.loyaltyWallet ?? [],
+        customAisleOrder: profile.customAisleOrder,
+        aisleOrderByStore: profile.aisleOrderByStore,
         halalPreference: Boolean(profile.halalPreference),
         weeklyBudgetTarget: Number(profile.weeklyBudgetTarget ?? 150),
         familySyncEnabled: profile.familySyncEnabled ?? true,

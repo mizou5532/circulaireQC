@@ -14,6 +14,7 @@ import {
   detectShrinkflation,
   estimateQuickDealScore10,
   formatCAD,
+  parseNormalizedUnit,
 } from "@/lib/pricing";
 import { resolveHighResBannerLogo } from "@/lib/search-taxonomy";
 import {
@@ -32,6 +33,15 @@ import type {
 export const dynamic = "force-dynamic";
 
 const inflightSeed = new Map<string, Promise<void>>();
+
+function extractSaleStoryPercent(saleStory?: string | null): number | null {
+  if (!saleStory) return null;
+  if (/moiti[eé]\s*prix|50\s*%/i.test(saleStory)) return 50;
+  const m = saleStory.match(/(\d{2})\s*%/);
+  if (!m) return null;
+  const val = Number.parseInt(m[1], 10);
+  return val >= 15 && val <= 75 ? val : null;
+}
 
 async function ensureSeeded(postalCode: string): Promise<void> {
   if ((await countSnapshotsForPostalCodeStore(postalCode)) >= 80) return;
@@ -91,7 +101,7 @@ export async function GET(request: NextRequest) {
     const { activeRows, historyByKey } = await getWeeklyRecordCandidatesStore({
       postalCode,
       merchants,
-      limit: 400,
+      limit: 650,
     });
 
     // Build normalized FlyerItem pool from DB active snapshots
@@ -114,21 +124,24 @@ export async function GET(request: NextRequest) {
 
       const discountPercent = validOriginal
         ? Math.round(((validOriginal - r.price) / validOriginal) * 100)
-        : null;
+        : extractSaleStoryPercent(r.sale_story);
 
-      const unitInfo = r.unit_badge
-        ? {
-            quantity: 100,
-            rawUnit: r.unit_badge.includes("ml") ? "ml" : "g",
-            per100g: r.per_100g,
-            perLb: r.per_lb,
-            per100ml: r.per_100ml,
-            perUnit: null,
-            displayBadge: r.unit_badge,
-            secondaryBadge:
-              r.per_lb && !r.unit_badge.includes("/lb") ? `${formatCAD(r.per_lb)}/lb` : null,
-          }
-        : null;
+      const parsedUnit = parseNormalizedUnit(r.price, r.product_name, r.sale_story);
+      const unitInfo =
+        parsedUnit ??
+        (r.unit_badge
+          ? {
+              quantity: 100,
+              rawUnit: r.unit_badge.includes("ml") ? "ml" : "g",
+              per100g: r.per_100g,
+              perLb: r.per_lb,
+              per100ml: r.per_100ml,
+              perUnit: null,
+              displayBadge: r.unit_badge,
+              secondaryBadge:
+                r.per_lb && !r.unit_badge.includes("/lb") ? `${formatCAD(r.per_lb)}/lb` : null,
+            }
+          : null);
 
       const baseItem: FlyerItem = {
         id: r.flyer_item_id,
@@ -261,12 +274,12 @@ export async function GET(request: NextRequest) {
         });
       }
 
-      // Category 2: Rare & Shock Discounts (verified >= 35% off regular OR Quebec staple shock >= 8.8/10)
+      // Category 2: Rare & Shock Discounts (verified >= 35% off regular OR Quebec staple shock >= 8.2/10)
       const hasRarePercent =
         item.discountPercent !== null &&
         item.discountPercent >= 35 &&
         item.discountPercent <= 75;
-      const hasShockScore = quickScore10 >= 8.8;
+      const hasShockScore = quickScore10 >= 8.2;
 
       if ((hasRarePercent || hasShockScore) && !seenRareKeys.has(item.normalizedKey)) {
         seenRareKeys.add(item.normalizedKey);

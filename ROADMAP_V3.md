@@ -26,9 +26,9 @@
 | **#6** | Section « Raretés & Records de la semaine » (Supabase) | Glouton / Keepa | Desktop | ✅ Fait (Lot 2) |
 | **#7** | Conseiller « Stockage & Congélation » sur grosses aubaines | ECOON | Desktop & Mobile | ✅ Fait (Lot 3) |
 | **#8** | Calendrier saisonnier des meilleurs prix au Québec | Keepa / QC | Desktop | ✅ Fait (Lot 3) |
-| **#9** | Portefeuille de cartes de fidélité (codes-barres plein écran caisse) | Flipp / Reebee | Mobile (Caisse) | ⏳ Lot 4 |
-| **#10** | Cumul de rabais (« Calculateur Couponing ») | Couponing r/Quebec | Desktop & Mobile | ⏳ Lot 4 |
-| **#11** | Ordre personnalisé des rayons selon TON magasin | Bring! / AnyList | Mobile (En magasin) | ⏳ Lot 4 |
+| **#9** | Portefeuille de cartes de fidélité (codes-barres plein écran caisse) | Flipp / Reebee | Mobile (Caisse) | ✅ Fait (Lot 4) |
+| **#10** | Cumul de rabais (« Calculateur Couponing ») | Couponing r/Quebec | Desktop & Mobile | ✅ Fait (Lot 4) |
+| **#11** | Ordre personnalisé des rayons selon TON magasin | Bring! / AnyList | Mobile (En magasin) | ✅ Fait (Lot 4) |
 
 ---
 
