@@ -106,6 +106,12 @@ export function topAlignedPan(displayH: number, viewportH: number): Point2D {
   return { x: 0, y: Math.round(overflowY) };
 }
 
+/** V3.6.2 : déplacement remis à l'échelle d'un nouveau cadre puis recadré (jamais hors de vue). */
+export function rescalePanToFrame(scaled: Point2D, clamp: (p: Point2D) => Point2D): Point2D {
+  const c = clamp(scaled);
+  return { x: Math.round(c.x), y: Math.round(c.y) };
+}
+
 export interface PinchGeometry {
   distance: number;
   midX: number;

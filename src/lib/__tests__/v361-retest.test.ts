@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { computeUnifiedDealScore } from "../deal-score";
-import { clampPanOffset, topAlignedPan } from "../flyer-gestures";
+import { clampPanOffset, rescalePanToFrame, topAlignedPan } from "../flyer-gestures";
 import { parseNormalizedUnit, searchTextMatches, stripRegularPriceMentions } from "../pricing";
 import { passesFoodGuard } from "../query-relevance";
 
@@ -102,5 +102,39 @@ describe("V3.6.1 — Service worker : jamais une ancienne version si le réseau 
     assert.doesNotMatch(sw, /return cached \|\| networkFetch/);
     assert.match(sw, /\/_next\/static\//);
     assert.match(sw, /networkFirst\(request\)/);
+  });
+});
+
+describe("V3.6.2 — Retest 2 : prix unitaires annoncés par le magasin", () => {
+  it("hauts de cuisse Maxi 3,49 $ avec « 769/kg » (virgule manquante) et SANS « /lb » → 0,77 $/100 g", () => {
+    const u = parseNormalizedUnit(3.49, "HAUTS DE CUISSE DE POULET FORMAT CLUB, FRAIS", "769/kg", null);
+    assert.equal(u?.displayBadge, "3,49\u00A0$/lb");
+    assert.equal(u?.per100g, 0.77);
+  });
+
+  it("ailes Tigre Géant 5,47 $ ch. « 408-552 g … 0.99-1.34/100 g » → fourchette, jamais 5,47 $/100 g", () => {
+    const u = parseNormalizedUnit(5.47, "Ailes de poulet fendues", "408-552 g #603231 0.99-1.34/100 g", "CH.");
+    assert.equal(u?.displayBadge, "0,99–1,34\u00A0$/100g");
+  });
+
+  it("prix au 100 g annoncé sans format (Lufa) → repris tel quel", () => {
+    const u = parseNormalizedUnit(12.5, "Ailes de poulet fendues", null, "2,73 $ / 100 g");
+    assert.equal(u?.per100g, 2.73);
+  });
+
+  it("un vrai prix au kilo ou au 100 g reste reconnu", () => {
+    assert.equal(parseNormalizedUnit(8.8, "Poitrines", null, "/kg")?.per100g, 0.88);
+    assert.equal(parseNormalizedUnit(1.99, "Jambon tranché", null, "/100 g")?.per100g, 1.99);
+    assert.equal(parseNormalizedUnit(3.62, "Hauts de cuisse Olymel", "N° 50571253. 7,98 $/kg", "lb")?.perLb, 3.62);
+  });
+});
+
+describe("V3.6.2 — Retest 2 : lecteur, cadre redimensionné", () => {
+  it("déplacement remis à l'échelle puis recadré quand le panneau « Mes listes » s'ouvre", () => {
+    // cadre 1398 → 1038 px : -600 px × (1038 / 1398) ≈ -445 px, puis recadrage
+    const clamp = (p: { x: number; y: number }) => clampPanOffset(p, 1038, 1556, 1038, 1556);
+    const next = rescalePanToFrame({ x: -600 * (1038 / 1398), y: -60 * (1038 / 1398) }, clamp);
+    assert.ok(Math.abs(next.x) <= Math.round(1038 * 0.42));
+    assert.ok(next.x < 0);
   });
 });

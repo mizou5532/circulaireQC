@@ -19,6 +19,7 @@ import {
   computeWheelZoomFactor,
   normalizeWheelDelta,
   shouldCaptureWheelPan,
+  rescalePanToFrame,
   topAlignedPan,
 } from "@/lib/flyer-gestures";
 import { formatCAD } from "@/lib/pricing";
@@ -329,6 +330,27 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
+    // V3.6.2 (retest 2) : quand le CADRE change de taille (ouverture du panneau « Mes listes » par la
+    // pastille « 1 article encerclé », rotation, fenêtre redimensionnée), le déplacement restait figé
+    // en pixels → page sortie du cadre (« page vide » jusqu'au rechargement). On le remet à l'échelle
+    // puis on le recadre, dans un rAF (jamais de setState synchrone dans l'effet).
+    const prevFitRef = useRef({ w: baseFitW, h: baseFitH });
+    useEffect(() => {
+      const prev = prevFitRef.current;
+      prevFitRef.current = { w: baseFitW, h: baseFitH };
+      if (prev.w === baseFitW && prev.h === baseFitH) return;
+      const raf = requestAnimationFrame(() => {
+        const ratio = Math.min(baseFitW / Math.max(1, prev.w), baseFitH / Math.max(1, prev.h));
+        const scaled = { x: panRef.current.x * ratio, y: panRef.current.y * ratio };
+        const next = rescalePanToFrame(scaled, clampPan);
+        panRef.current = next;
+        setPanState(next);
+        emitCamera(zoomRef.current, next);
+      });
+      return () => cancelAnimationFrame(raf);
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [baseFitW, baseFitH]);
+
     // V3.5 (P1-13) : préchargement silencieux des tuiles de la page suivante (après ~1,2 s)
     useEffect(() => {
       if (!prefetchPage) return;
@@ -637,6 +659,17 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
 
     if (!visualCanvas) return null;
 
+    // Rang de taille des zones : 0 = la plus grande ; les plus petites sont empilées au-dessus.
+    const hotspotAreaRank = new Map<number, number>(
+      [...visualCanvas.pageItems]
+        .sort(
+          (a, b) =>
+            Math.abs((b.right - b.left) * (b.top - b.bottom)) - Math.abs((a.right - a.left) * (a.top - a.bottom)) ||
+            a.id - b.id
+        )
+        .map((it, idx) => [it.id, idx])
+    );
+
     const hasVisualFilter = visualFilter !== "all";
     const hasSearchMatches = Boolean(matchedItemIds && matchedItemIds.size > 0);
 
@@ -821,17 +854,15 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
                     top: `${topPx}px`,
                     width: `${wPx}px`,
                     height: `${hPx}px`,
+                    // V3.6.2 (retest 2) : une zone plus PETITE passe toujours au-dessus d'une plus grande
+                    // qui la recouvre (Flipp superpose parfois une grande zone « Voir circulaire » sans
+                    // prix : le clic encerclait/ajoutait ce « rappel » au lieu du produit visé). L'état
+                    // (survol, recherche, filtre, dans la liste) ne départage qu'à taille égale.
                     zIndex: hovered
-                      ? 30
-                      : isFocusedMatch
-                        ? 24
-                        : isSearchMatch
-                          ? 20
-                          : matchesActiveVisualFilter
-                            ? 16
-                            : added
-                              ? 14
-                              : 5,
+                      ? 1000
+                      : 10 +
+                        (hotspotAreaRank.get(it.id) ?? 0) * 4 +
+                        (isFocusedMatch ? 3 : isSearchMatch ? 2 : matchesActiveVisualFilter || added ? 1 : 0),
                   }}
                   className={`group rounded-xl transition-all duration-200 ease-out ${
                     quickCircleMode ? "cursor-crosshair" : "cursor-pointer"
@@ -866,8 +897,10 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
 
                   {/* Sleek Floating Product Preview & Quick-Add / Fiche Pill on Hover */}
                   {hovered && (
+                    // V3.6.2 : la pastille déborde de 40 px hors de la zone → elle ne capte plus les clics
+                    // (sauf sur ses boutons), sinon cliquer le produit voisin agissait sur celui-ci.
                     <div
-                      className={`absolute left-1/2 -translate-x-1/2 flex items-center gap-1.5 rounded-full bg-[#111513]/94 backdrop-blur-md border border-white/20 pl-2.5 pr-1.5 py-1 text-white shadow-2xl whitespace-nowrap max-w-[330px] transition-all duration-150 ${
+                      className={`pointer-events-none absolute left-1/2 -translate-x-1/2 flex items-center gap-1.5 rounded-full bg-[#111513]/94 backdrop-blur-md border border-white/20 pl-2.5 pr-1.5 py-1 text-white shadow-2xl whitespace-nowrap max-w-[330px] transition-all duration-150 ${
                         nearBottom ? "-top-10" : "-bottom-10"
                       }`}
                     >
@@ -888,8 +921,14 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
 
                       {quickCircleMode ? (
                         <>
-                          <span
-                            className={`inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-[10px] font-extrabold shrink-0 ${
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleToggleListForItem(it);
+                            }}
+                            aria-label={added ? `Retirer ${it.name} de la liste` : `Encercler ${it.name}`}
+                            className={`pointer-events-auto inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-[10px] font-extrabold shrink-0 cursor-pointer ${
                               added
                                 ? "bg-[#114B3C] text-white"
                                 : "bg-[#D94E28] text-white"
@@ -897,14 +936,14 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
                           >
                             {added ? <Check className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
                             {added ? "Retirer" : "Encercler"}
-                          </span>
+                          </button>
                           <button
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
                               onSelectItem(it);
                             }}
-                            className="inline-flex items-center gap-0.5 rounded-full bg-white/15 hover:bg-white/30 px-2 py-0.5 text-[10px] font-bold text-white transition cursor-pointer shrink-0"
+                            className="pointer-events-auto inline-flex items-center gap-0.5 rounded-full bg-white/15 hover:bg-white/30 px-2 py-0.5 text-[10px] font-bold text-white transition cursor-pointer shrink-0"
                             title="Ouvrir la fiche complète et l'historique de prix"
                           >
                             <BarChart3 className="h-3 w-3" />
@@ -918,7 +957,7 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
                             e.stopPropagation();
                             handleToggleListForItem(it);
                           }}
-                          className={`inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-[10px] font-extrabold transition cursor-pointer shrink-0 ${
+                          className={`pointer-events-auto inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-[10px] font-extrabold transition cursor-pointer shrink-0 ${
                             added
                               ? "bg-[#114B3C] text-white"
                               : "bg-[#D94E28] text-white hover:bg-[#114B3C]"

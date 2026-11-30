@@ -165,11 +165,16 @@ export function parseNormalizedUnit(
 
   // V3.5 (P0-4) — Arbitrage /lb vs /kg par la VALEUR quand le texte contient l'équivalent légal
   // québécois (« 2,85 $ LB — 6,28 $/kg ») : si le montant /kg ≈ prix × 2,2046, le prix est à la livre.
+  // V3.6.2 (retest 2) : un montant SANS séparateur décimal et ≥ 100 (« 769/kg » chez Maxi pour
+  // 7,69 $/kg) est aussi essayé ÷ 100 — sinon 3,49 $/lb passait pour 3,49 $/kg (0,35 $/100 g).
   const amountPer = (unitRe: string): number[] =>
     Array.from(
       text.matchAll(new RegExp(`(\\d+(?:[.,]\\d{1,2})?)\\s*\\$?\\s*(?:\\/|par|per)\\s*${unitRe}\\b`, "g"))
     )
-      .map((m) => Number.parseFloat(m[1].replace(",", ".")))
+      .flatMap((m) => {
+        const n = Number.parseFloat(m[1].replace(",", "."));
+        return /[.,]/.test(m[1]) || n < 100 ? [n] : [n, n / 100];
+      })
       .filter((n) => Number.isFinite(n) && n > 0);
   const near = (a: number, b: number) => Math.abs(a - b) / Math.max(a, b) <= 0.04;
   const kgAmounts = amountPer("kg");
@@ -206,7 +211,12 @@ export function parseNormalizedUnit(
   }
 
   // Direct per-kg pricing ("8,80 $/kg" or "/kg")
-  if (priceIsPerKgByValue || /(?:\/|\bpar\b|\bper\b)\s*kg\b/.test(text) || /\bau\s*kg\b/.test(text)) {
+  // V3.6.2 : une mention « X $/kg » dont le montant ne correspond PAS au prix est une équivalence
+  // (ou un prix régulier), pas l'unité du prix affiché → on ne conclut « au kilo » que sans montant.
+  if (
+    priceIsPerKgByValue ||
+    (kgAmounts.length === 0 && (/(?:\/|\bpar\b|\bper\b)\s*kg\b/.test(text) || /\bau\s*kg\b/.test(text)))
+  ) {
     const per100g = Math.round((price / 10) * 100) / 100;
     const perLb = Math.round((price * (GRAMS_PER_LB / 1000)) * 100) / 100;
     return {
@@ -222,7 +232,10 @@ export function parseNormalizedUnit(
   }
 
   // Direct per-100g pricing
-  if (/\/\s*100\s*g\b/.test(text)) {
+  // V3.6.2 (retest 2) : « 5,47 $ ch. — 408-552 g — 0.99-1.34/100 g » (ailes Tigre Géant) : le « /100 g »
+  // porte sur un AUTRE montant (équivalence) → le prix du paquet n'est pas un prix au 100 g.
+  const per100gAmounts = amountPer("100\\s*g");
+  if (/\/\s*100\s*g\b/.test(text) && (per100gAmounts.length === 0 || per100gAmounts.some((a) => near(a, price)))) {
     const per100g = Math.round(price * 100) / 100;
     const perLb = Math.round((price * (GRAMS_PER_LB / 100)) * 100) / 100;
     return {
@@ -237,13 +250,22 @@ export function parseNormalizedUnit(
     };
   }
 
+  // V3.6.2 (retest 2) : les mentions de PRIX unitaire (« 0.99-1.34/100 g », « 7,69 $/kg », « 2,73 $/lb »)
+  // ne sont pas des formats : sans ça « 1.34/100 g » devenait un multipack « 34 × 100 g ».
+  const wText = text
+    .replace(
+      /\d+(?:[.,]\d+)?(?:\s*(?:-|à|–)\s*\d+(?:[.,]\d+)?)?\s*\$?\s*(?:\/|par|per)\s*(?:100\s*(?:g|ml)|kg|lbs?|livres?|l)\b/g,
+      " "
+    )
+    .replace(/\s+/g, " ");
+
   // Multipack weight/volume: "6 x 100 g", "12 x 355 ml", "4x125g", "24/355 ml", "24 canettes de 355 ml",
   // "12 bout. 341 ml", "caisse de 24 (355 ml)" — V3.5 (P1-9) : la caisse de bière n'est plus divisée par 355 ml !
   const multiMass =
-    text.match(
+    wText.match(
       /\b(\d{1,3})\s*(?:x|×|\/|canettes?|cannettes?|cans?|bouteilles?|bout\.?|btl\.?|bottles?|pk|pack|paquets?|emballages?|sachets?|boites?|boîtes?|contenants?|pots?|un\.?)\s*(?:de\s*|of\s*|x\s*|×\s*)?\(?\s*(\d+(?:[.,]\d+)?)\s*(kg|g|ml|l|oz)\b/
     ) ??
-    text.match(/\b(?:caisse|paquet|emballage|boite|boîte)\s*de\s*(\d{1,3})\b[^\d]{0,24}?(\d+(?:[.,]\d+)?)\s*(ml|l|g|kg|oz)\b/);
+    wText.match(/\b(?:caisse|paquet|emballage|boite|boîte)\s*de\s*(\d{1,3})\b[^\d]{0,24}?(\d+(?:[.,]\d+)?)\s*(ml|l|g|kg|oz)\b/);
   if (multiMass) {
     const mult = Number.parseInt(multiMass[1], 10);
     const val = Number.parseFloat(multiMass[2].replace(",", "."));
@@ -254,7 +276,7 @@ export function parseNormalizedUnit(
   }
 
   // Range weight/volume: e.g. "400 à 454 g" or "400-454g" -> take upper/typical value
-  const rangeMass = text.match(/(\d+(?:[.,]\d+)?)\s*(?:-|à|a)\s*(\d+(?:[.,]\d+)?)\s*(kg|g|ml|l|lb|oz)\b/);
+  const rangeMass = wText.match(/(\d+(?:[.,]\d+)?)\s*(?:-|à|a)\s*(\d+(?:[.,]\d+)?)\s*(kg|g|ml|l|lb|oz)\b/);
   if (rangeMass) {
     const v1 = Number.parseFloat(rangeMass[1].replace(",", "."));
     const v2 = Number.parseFloat(rangeMass[2].replace(",", "."));
@@ -281,12 +303,21 @@ export function parseNormalizedUnit(
   }
 
   // Standard weight/volume: e.g. "454 g", "1,5 kg", "2 l", "750 ml", "2 lb"
-  const singleMass = text.match(/\b(\d+(?:[.,]\d+)?)\s*(kg|g|ml|l|lb|livres?|oz)\b/);
+  const singleMass = wText.match(/\b(\d+(?:[.,]\d+)?)\s*(kg|g|ml|l|lb|livres?|oz)\b/);
   if (singleMass) {
     const val = Number.parseFloat(singleMass[1].replace(",", "."));
     const unit = singleMass[2].startsWith("livre") ? "lb" : singleMass[2];
     if (val > 0) {
       return guardBeveragePlausibility(buildFromAmount(price, val, unit), text);
+    }
+  }
+
+  // V3.6.2 (retest 2) : aucun format lisible, mais le magasin ANNONCE son prix au 100 g
+  // (Lufa « 3,00 $ — 2,73 $ / 100 g ») → on reprend ce prix unitaire au lieu de le recalculer.
+  if (per100gAmounts.length > 0) {
+    const stated = Math.min(...per100gAmounts);
+    if (stated > 0 && stated <= price * 10) {
+      return buildFromAmount(price, (price / stated) * 100, "g");
     }
   }
 
