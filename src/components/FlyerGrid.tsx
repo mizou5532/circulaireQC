@@ -33,7 +33,14 @@ interface FlyerGridProps {
   onOpenSplitView?: () => void;
 }
 
-type CategoryTab = "epicerie" | "halal_special" | "avant_premiere" | "favoris" | "pharmacie" | "tous";
+type CategoryTab =
+  | "epicerie"
+  | "halal_special"
+  | "avant_premiere"
+  | "preview_only"
+  | "favoris"
+  | "pharmacie"
+  | "tous";
 
 interface MerchantGroup {
   key: string;
@@ -208,6 +215,11 @@ export function FlyerGrid({
     () => merchantGroups.filter((g) => g.hasPreview || g.hasNew).length,
     [merchantGroups]
   );
+  // V3.6 (QA 11) : filtre dédié « En avant-première » (circulaires de la semaine prochaine seulement)
+  const previewOnlyCount = useMemo(
+    () => merchantGroups.filter((g) => g.hasPreview).length,
+    [merchantGroups]
+  );
 
   const displayedGroups = useMemo(() => {
     const q = filterText.trim().toLowerCase();
@@ -217,6 +229,7 @@ export function FlyerGrid({
         if (category === "halal_special" && !g.isHalalSpecialty) return false;
         if (category === "favoris" && !favKeys.has(merchantCanonicalKey(g.merchant))) return false;
         if (category === "avant_premiere" && !g.hasPreview && !g.hasNew) return false;
+        if (category === "preview_only" && !g.hasPreview) return false;
         if (category === "pharmacie" && !g.isPharmacy) return false;
         if (q) {
           return (
@@ -307,6 +320,13 @@ export function FlyerGrid({
                 {
                   id: "avant_premiere",
                   label: loading && merchantGroups.length === 0 ? "Nouveaux (…)" : `Nouveaux (${previewGroupCount})`,
+                },
+                {
+                  id: "preview_only",
+                  label:
+                    loading && merchantGroups.length === 0
+                      ? "En avant-première (…)"
+                      : `En avant-première (${previewOnlyCount})`,
                 },
                 { id: "favoris", label: `Favoris (${favoriteMerchants.length})` },
                 { id: "pharmacie", label: "Pharmacies" },

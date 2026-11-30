@@ -1,8 +1,7 @@
 "use client";
 
-import { dedupeFlyerSummaries } from "@/lib/dedupe";
+import { buildFlyerOptions, dedupeFlyerSummaries } from "@/lib/dedupe";
 import { isNonFoodMerchant } from "@/lib/food-guard";
-import { formatQuebecFlyerTitle } from "@/lib/flyer-title";
 import { merchantCanonicalKey } from "@/lib/product-matcher";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -65,21 +64,6 @@ export function pickDefaultLeftFlyer(
   );
 }
 
-/** Libellé distinctif d'une circulaire : bannière — titre (dates) [Avant-première]. */
-export function formatFlyerOptionLabel(f: FlyerSummary): string {
-  const fmt = (iso: string) => {
-    const d = new Date(iso);
-    return Number.isNaN(d.getTime())
-      ? ""
-      : d.toLocaleDateString("fr-CA", { day: "numeric", month: "short", timeZone: "America/Toronto" });
-  };
-  const from = fmt(f.validFrom);
-  const to = fmt(f.validTo);
-  const dates = from && to ? ` (${from} – ${to})` : "";
-  const status = f.status === "preview" ? " [Avant-première]" : "";
-  return `${f.merchant} — ${formatQuebecFlyerTitle(f.name)}${dates}${status}`;
-}
-
 function pickDefaultRightFlyer(
   flyers: FlyerSummary[],
   left: FlyerSummary | null,
@@ -139,6 +123,7 @@ function SplitFlyerPane({
   onRemoveFromListByFlyerItemId,
   onZoomChange,
 }: SplitPaneProps) {
+  const flyerOptions = useMemo(() => buildFlyerOptions(allFlyers), [allFlyers]);
   const [pageIdx, setPageIdx] = useState(0);
   const [zoomPct, setZoomPct] = useState(100);
   const [cacheTick, setCacheTick] = useState(0);
@@ -236,11 +221,19 @@ function SplitFlyerPane({
             }}
             className="min-w-0 flex-1 rounded-lg border border-[#D5CEC0] bg-white px-2.5 py-1 text-xs font-extrabold text-[#181C1A] focus:border-[#114B3C] focus:outline-none truncate"
           >
-            {allFlyers.map((f) => (
-              <option key={f.id} value={f.id}>
-                {formatFlyerOptionLabel(f)}
-              </option>
-            ))}
+            {(["Épiceries", "Autres commerces"] as const).map((group) => {
+              const opts = flyerOptions.filter((o) => o.group === group);
+              if (!opts.length) return null;
+              return (
+                <optgroup key={group} label={group}>
+                  {opts.map((o) => (
+                    <option key={o.flyer.id} value={o.flyer.id}>
+                      {o.label}
+                    </option>
+                  ))}
+                </optgroup>
+              );
+            })}
           </select>
         </div>
 

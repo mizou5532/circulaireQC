@@ -694,7 +694,7 @@ export function ProductModal({
                   {effectiveItemUnit?.displayBadge && (
                     <span className="inline-flex items-center gap-1 rounded-md bg-[#E6F2EE] px-2 py-0.5 text-xs font-mono font-semibold text-[#114B3C]">
                       <Scale className="h-3 w-3" />
-                      {effectiveItemUnit.isEstimated ? "~" : ""}
+                      {effectiveItemUnit.isEstimated && !effectiveItemUnit.displayBadge.includes("–") ? "~" : ""}
                       {effectiveItemUnit.displayBadge}
                       {effectiveItemUnit.secondaryBadge
                         ? ` · ${effectiveItemUnit.secondaryBadge}`
@@ -1114,7 +1114,7 @@ export function ProductModal({
                             )}
                             {offer.unitInfo?.displayBadge ? (
                               <span className="text-[11px] font-mono font-bold text-[#114B3C]">
-                                {offer.unitInfo.isEstimated ? "~" : ""}
+                                {offer.unitInfo.isEstimated && !offer.unitInfo.displayBadge.includes("–") ? "~" : ""}
                                 {offer.unitInfo.displayBadge}
                               </span>
                             ) : (

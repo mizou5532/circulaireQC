@@ -1,6 +1,8 @@
+import { isNonFoodMerchant } from "./food-guard";
+import { formatQuebecFlyerTitle } from "./flyer-title";
 import { normalizeSearchText } from "./pricing";
 import { merchantCanonicalKey } from "./product-matcher";
-import type { FavoriteMerchant, FlyerItem, FlyerSummary } from "./types";
+import type { FavoriteMerchant, FlyerItem, FlyerPriceVariant, FlyerSummary } from "./types";
 
 /**
  * V3.5 (P1-7) — Déduplication centralisée.
@@ -63,4 +65,169 @@ export function dedupeFavoriteMerchants(list: FavoriteMerchant[]): FavoriteMerch
     out.push(m);
   }
   return out;
+}
+
+/** Nom normalisé sans ponctuation (clé de regroupement des variantes de prix). */
+function variantNameKey(name: string): string {
+  return normalizeSearchText(name).replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
+}
+
+/**
+ * Au-delà de ce rapport entre deux prix d'un même article au même format, le plus bas est presque
+ * toujours un prix « chacun » (ex. mini-concombres 0,50 $ ch. vs 1,99 $ le sac de 6) : son prix
+ * unitaire calculé sur le format du sac (0,08 $/u) serait inventé.
+ */
+const SUSPICIOUS_VARIANT_RATIO = 2.5;
+
+/**
+ * V3.6 (QA 3) — Regroupe les variantes de prix d'un même article dans un même circulaire
+ * (« Bavette Houston » 7,99 $ et 5,47 $ chez Maxi ; « Mini-concombres » 1,99 $ et 0,50 $).
+ * - 1 seule carte par (circulaire, bannière canonique, nom normalisé) : celle au prix le plus bas
+ *   (les articles sans prix passent après), les autres prix vont dans `priceVariants`.
+ * - Si l'écart de prix est ≥ ×2,5 pour un même format affiché, le prix unitaire de la carte gardée
+ *   est retiré (il serait calculé sur le mauvais format).
+ * Les zones cliquables du circulaire visuel ne sont PAS concernées (appeler seulement sur les listes).
+ */
+export function collapsePriceVariants<T extends FlyerItem>(items: T[]): T[] {
+  const groups = new Map<string, T[]>();
+  const order: string[] = [];
+  for (const it of items) {
+    const key = `${it.flyerId}|${merchantCanonicalKey(it.merchant)}|${variantNameKey(it.name)}`;
+    const g = groups.get(key);
+    if (g) {
+      g.push(it);
+    } else {
+      groups.set(key, [it]);
+      order.push(key);
+    }
+  }
+
+  const out: T[] = [];
+  for (const key of order) {
+    const g = groups.get(key)!;
+    if (g.length === 1) {
+      out.push(g[0]);
+      continue;
+    }
+    const sorted = [...g].sort((a, b) => {
+      if (a.price === null && b.price === null) return a.id - b.id;
+      if (a.price === null) return 1;
+      if (b.price === null) return -1;
+      return a.price - b.price || a.id - b.id;
+    });
+    const primary = sorted[0];
+    const variants: FlyerPriceVariant[] = [];
+    const seenPrices = new Set<string>([primary.price === null ? primary.priceDisplay : primary.price.toFixed(2)]);
+    for (const v of sorted.slice(1)) {
+      const pk = v.price === null ? v.priceDisplay : v.price.toFixed(2);
+      if (seenPrices.has(pk)) continue; // doublon strict déjà couvert
+      seenPrices.add(pk);
+      variants.push({ id: v.id, price: v.price, priceDisplay: v.priceDisplay });
+    }
+    if (variants.length === 0) {
+      out.push(primary);
+      continue;
+    }
+    const maxOther = Math.max(...variants.map((v) => v.price ?? 0));
+    const sameFormat = sorted
+      .slice(1)
+      .some(
+        (v) =>
+          v.unitInfo &&
+          primary.unitInfo &&
+          v.unitInfo.quantity === primary.unitInfo.quantity &&
+          v.unitInfo.rawUnit === primary.unitInfo.rawUnit
+      );
+    const unitSuspicious =
+      primary.price !== null &&
+      primary.price > 0 &&
+      sameFormat &&
+      maxOther / primary.price >= SUSPICIOUS_VARIANT_RATIO;
+    out.push({
+      ...primary,
+      unitInfo: unitSuspicious ? null : primary.unitInfo,
+      priceVariants: variants,
+    });
+  }
+  return out;
+}
+
+/** « aussi 7,99 $ dans ce circulaire » (ou « aussi 7,99 $ et 8,49 $ »). */
+export function priceVariantsLabel(variants: FlyerPriceVariant[] | undefined): string | null {
+  if (!variants || variants.length === 0) return null;
+  const list = variants.map((v) => v.priceDisplay);
+  const joined = list.length === 1 ? list[0] : `${list.slice(0, -1).join(", ")} et ${list[list.length - 1]}`;
+  return `Aussi ${joined} dans ce circulaire (autre format ou offre)`;
+}
+
+/**
+ * V3.6 (QA 1) : message affiché après « Actualiser » quand les compteurs bougent
+ * (« Nouveaux (9) » → « (8) » sans explication).
+ */
+export function describeFlyerRefresh(before: FlyerSummary[], after: FlyerSummary[]): string {
+  if (before.length === 0) return `Circulaires actualisés : ${after.length} trouvés.`;
+  const beforeIds = new Set(before.map((f) => f.id));
+  const afterIds = new Set(after.map((f) => f.id));
+  const added = after.filter((f) => !beforeIds.has(f.id)).length;
+  const removed = before.filter((f) => !afterIds.has(f.id)).length;
+  const beforePreview = new Map(before.filter((f) => f.status === "preview").map((f) => [f.id, f]));
+  const nowActive = after.filter((f) => beforePreview.has(f.id) && f.status !== "preview").length;
+  const parts: string[] = [];
+  if (added > 0) parts.push(`${added} nouveau${added > 1 ? "x" : ""}`);
+  if (removed > 0) parts.push(`${removed} expiré${removed > 1 ? "s" : ""} retiré${removed > 1 ? "s" : ""}`);
+  if (nowActive > 0) {
+    parts.push(`${nowActive} avant-première${nowActive > 1 ? "s" : ""} maintenant en vigueur`);
+  }
+  return parts.length
+    ? `Circulaires actualisés : ${parts.join(", ")}.`
+    : `Circulaires à jour : aucun changement (${after.length}).`;
+}
+
+/** Libellé distinctif d'une circulaire : bannière — titre (dates) [Avant-première]. */
+export function formatFlyerOptionLabel(f: FlyerSummary): string {
+  const fmt = (iso: string) => {
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime())
+      ? ""
+      : d.toLocaleDateString("fr-CA", { day: "numeric", month: "short", timeZone: "America/Toronto" });
+  };
+  const from = fmt(f.validFrom);
+  const to = fmt(f.validTo);
+  const dates = from && to ? ` (${from} – ${to})` : "";
+  const status = f.status === "preview" ? " [Avant-première]" : "";
+  return `${f.merchant} — ${formatQuebecFlyerTitle(f.name)}${dates}${status}`;
+}
+
+/**
+ * V3.6 (QA 3) : libellés d'options garantis distincts. Deux circulaires d'une même bannière peuvent
+ * avoir le même titre traduit et les mêmes dates (ex. Jean Coutu « Circulaire de la semaine » ×3 :
+ * pharmacie, beauté, cahier spécial). On ajoute alors le nombre de pages puis un rang « n° 2 ».
+ * Épiceries alimentaires d'abord, puis le reste ; ordre alphabétique de bannière.
+ */
+export function buildFlyerOptions(
+  flyers: FlyerSummary[]
+): Array<{ flyer: FlyerSummary; label: string; group: "Épiceries" | "Autres commerces" }> {
+  const sorted = [...flyers].sort((a, b) => {
+    const ga = isNonFoodMerchant(a.merchant) ? 1 : 0;
+    const gb = isNonFoodMerchant(b.merchant) ? 1 : 0;
+    if (ga !== gb) return ga - gb;
+    return a.merchant.localeCompare(b.merchant, "fr-CA") || a.id - b.id;
+  });
+  const base = sorted.map((f) => formatFlyerOptionLabel(f));
+  const counts = new Map<string, number>();
+  for (const l of base) counts.set(l, (counts.get(l) ?? 0) + 1);
+  const seen = new Map<string, number>();
+  return sorted.map((f, i) => {
+    let label = base[i];
+    if ((counts.get(label) ?? 0) > 1) {
+      const n = (seen.get(label) ?? 0) + 1;
+      seen.set(label, n);
+      label = `${label} · circulaire n° ${n}`;
+    }
+    return {
+      flyer: f,
+      label,
+      group: isNonFoodMerchant(f.merchant) ? "Autres commerces" : "Épiceries",
+    };
+  });
 }

@@ -271,6 +271,24 @@ export async function countSnapshotsForPostalCodeStore(postalCode: string): Prom
   return count ?? 0;
 }
 
+const FRESH_AISLES = new Set(["Viandes & poissons", "Fruits & légumes", "Produits laitiers & œufs"]);
+
+/** Ordre des candidats Vedettes, identique au `ORDER BY` SQLite de `getTopWeeklyDeals`. */
+export function sortSnapshotDealCandidates<
+  T extends Pick<sqlite.SnapshotDealRow, "price" | "original_price" | "unit_badge" | "aisle" | "flyer_item_id">,
+>(rows: T[]): T[] {
+  const discount = (r: T) =>
+    r.original_price !== null && r.original_price > r.price ? (r.original_price - r.price) / r.original_price : 0;
+  return [...rows].sort(
+    (a, b) =>
+      discount(b) - discount(a) ||
+      Number(Boolean(b.unit_badge)) - Number(Boolean(a.unit_badge)) ||
+      Number(FRESH_AISLES.has(b.aisle ?? "")) - Number(FRESH_AISLES.has(a.aisle ?? "")) ||
+      a.price - b.price ||
+      a.flyer_item_id - b.flyer_item_id
+  );
+}
+
 export async function getTopWeeklyDealsStore(params: {
   postalCode: string;
   aisle?: string;
@@ -293,8 +311,11 @@ export async function getTopWeeklyDealsStore(params: {
     .lte("price", 25)
     .not("cutout_image_url", "is", null)
     .or(`valid_to.is.null,valid_to.gte.${nowIso}`)
-    .order("price", { ascending: true })
-    .limit(250);
+    // V3.6 (QA 4) : ne plus présélectionner les 250 articles LES MOINS CHERS (« Vedettes » toutes à
+    // 0,99 $, chaîne zinguée incluse). Bassin large et déterministe, puis même ordre que SQLite :
+    // rabais réel % ↓, format connu, rayons frais, prix ↑.
+    .order("flyer_item_id", { ascending: true })
+    .limit(1200);
 
   if (params.aisle && params.aisle !== "Tous") {
     query = query.eq("aisle", params.aisle);
@@ -305,7 +326,7 @@ export async function getTopWeeklyDealsStore(params: {
     return sqlite.getTopWeeklyDeals(params);
   }
 
-  const rawRows = data as sqlite.SnapshotDealRow[];
+  const rawRows = sortSnapshotDealCandidates(data as sqlite.SnapshotDealRow[]);
   const seenKeys = new Set<string>();
   const storeCounts = new Map<string, number>();
   const diversified: sqlite.SnapshotDealRow[] = [];
@@ -435,7 +456,7 @@ export async function getUserProfileStore(syncCode: string): Promise<UserProfile
     syncCode: data.sync_code,
     postalCode: data.postal_code,
     priceMatchStore: data.price_match_store,
-    loyaltyCards: extras.loyaltyCards ?? ["pc_optimum", "scene_plus", "moi"],
+    loyaltyCards: extras.loyaltyCards ?? [],
     loyaltyWallet: extras.loyaltyWallet ?? [],
     customAisleOrder: extras.customAisleOrder,
     aisleOrderByStore: extras.aisleOrderByStore,
@@ -474,7 +495,7 @@ export async function upsertUserProfileStore(profile: UserProfileState): Promise
       favorite_products_json: profile.favoriteProducts ?? [],
       shopping_list_json: profile.shoppingList ?? [],
       extras_json: {
-        loyaltyCards: profile.loyaltyCards ?? ["pc_optimum", "scene_plus", "moi"],
+        loyaltyCards: profile.loyaltyCards ?? [],
         loyaltyWallet: profile.loyaltyWallet ?? [],
         customAisleOrder: profile.customAisleOrder,
         aisleOrderByStore: profile.aisleOrderByStore,

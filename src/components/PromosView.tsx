@@ -283,7 +283,7 @@ function PromoDealCard({
                 {[
                   item.formatLabel,
                   item.unitInfo?.displayBadge
-                    ? `${item.unitInfo.isEstimated ? "~" : ""}${item.unitInfo.displayBadge}`
+                    ? `${item.unitInfo.isEstimated && !item.unitInfo.displayBadge.includes("–") ? "~" : ""}${item.unitInfo.displayBadge}`
                     : null,
                 ]
                   .filter(Boolean)
@@ -478,7 +478,19 @@ export function PromosView({
               {data && (
                 <span className="text-[11px] font-semibold text-[#535C57]">
                   {data.stats.greatDealsCount} aubaines vérifiées sur {data.stats.totalAnalyzed} offres ·{" "}
-                  {data.stats.bannersCount} bannières ({postalCode})
+                  {data.stats.bannersCount} bannières alimentaires analysées ({postalCode})
+                  {data.generatedAt && !Number.isNaN(Date.parse(data.generatedAt)) && (
+                    <span
+                      className="text-[#7F8782]"
+                      title="Les circulaires sont relus toutes les 15 minutes : le nombre d'offres peut varier légèrement quand un circulaire expire ou qu'une avant-première est publiée."
+                    >
+                      {" "}· calculé à{" "}
+                      {new Date(data.generatedAt).toLocaleTimeString("fr-CA", {
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })}
+                    </span>
+                  )}
                 </span>
               )}
             </div>
@@ -622,7 +634,8 @@ export function PromosView({
           <div className="pointer-events-none absolute inset-y-0 right-0 z-10 w-8 bg-gradient-to-l from-white to-transparent sm:hidden" />
           <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 pr-8 sm:pr-0">
             <span className="text-[11px] font-semibold text-[#7F8782] shrink-0 mr-0.5">
-              Bannière :
+              Bannière
+              <span className="sm:hidden"> (glisse →)</span> :
             </span>
             <button
               type="button"
@@ -739,9 +752,12 @@ export function PromosView({
                     <div className="font-mono text-xs font-extrabold text-[#114B3C]">
                       {b.greatDealCount} aubaine{b.greatDealCount > 1 ? "s" : ""} 8/10+
                     </div>
-                    <div className="text-[10px] text-[#7F8782]">
+                    <div
+                      className="text-[10px] text-[#7F8782]"
+                      title="Offres alimentaires retenues pour le classement de la semaine (doublons et non-alimentaire exclus) : ce nombre peut différer du total d'articles du circulaire."
+                    >
                       Moy. des aubaines {b.avgScore10.toFixed(1).replace(".", ",")}/10 ·{" "}
-                      {b.totalAnalyzed} analysées
+                      {b.totalAnalyzed} offres alimentaires classées
                     </div>
                   </div>
                 </div>
@@ -846,7 +862,11 @@ export function PromosView({
                         aria-pressed={showAllGreat}
                         className="rounded-full border border-[#114B3C]/30 bg-white px-2.5 py-0.5 text-[11px] font-bold text-[#114B3C] hover:bg-[#F3FAF7] cursor-pointer"
                       >
-                        {showAllGreat ? "Revenir au Top" : `Voir tout (${data.allGreatDeals?.length ?? 0})`}
+                        {showAllGreat
+                          ? "Revenir au Top"
+                          : (data.allGreatDeals?.length ?? 0) < data.stats.greatDealsCount
+                            ? `Voir les ${data.allGreatDeals?.length ?? 0} meilleures`
+                            : `Voir tout (${data.allGreatDeals?.length ?? 0})`}
                       </button>
                     )}
                 </div>

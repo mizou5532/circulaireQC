@@ -32,7 +32,7 @@ import {
 } from "@/lib/appearance";
 import { getClientCache, setClientCache } from "@/lib/client-cache";
 import { classifyAisle, formatCAD } from "@/lib/pricing";
-import { computeListMetrics } from "@/lib/shopping-helpers";
+import { computeListMetrics, listCounterTitle } from "@/lib/shopping-helpers";
 import type {
   AiAccessConfig,
   ComparableOffer,
@@ -54,7 +54,7 @@ import {
 } from "@/lib/url-nav";
 import { BarcodeScannerModal } from "./BarcodeScannerModal";
 import { ErrorBoundary } from "./ErrorBoundary";
-import { dedupeFavoriteMerchants } from "@/lib/dedupe";
+import { dedupeFavoriteMerchants, describeFlyerRefresh } from "@/lib/dedupe";
 import { isPriceMatchEligible, isUnpricedItem } from "@/lib/item-actions";
 import { merchantCanonicalKey } from "@/lib/product-matcher";
 import { BudgetView } from "./BudgetView";
@@ -99,7 +99,9 @@ function defaultProfile(): UserProfileState {
     syncCode: createLocalSyncCode(),
     postalCode: "H2X1Y4",
     priceMatchStore: "Maxi",
-    loyaltyCards: ["pc_optimum", "scene_plus", "moi"],
+    // V3.6 (QA 10) : aucune carte cochée par défaut — le « net après points » ne compte que les
+    // cartes que l'utilisateur dit posséder.
+    loyaltyCards: [],
     loyaltyWallet: [],
     customAisleOrder: undefined,
     aisleOrderByStore: {},
@@ -554,6 +556,12 @@ export function AppShell() {
     return () => clearInterval(interval);
   }, [hydrated, profile.familySyncEnabled, profile.syncCode]);
 
+  // V3.6 (QA 1) : dernier état connu, pour expliquer ce qui a changé après « Actualiser »
+  const flyersRef = useRef<FlyerSummary[]>([]);
+  useEffect(() => {
+    flyersRef.current = flyers;
+  }, [flyers]);
+
   // Fetch live flyers with client cache
   const loadFlyers = useCallback(async (postalCode: string, refresh = false) => {
     const cacheKey = `flyers:${postalCode}`;
@@ -576,15 +584,20 @@ export function AppShell() {
         dbStats?: typeof dbStats;
       };
       const list = data.flyers ?? [];
+      if (refresh) {
+        const msg = describeFlyerRefresh(flyersRef.current, list);
+        if (msg) showToast(msg);
+      }
       setFlyers(list);
       if (data.dbStats) setDbStats(data.dbStats);
       setClientCache(cacheKey, { flyers: list, dbStats: data.dbStats });
     } catch {
       // keep existing flyers if offline
+      if (refresh) showToast("Actualisation impossible (hors ligne ?) : circulaires précédents conservés.");
     } finally {
       setFlyersLoading(false);
     }
-  }, []);
+  }, [showToast]);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -995,6 +1008,7 @@ export function AppShell() {
       savings: m.totalSavings,
       couponSavings: m.couponSavings,
       unchecked: m.unchecked,
+      itemCount: activeList.items.length,
       pmCount: m.priceMatchCount,
     };
   }, [activeList.items]);
@@ -1235,6 +1249,8 @@ export function AppShell() {
                           className={`ml-0.5 rounded-full px-1.5 py-0.2 text-[10px] font-mono ${
                             active ? "bg-[#D94E28] text-white" : "bg-[#114B3C] text-white"
                           }`}
+                          title={listCounterTitle(activeList.name, listMetrics.unchecked, listMetrics.itemCount)}
+                          aria-label={listCounterTitle(activeList.name, listMetrics.unchecked, listMetrics.itemCount)}
                         >
                           {listMetrics.unchecked}
                         </span>
@@ -1512,7 +1528,12 @@ export function AppShell() {
                     {activeList.name}
                   </span>
                   <span className="2xl:hidden">Liste</span>
-                  <span>({listMetrics.unchecked})</span>
+                  <span
+                    className="font-mono"
+                    title={listCounterTitle(activeList.name, listMetrics.unchecked, listMetrics.itemCount)}
+                  >
+                    {listMetrics.unchecked}/{listMetrics.itemCount}
+                  </span>
                 </span>
               </button>
             )}
@@ -1944,7 +1965,10 @@ export function AppShell() {
                       }`}
                     />
                     {tab.id === "liste" && listMetrics.unchecked > 0 && (
-                      <span className="absolute -top-1.5 -right-2.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#D94E28] px-1 font-mono text-[10px] font-extrabold text-white">
+                      <span
+                        className="absolute -top-1.5 -right-2.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#D94E28] px-1 font-mono text-[10px] font-extrabold text-white"
+                        aria-label={listCounterTitle(activeList.name, listMetrics.unchecked, listMetrics.itemCount)}
+                      >
                         {listMetrics.unchecked}
                       </span>
                     )}

@@ -270,3 +270,14 @@ export function sortAisleGroups<T extends { group: string }>(
     return a.group.localeCompare(b.group, "fr-CA");
   });
 }
+
+/**
+ * V3.6 (QA 1) : libellé unique des compteurs de liste « restants/total ».
+ * Partout (navigation, panneau latéral, pastilles), le chiffre affiché = articles NON cochés
+ * de la liste nommée, et le total est toujours rappelé dans l'infobulle.
+ */
+export function listCounterTitle(listName: string, remaining: number, total: number): string {
+  const r = Math.max(0, Math.round(remaining));
+  const t = Math.max(r, Math.round(total));
+  return `« ${listName} » : ${r} article${r > 1 ? "s" : ""} à acheter sur ${t}`;
+}

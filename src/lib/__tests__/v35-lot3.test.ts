@@ -87,7 +87,8 @@ describe("V3.5 Lot 3 — [P1-9] Multipacks & non-alimentaire", () => {
   it("plage de poids → estimation « ~ » (Ritz 162–212 g)", () => {
     const u = parseNormalizedUnit(3.49, "Craquelins Ritz", "162-212 g");
     assert.equal(u?.isEstimated, true);
-    assert.equal(u?.quantity, 187);
+    // V3.6 : plus de point milieu (187 g) — fourchette réelle, tri sur le plus petit format
+    assert.equal(u?.quantity, 162);
   });
 
   it("aliments ordinaires non affectés", () => {

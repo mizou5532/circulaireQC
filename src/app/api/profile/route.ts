@@ -41,7 +41,7 @@ export async function PUT(request: NextRequest) {
       syncCode: body.syncCode || generateSyncCode(),
       postalCode: body.postalCode || "H2X1Y4",
       priceMatchStore: body.priceMatchStore || "Maxi",
-      loyaltyCards: body.loyaltyCards ?? ["pc_optimum", "scene_plus", "moi"],
+      loyaltyCards: body.loyaltyCards ?? [],
       loyaltyWallet: body.loyaltyWallet ?? [],
       customAisleOrder: body.customAisleOrder,
       aisleOrderByStore: body.aisleOrderByStore,

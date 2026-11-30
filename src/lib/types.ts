@@ -113,6 +113,17 @@ export interface FlyerItem {
   loyaltyInfo?: LoyaltyRewardInfo | null;
   shrinkflation?: ShrinkflationAlert | null;
   trapWarnings?: FlyerTrapWarning[];
+  /**
+   * V3.6 (QA 3) : autres prix du MÊME article (même bannière, même nom) dans le même circulaire.
+   * La grille n'affiche qu'une carte (prix le plus bas) avec la mention « aussi X $ ».
+   */
+  priceVariants?: FlyerPriceVariant[];
+}
+
+export interface FlyerPriceVariant {
+  id: number;
+  price: number | null;
+  priceDisplay: string;
 }
 
 export type WeeklyRecordKind = "historical_low" | "rare_discount";
