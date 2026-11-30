@@ -383,8 +383,13 @@ export function classifyProductIdentity(input: ProductMatchInput): ProductIdenti
   if (/\bmargarine\b/.test(full)) {
     family = "margarine";
   } else if (
+    /\b(lait de beurre|babeurre|buttermilk)\b/.test(full)
+  ) {
+    family = "milk_dairy";
+  } else if (
     /\bbeurre\b/.test(full) &&
-    !/\b(biscuit|croissant|brioche|tarte|gateau|caramel|poulet au beurre|butter chicken|sauce|mais|popcorn|croustille|craquelin|haricot|courge)\b/.test(
+    input.unitInfo?.rawUnit !== "ml" &&
+    !/\b(biscuit|croissant|brioche|tarte|gateau|caramel|poulet au beurre|butter chicken|sauce|mais|popcorn|croustille|craquelin|haricot|courge|lait de beurre|babeurre|buttermilk)\b/.test(
       full
     )
   ) {

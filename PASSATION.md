@@ -9,31 +9,38 @@
 
 ## 1. Vision & Ergonomie cible (validée avec l'utilisateur)
 
-**CirculaireQC** est une application web progressive (**PWA**) québécoise avec **deux modes d'usage complémentaires** :
+**CirculaireQC** est une application web progressive (**PWA**) québécoise avec **deux modes d'usage complémentaires** et **deux styles d'interface configurables (`Épuré` par défaut / `Complet`)** :
 
 1. **Ordinateur (usage principal — préparation & analyse)** :
-   - Navigation fluide des circulaires du Québec par code postal avec **lecteur plein écran** (vrai circulaire tuilé haute résolution, glisser-déposer à la souris, zoom Ctrl+molette / boutons, zones cliquables sur chaque produit et mode Grille & Prix).
-   - Vitrine **« Vedettes de la semaine »** (`TopDealsStrip`) avec bouton **Halal uniquement** et pré-collecte automatique des grandes épiceries QC.
-   - **Planificateur « Panier de la semaine »** (`PlannerView`) : incontournables (dont **Pack QC Halal**), **simulateur chiffré 1 arrêt vs 2 arrêts vs Imbattable**, **conseiller Cette semaine vs Semaine prochaine**, et **cartes fidélité QC (PC Optimum, Scène+, Moi)**.
-   - **Panneau latéral permanent « Ma Liste »** à droite (`xl`).
-   - **Comparateur multi-magasins** avec normalisation `$/100g` & `$/lb`, filtres **Halal / Aliments du Québec / Bio / Sans gluten**, prix net fidélité et **alerte Réduflation**.
-   - **Suivi de Budget & Économies** (`BudgetView`) : objectif hebdomadaire, archivage des tournées et cumul des économies.
+   - **Interface allégée « ✨ Épuré » par défaut** : en-tête aéré à **4 onglets principaux** (`Circulaires`, `Aubaines`, `Comparer`, `Ma liste`) + **1 menu déroulant `Plus ▾`** regroupant *Planificateur panier*, *Favoris & alertes*, *Budget & économies*, *Cartes de fidélité* et *Scanner code-barres* (bascule en 1 clic vers le mode `Complet` à 7 onglets dans `⚙️ Réglages → Disposition`).
+   - Navigation fluide des circulaires du Québec par code postal avec **lecteur plein écran Ultra-HD** (vrai circulaire tuilé TMS natif, glisser-déposer, zoom molette direct, zones cliquables, encerclage rapide 1 clic, recherche `/` dans le circulaire et comparaison côte à côte de 2 circulaires).
+   - **Onglet « 🔥 Aubaines » (`PromosView`)** : classement **100 % stable et déterministe** toute la semaine (Podium Top 3, onglet unique par catégorie, explication transparente *« Comment c'est classé »*, duel des 7+ grandes bannières QC, zéro faux prix Costco).
+   - **Fiche Produit-First (`ProductModal`) intelligente** :
+     - Comparaison **toutes marques confondues par défaut** sur des produits vraiment équivalents (`product-matcher.ts`) + case à cocher **`[ ] Même marque seulement`**.
+     - Récolte automatique des formats (`454 g`, `1,36 L`, `325 ml`) et prix unitaires **`$/100g` / `$/100ml`** via enrichissement Flipp parallèle (`~140 ms`) + classement unitaire automatique avec badge **`⚠️ Format différent`** quand les formats divergent.
+     - Graphique double portée **`🌐 Marché QC`** (relevés CirculaireQC + **repères officiels mensuels Statistique Canada Tableau 18-10-0245-01 pour le Québec**) vs **`🏪 Chez [Magasin]`** (tarif régulier + historique propre à cette bannière).
+   - **Panneau latéral permanent « Ma Liste »** à droite (`xl`), Planificateur panier, Budget & économies, Réglages complets (`⚙️`).
 2. **Téléphone (usage en magasin — rapidité & caisse)** :
+   - Barre inférieure allégée à **5 boutons** (`Ma liste`, `Circulaires`, `Aubaines`, `Comparer`, `Plus` ouvrant une feuille rapide) en mode `Épuré`.
    - **Synchro par Code QR** (`/?sync=QC-XXXX-XXXX`) + **Liste familiale partagée temps réel** (rafraîchissement auto toutes les 6 s).
-   - **Scanner de code-barres caméra** (`BarcodeScannerModal` + `/api/barcode/[code]` via Open Food Facts) pour vérifier un produit en rayon et ouvrir la **Preuve Imbattable plein écran** en 1 tap.
-   - Grandes cases à cocher au pouce, tri **Par magasin / Par rayon / Imbattables**, mode hors-ligne PWA.
+   - **Portefeuille de cartes de fidélité** (code-barres Code128/EAN13/QR plein écran blanc pur à la caisse) + **Scanner de code-barres caméra** + **Preuve Imbattable plein écran** en 1 tap.
+   - Grandes cases à cocher au pouce, ordre personnalisé des rayons selon son magasin, calculateur Couponing net, mode hors-ligne PWA.
 
 ---
 
-## 2. Architecture technique (V2 + Supabase)
+## 2. Architecture technique (V3.3 + Supabase + Statistique Canada)
 
 - **Framework** : Next.js `16.4.6` (App Router, React `19.3.0`, TypeScript) + Tailwind CSS `v4` (`@tailwindcss/turbopack`)
 - **Packages** : `lucide-react`, `qrcode`, `@supabase/supabase-js`
 - **Stockage hybride automatique (`src/lib/storage.ts`)** :
-  - **Mode Cloud Supabase** : Activé automatiquement dès que `NEXT_PUBLIC_SUPABASE_URL` et `SUPABASE_SERVICE_ROLE_KEY` (ou `NEXT_PUBLIC_SUPABASE_ANON_KEY`) sont configurées (`.env.local` ou Vercel). Schéma SQL prêt à exécuter dans [`supabase/schema.sql`](./supabase/schema.sql).
-  - **Mode Local SQLite** : Fallback automatique transparent vers `node:sqlite` (`data/circulaireqc.db`, ou `/tmp/circulaireqc.db` sur Vercel si Supabase n'est pas encore branché).
-- **Source des données circulaires** : API Flipp/Wishabi Canada (`locale=fr-ca`) + Open Food Facts (`api/v2/product/{code}.json`) pour les codes-barres.
-- **Cron hebdomadaire** : `.github/workflows/sync-flyers.yml` (mardi 20h, mercredi 8h, jeudi 8h HNE).
+  - **Mode Cloud Supabase** : Activé automatiquement dès que `NEXT_PUBLIC_SUPABASE_URL` et `SUPABASE_SERVICE_ROLE_KEY` (ou `NEXT_PUBLIC_SUPABASE_ANON_KEY`) sont configurées (`.env.local` ou Vercel). Schéma SQL dans [`supabase/schema.sql`](./supabase/schema.sql).
+  - **Mode Local SQLite** : Fallback automatique transparent vers `node:sqlite` (`data/circulaireqc.db`, ou `/tmp/circulaireqc.db` sur Vercel sans Supabase).
+- **Sources de données en direct** :
+  1. **Flipp / Wishabi Canada (`locale=fr-ca`)** : circulaires, recherche multi-magasins et enrichissement parallèle `/flipp/items/{id}` (cache 30 min) pour récupérer `description` (poids/volumes exacts), `brand`, `original_price` et `ttm_url`.
+  2. **Statistique Canada — API WDS REST (`Table 18-10-0245-01`, `geo = 5` Québec)** : historique mensuel officiel des prix de détail moyens au Québec pour ~55 produits alimentaires de base (gratuit, sans clé API, cache 24 h).
+  3. **CocoQuebec (`cocoquebec.ca/wp-json/wp/v2/posts`)** : circulaires entrepôt Costco Québec (avec détection stricte des rabais par paquet au poids).
+  4. **Open Food Facts (`api/v2/product/{code}.json`)** : résolution des codes-barres UPC/EAN scannés en rayon.
+- **Cron hebdomadaire** : `.github/workflows/sync-flyers.yml` (mardi 20h, mercredi 8h, jeudi 8h HNE) pour accumuler automatiquement les snapshots hebdomadaires dans Supabase.
 
 ### Inventaire complet des fichiers clés
 ```text
@@ -43,9 +50,9 @@ circulaireQC/
 ├── AGENTS.md / CLAUDE.md              # Directives agents pointant vers PASSATION.md
 ├── README.md                          # Guide démarrage + déploiement Vercel/Supabase
 ├── .env.example                       # Modèle variables Supabase
-├── supabase/schema.sql                # Schéma PostgreSQL prêt à coller dans Supabase SQL Editor
+├── supabase/schema.sql                # Schéma PostgreSQL Supabase
 ├── .github/workflows/sync-flyers.yml  # Cron collecte hebdo mardi/mercredi/jeudi QC
-├── public/                            # manifest.json, sw.js, icons/ + icons/logos/*.svg (15 logos HD)
+├── public/                            # manifest.json, sw.js, icons/ + icons/logos/* (20 vrais logos officiels HD)
 └── src/
     ├── app/
     │   ├── layout.tsx / globals.css / page.tsx
@@ -56,105 +63,158 @@ circulaireQC/
     │       ├── item/[id]/route.ts     # GET détail Flipp (poids exact, pièges, réduflation, fidélité, halal, lien direct)
     │       ├── deals/route.ts         # GET vedettes auto-collectées + mode ?halal=1
     │       ├── records/route.ts       # GET Raretés & Records (plus bas historiques ONS + rabais rares ≥35 %, halal/favoris)
-    │       ├── promos/route.ts        # GET Grandes Promos & Surprises de la semaine (multi-aspects + duel bannières)
-    │       ├── search/route.ts        # GET comparaison multi-magasins + Costco + snapshots
-    │       ├── analytics/route.ts     # GET score Vraie Aubaine + historique + comparables + réduflation
+    │       ├── promos/route.ts        # GET Aubaines de la semaine (seed 7 bannières QC, cache 15 min déterministe, enrichissement $/100g)
+    │       ├── search/route.ts        # GET comparaison multi-magasins + enrichissement parallèle 16 articles $/100g + snapshots
+    │       ├── analytics/route.ts     # GET fiche produit complète (cross-brand + same-brand, $/100g, StatCan QC, historique magasin)
     │       ├── planner/route.ts       # POST panier de la semaine, simulateur 1/2 arrêts/Imbattable, cette sem. vs proch.
     │       ├── barcode/[code]/route.ts# GET Open Food Facts UPC -> offres circulaires QC en direct
     │       ├── sync-flyers/route.ts   # POST collecte batch bannières QC majeures
-    │       └── profile/route.ts       # GET / PUT synchro cloud (listes, favoris, budget, portefeuille fidélité, ordre rayons)
+    │       └── profile/route.ts       # GET / PUT synchro cloud (listes, favoris, budget, apparence, portefeuille, rayons)
     ├── lib/
-    │   ├── types.ts                   # Tous les types V1–V3 (pièges, records, portefeuille fidélité, couponing, ordre rayons)
-    │   ├── client-cache.ts            # Cache mémoire client (TTL 15 min) pour bascules 0 ms sans rechargement
-    │   ├── pricing.ts                 # $/100g & $/lb, rayons (pluriels FR), Halal/QC/Bio, Fidélité, Réduflation, score /10, pièges QC
-    │   ├── search-taxonomy.ts         # 20 vrais logos officiels HD, liens directs magasins, arbre d'affinage intelligent
+    │   ├── types.ts                   # Types complets V1–V3.3 (rebateOnly, StatCanBenchmarkInfo, StoreHistoryStats, formatDiffers…)
+    │   ├── client-cache.ts            # Cache mémoire client (TTL 15 min) pour bascules 0 ms
+    │   ├── pricing.ts                 # $/100g & $/lb, formatPackSizeLabel, inferStandardQuebecUnitInfo, rayons, Halal/Fidélité/Pièges/Score /10
+    │   ├── product-matcher.ts         # ★ NOUVEAU V3.3 : 30+ familles alimentaires, 80+ marques QC, cross-brand vs same-brand, dédup bannières
+    │   ├── statcan-qc.ts              # ★ NOUVEAU V3.3 : API officielle Statistique Canada Table 18-10-0245-01 (Québec) + conversion formats
+    │   ├── search-taxonomy.ts         # 20 vrais logos officiels HD, liens directs magasins, arbre d'affinage (correctif lanières fraîches vs panées)
     │   ├── storage-guide.ts           # Base culinaire QC (35+ familles) : stockage & congélation (#7)
     │   ├── seasonality-qc.ts          # Calendrier saisonnier 12 mois QC + produits du mois (#8)
     │   ├── barcode-svg.ts             # Générateur pur TS Code 128C/128B & EAN-13 SVG haute netteté (#9)
     │   ├── shopping-helpers.ts        # Calculateur Couponing net (#10) + ordre personnalisé des rayons & parcours (#11)
-    │   ├── appearance.ts              # Thèmes (6 surfaces jour/nuit/OLED/auto), 7 palettes couleurs, dispositions & préférences
-    │   ├── promos-engine.ts           # Moteur Grandes Promos & Surprises de la semaine (6 angles + duel bannières)
+    │   ├── appearance.ts              # Mode Épuré/Complet, 7 surfaces (dont Brume nordique, Nuit, OLED, Auto), 7 palettes couleurs, dispositions
+    │   ├── promos-engine.ts           # Moteur Aubaines 100 % déterministe, filtre anti-faux-prix Costco, label semaine QC
     │   ├── url-nav.ts                 # Persistance URL (?tab=, ?flyer=, ?split=1, ?q=) au rafraîchissement F5 + Précédent/Suivant
-    │   ├── costco.ts                  # Intégration live Costco Québec
-    │   ├── db.ts                      # Implémentation locale node:sqlite (Vercel-safe /tmp, extras_json V3/V3.1)
-    │   ├── storage.ts                 # Façade asynchrone dual-backend (Supabase PostgreSQL -> fallback SQLite)
-    │   ├── flipp.ts                   # Client Flipp/Wishabi + enrichissement V2/V3
-    │   ├── analytics.ts               # Moteur Indice Vraie Aubaine précis (similarité marque+tokens + clôture ONS)
-    │   └── __tests__/                 # 56 tests unitaires automatisés (`npm test` via tsx --test)
+    │   ├── costco.ts                  # Intégration live Costco QC + parseCostcoCaption() (sépare prix fixes vs rabais au poids -5,00 $ / paq.)
+    │   ├── db.ts                      # Implémentation locale node:sqlite (round-robin bannières déterministe)
+    │   ├── storage.ts                 # Façade dual-backend Supabase PostgreSQL -> SQLite (round-robin bannières déterministe)
+    │   ├── flipp.ts                   # Client Flipp/Wishabi + enrichFlyerItemsWithDetails() parallèle (cache 30 min)
+    │   ├── analytics.ts               # Moteur analyse produit-first : multi-requêtes, enrichissement $/100g, StatCan QC, historique magasin
+    │   └── __tests__/                 # 70 tests unitaires automatisés (`npm test` via tsx --test — 20 suites)
     └── components/
-        ├── AppShell.tsx               # Navigation Desktop/Mobile (7 onglets dont Grandes Promos), URL F5 sync, icône ⚙️ Réglages
+        ├── AppShell.tsx               # Navigation Épuré (4 onglets + Plus ▾) / Complet (7 onglets), barre mobile 5 boutons + feuille Plus, URL F5
         ├── FlyerGrid.tsx              # Accueil 20 vrais logos officiels HD (cartes / dense / liste) + multi-circulaires
-        ├── PromosView.tsx             # Onglet « Grandes Promos » : radar surprises, duel bannières, protéines, fruits/légumes, fidélité/éclair
-        ├── RecordsStrip.tsx           # Raretés & Records de la semaine (Plus bas historiques + Rabais rares ≥35 %, Halal/Favoris)
-        ├── TopDealsStrip.tsx          # Vedettes auto-collectées + filtre Halal + cache client
+        ├── PromosView.tsx             # Onglet « Aubaines » épuré : Podium Top 3, 1 catégorie active, guide « Comment c'est classé », duel bannières
+        ├── RecordsStrip.tsx           # Raretés & Records de la semaine (mode Complet)
+        ├── TopDealsStrip.tsx          # Vedettes auto-collectées + filtre Halal (mode Complet)
         ├── FlyerPageCanvas.tsx        # Moteur Ultra-HD TMS natif réutilisable + Encerclage rapide + halos 8/10+ / Halal / recherche
         ├── FlyerViewer.tsx            # Plein écran cinéma + Encerclage rapide (#1) + filtres (#2) + recherche `/` (#3)
         ├── SplitFlyerView.tsx         # Comparaison côte à côte de 2 circulaires Ultra-HD + zoom synchronisé (#4)
         ├── CompareView.tsx            # Grandes images + arbre d'affinage + badges pièges (#5) + widget En saison (#8) + sync ?q=
         ├── PlannerView.tsx            # Planificateur panier, Pack QC Halal, simulateur 1/2 arrêts/Imbattable, cartes fidélité
-        ├── ProductModal.tsx           # Fiche Produit-First + pièges (#5) + Stockage & Congélation (#7) + Saisonnier QC (#8)
-        ├── PriceChart.tsx             # Graphique SVG interactif (lissé classique & escalier Keepa + ligne prix régulier)
+        ├── ProductModal.tsx           # Fiche Produit-First + case « Même marque seulement » + $/100g + Format différent + bascule Marché QC / Chez [Magasin]
+        ├── PriceChart.tsx             # Graphique SVG interactif (lissé & Keepa + pastilles couleur StatCan QC / Tarif régulier / CirculaireQC)
         ├── ShoppingListView.tsx       # Multi-listes + bouton Cartes (#9) + Couponing net (#10) + Ordre personnalisé des rayons (#11)
         ├── LoyaltyWalletModal.tsx     # Portefeuille fidélité QC (Code128/EAN13/QR plein écran lumineux + scan caméra, createPortal)
         ├── PriceMatchSheet.tsx        # Preuve plein écran caisse (Maxi/Walmart) protégée `.qc-keep-light`
         ├── BarcodeScannerModal.tsx    # Scanner caméra BarcodeDetector + saisie UPC + preuves caisse
         ├── BudgetView.tsx             # Suivi budget hebdo, cumul économies (circulaires + coupons), historique barres
         ├── FavoritesView.tsx          # Magasins favoris + produits suivis + packs démarrage QC + cache client
-        └── SettingsModal.tsx          # Centre de Réglages complet (5 onglets : Thème/Couleurs, Disposition, Épicerie/Lecteur, Synchro/Région, Données/Backup)
+        └── SettingsModal.tsx          # Centre de Réglages complet (5 onglets + sélecteur Mode Épuré vs Complet + Brume nordique)
 ```
 
 ---
 
-## 3. État d'avancement
+## 3. Recherches techniques approfondies & Architecture V3.3 (Notes pour la prochaine IA)
 
-### ✅ Fait (V1 + V1.5 + V2 + V2.1–V2.4 + V3 Complète `#1` à `#11` + V3.1 Réglages & Thèmes + V3.2 Logos Officiels, URL F5 & Grandes Promos)
-- [x] **V1** : Circulaires QC en direct, visionneuse plein écran tuilée, comparateur `$/100g` & `$/lb`, historique & Indice Vraie Aubaine, liste d'achats desktop/mobile, mode Imbattable plein écran, favoris/alertes, PWA hors-ligne.
-- [x] **V1.5** : Vedettes auto-collectées (`/api/deals`), enrichissement détail Flipp (`/api/item/[id]`), drag-pan + zoom, Code QR synchro (`/?sync=`), packs de démarrage QC, workflow Cron GitHub Actions.
-- [x] **V2 (fonctionnalités 1, 2, 3, 4, 5, 7, 8, 9, 10-Halal + Supabase)** : Planificateur panier, Cette semaine vs Semaine prochaine, Simulateur 1/2 arrêts/Imbattable, Fidélité QC, Réduflation, Scanner UPC caméra, Budget, Liste familiale temps réel 6s, Halal/QC/Bio, Supabase PostgreSQL en production (`https://circulaire-qc.vercel.app/`).
-- [x] **V2.1–V2.4** : Accueil Logos HD, correctif TMS bottom-up Ultra-HD sans flou, grandes images Comparer, cache client 0 ms, multi-listes illimitées, stats anti-aberrations ONS + fiche Produit-First + 3 styles d'analyse, Costco Québec live, filtres magasins personnalisés.
-- [x] **V3 Complète (`#1` à `#11`) — 100 % implémentée & validée** :
-  - [x] **#1 — Mode « Encerclage rapide »** dans `FlyerViewer.tsx` + `FlyerPageCanvas.tsx` (1 clic = encercle et ajoute/retire de la liste sans ouvrir la fiche ; bouton `📊 Fiche` au survol ; micro-vibration mobile ; compteur flottant).
-  - [x] **#2 — Filtre « Vraies aubaines 8/10+ » & « 🌙 Halal » sur le circulaire visuel** + tri de la vue *Grille & Prix* par note `/10` (`estimateQuickDealScore10` dans `pricing.ts`).
-  - [x] **#3 — Recherche instantanée DANS le circulaire ouvert** avec saut de page, surbrillance pulsante ambre/or, centrage caméra et raccourci `/` (`FlyerViewer.tsx` + `FlyerPageCanvas.tsx`).
-  - [x] **#4 — Comparaison côte à côte de 2 circulaires** en mode Desktop écran large (`FlyerPageCanvas.tsx` + `SplitFlyerView.tsx` avec zoom synchronisé optionnel).
-  - [x] **#5 — Détecteur de « Pièges de circulaire » québécois** (`detectFlyerTraps` dans `pricing.ts`, branché dans `flipp.ts`, badges `CompareView.tsx` et encadré détaillé `ProductModal.tsx` : achat multiple requis, carte membre obligatoire, limite de quantité, offre courte 1–3 j, piège `$/100g` vs `$/lb`).
-  - [x] **#6 — Section « Raretés & Records de la semaine »** (`/api/records` sur Supabase + SQLite avec clôture ONS anti-aberrations + composant `RecordsStrip.tsx` : plus bas prix historiques vérifiés & rabais rares ≥ 35 %, filtrables Halal / Mes favoris).
-  - [x] **#7 — Conseiller « Stockage & Congélation »** sur les grosses aubaines (`src/lib/storage-guide.ts` couvrant 35+ familles alimentaires + exclusion non-alimentaire + carte dans `ProductModal.tsx`).
-  - [x] **#8 — Calendrier saisonnier des meilleurs prix au Québec** (`src/lib/seasonality-qc.ts` couvrant les 12 mois + badge dans `ProductModal.tsx` + widget cliquable *En saison ce mois-ci au Québec* dans `CompareView.tsx`).
-  - [x] **#9 — Portefeuille de cartes de fidélité** (`src/lib/barcode-svg.ts` Code 128C/128B & EAN-13 SVG pur TS + QR via `qrcode`, `LoyaltyWalletModal.tsx` avec affichage plein écran blanc pur à la caisse + scan caméra `BarcodeDetector` + `createPortal`, persisté dans `extras_json` SQLite + Supabase).
-  - [x] **#10 — Cumul de rabais (« Calculateur Couponing »)** (`src/lib/shopping-helpers.ts` + tiroir inline `+ Coupon` dans `ShoppingListView.tsx` : coupon papier/Websaver, Checkout 51/Caddle/Eclipsa, bonus points perso → prix net réel ≥ 0,00 $ et économies cumulées dans `BudgetView.tsx`).
-  - [x] **#11 — Ordre personnalisé des rayons selon TON magasin** (`src/lib/shopping-helpers.ts` + éditeur tactile `↑`/`↓` + glisser-déposer Desktop + 3 modèles de parcours + profils par bannière dans `ShoppingListView.tsx`, persisté dans `extras_json` SQLite + Supabase).
-- [x] **V3.1 — Centre de Réglages (`⚙️`), Thèmes, Couleurs & Dispositions (`04f98c8`)** :
-  - Icône compacte `⚙️` dans l'en-tête (`AppShell.tsx`) ouvrant `SettingsModal.tsx` (`createPortal`, 5 onglets), 6 surfaces (dont Mode Nuit, Noir OLED, Auto), 7 palettes de couleurs, dispositions multi-vues (`FlyerGrid`), export/import JSON et persistance cloud `appearance`.
-- [x] **V3.2 — Vrais logos officiels (20 bannières), Persistance URL au rafraîchissement (`F5`), Nouvel onglet « Grandes Promos » & Audit Chrome E2E** :
-  - Remplacement de tous les dessins vectoriels par **20 vrais logos officiels HD** (Wikimedia Commons + sites officiels QC : Maxi, Super C, IGA, Metro, Provigo, Walmart 2025 Spark, Adonis, Costco, Jean Coutu, Pharmaprix, Avril, Rachelle Béry, Giant Tiger, Canadian Tire, Wholesale Club, Brunet, Familiprix, Mayrand, Marché Richelieu, T&T) validés visuellement + verrouillés par test unitaire.
-  - **Persistance URL complète (`src/lib/url-nav.ts`)** : `?tab=...`, `?flyer=<id>`, `?split=1`, `?q=...` synchronisés en direct (`pushState`/`replaceState` + `popstate` Précédent/Suivant) pour qu'un rafraîchissement (`F5`) conserve exactement l'onglet, le circulaire ou la recherche ouverts.
-  - **Nouvel onglet « 🔥 Grandes Promos » (`/api/promos`, `src/lib/promos-engine.ts`, `src/components/PromosView.tsx`)** : radar intelligent des surprises de la semaine découpé en 6 angles (*Top surprises*, *Chocs Protéines*, *Surprises Fruits & Légumes + Saison QC*, *Essentiels & Garde-manger*, *Points Fidélité & Offres éclair*, *Duel des bannières*), filtrable Halal / Mes bannières / Sans pièges.
-  - **Audit complet navigation & boutons dans Google Chrome headless** : 0 erreur JS, 0 image brisée (30/30 logos), header strictement sur une seule ligne, boutons `+ Liste` isolés sans ouverture accidentelle de modal, correctif `$/100g` sur le beurre + pluriels français dans `classifyAisle`.
+> Cette section consigne en détail toutes les recherches effectuées sur les APIs externes, les bugs de données réelles constatés sur 7 captures d'écran de l'utilisateur et les décisions d'architecture retenues afin qu'une autre IA puisse reprendre sans rien redécouvrir.
 
-### 📋 Backlog ultérieur (V4)
-- [ ] Notifications Web Push VAPID, Supabase Realtime WebSockets, Supabase Auth optionnel, recettes/garde-manger.
+### 3.1 Pourquoi certains produits manquaient de `$/100g` et comment c'est réglé
+- **Cause racine découverte** : L'endpoint Flipp `/flipp/items/search` renvoie les titres courts (`"BEURRE COMPLIMENTS"`, `"JUS RÉFRIGÉRÉ TROPICANA"`) **sans** le champ `description` où résident les formats (`"454 g"`, `"1,36 L"`, `"325 ml"`, `"700 g"`). En revanche, `/flipp/items/{id}?locale=fr-ca` renvoie `description`, `brand`, `original_price`, `post_price_text` et `ttm_url`.
+- **Benchmark en direct mesuré** : 10 appels parallèles `/flipp/items/{id}` s'exécutent en **~143 ms** (et `0 ms` sur cache serveur 30 min).
+- **Solution implémentée (`src/lib/flipp.ts` — `enrichFlyerItemsWithDetails`)** :
+  - Appelée dans `buildProductAnalytics` (jusqu'à 16 candidats pré-filtrés par famille alimentaire → 0 gaspillage d'appels sur des hors-sujet), dans `/api/search` (top 16 résultats) et dans `/api/promos` (top 16 aubaines sans poids).
+  - Dernier recours ultra-prudent (`inferStandardQuebecUnitInfo` dans `src/lib/pricing.ts`) : **uniquement** pour les formats québécois fixes indiscutables lorsque même `/items/{id}` n'a pas de poids (`beurre laitier conventionnel` → `454 g`, `œufs frais` → `12 un.`), toujours marqués `isEstimated: true` (affichés `~1,05 $/100g`). Ne devine JAMAIS les formats variables (pépites, jus, fromages).
+
+### 3.2 Identification produit & Comparaison Toutes marques vs Même marque (`src/lib/product-matcher.ts`)
+- **Bugs constatés sur les captures d'écran utilisateur** :
+  1. `Beurre Gay Lea` ne comparait que Gay Lea chez Walmart (1 seul magasin) parce que `buildSmartSearchQueries` ne cherchait jamais `"beurre"` et `computeProductSimilarity` pénalisait toute marque différente à `0.1`.
+  2. `Lanières ou pépites de poulet panées La Cage` était comparé à `IGA ESCALOPES OU LANIÈRES DE POITRINE DE POULET FRAIS @ 8,49 $/lb` parce que `search-taxonomy.ts` classait le mot `"lanières"` en `breaded_frozen` sans exclure `frais`/`escalopes`/`/lb`.
+  3. `Shoppers Drug Mart` et `Pharmaprix` apparaissaient en doublon dans le comparateur.
+  4. `NEILSON LAIT DE BEURRE 1 L` (babeurre liquide) contenait le mot `"beurre"` et s'infiltrait dans les comparables du beurre laitier.
+  5. `Tropicana 325 ml @ 2,00 $` (`0,62 $/100ml`) battait faussement `Super C Tropicana 1,36 L @ 3,97 $` (`0,29 $/100ml` — plus de 2× moins cher au 100 ml !).
+- **Architecture implémentée** :
+  - **30+ familles strictes (`ProductFamily`)** : `dairy_butter` ≠ `flavored_butter` (ail/herbes) ≠ `vegan_butter` ≠ `margarine` ≠ `peanut_butter` ≠ `milk_dairy` (`lait de beurre` / `babeurre` / `ml`). `chicken_breaded_frozen` ≠ `chicken_breast_raw` ≠ `chicken_deli` ≠ `chicken_wings`. `orange_juice` ≠ `lemonade_drink` ≠ `apple_juice`.
+  - **Clé composite dans `analytics.ts`** : `${canonicalMerchantKey}::${isSameBrand ? "same" : "cross"}` afin de conserver à la fois la meilleure offre toutes marques ET la meilleure offre même marque par bannière ; `ProductModal` déduplique ensuite à 1 ligne par bannière selon la case `[ ] Même marque seulement`.
+  - **Classement intelligent au format** : dès que `hasFormatDifferences && hasUnitPrices` (ex. `325 ml` vs `1,36 L`, écart ≥ 35 %), `ProductModal` trie par défaut au **`$/100ml` ou `$/100g`**, couronne le vrai meilleur rapport qualité/prix et affiche un badge **`⚠️ Format différent`**.
+
+### 3.3 Historique des prix : Recherche de sources externes & Statistique Canada (`src/lib/statcan-qc.ts`)
+- **Pourquoi l'historique exact par SKU démarre doucement** : CirculaireQC vient d'être mis en ligne ; la table Supabase `price_snapshots` enregistre automatiquement les prix à chaque visite et chaque semaine via le cron GitHub Actions (`.github/workflows/sync-flyers.yml`). Les sites concurrents privés (Glouton, etc.) n'ont pas d'API publique ouverte.
+- **Sources publiques étudiées** :
+  - **Open Food Facts Open Prices (`prices.openfoodfacts.org`)** : évalué et écarté pour le Québec (couverture canadienne très clairsemée, beaucoup de champs nuls, majoritairement européen).
+  - **Statistique Canada — Tableau officiel `18-10-0245-01` (« Prix de détail moyens mensuels pour certains produits », basé sur les vraies transactions caisses des détaillants canadiens depuis mars 2022)** : **EXCELLENT, gratuit, sans clé API, HTTP 200 en < 500 ms !**
+    - Endpoint : `POST https://www150.statcan.gc.ca/t1/wds/rest/getDataFromCubePidCoordAndLatestNPeriods`
+    - Corps JSON : `[{ "productId": 18100245, "coordinate": "5.<memberId>.0.0.0.0.0.0.0.0", "latestN": 12 }]` (`5` = **Québec**).
+    - **~50 produits québécois déjà mappés** dans `src/lib/statcan-qc.ts` (ex. `17: Beurre 454g`, `8: Poitrines poulet/kg`, `4: Bœuf haché/kg`, `10: Bacon 500g`, `78: Saumon/kg`, `18: Fromage bloc 500g`, `20: Œufs 1 doz`, `62: Jus d'orange 2L`, `63: Café moulu 340g`, `96: Huile d'olive 1L`, `57: Pâtes 500g`, `84: Fraises 454g`, `110: Détergent lessive 4,43L`…).
+    - **Conversion intelligente (`scaleStatCanPriceToTarget`)** : convertit `$/kg → $/lb` (`÷ 2.20462`) ou ajuste proportionnellement (`1,36 L` vs `2 L`) tout en refusant les distorsions extrêmes (`ratio < 0.35` ou `> 2.6`, ex. `325 ml` vs `2 L`).
+    - **Cache 24 h** + timeout `3,5 s` + fallback silencieux `null`.
+- **Bascule Graphique dans `ProductModal.tsx`** :
+  - **`🌐 Marché QC`** : courbe multi-semaines CirculaireQC (dès ≥ 3 semaines) OU repère mensuel officiel **Statistique Canada Québec** menant au prix de cette semaine (`dataSourceMode: "statcan_augmented"`).
+  - **`🏪 Chez [Magasin]`** : filtre strictement sur cette bannière (+ même marque) et trace le tarif régulier affiché en magasin + les relevés propres à cette bannière pour voir immédiatement s'il s'agit d'une vraie promo en magasin.
+
+### 3.4 Correctif Costco rabais par paquet (`src/lib/costco.ts`)
+- **Bug identifié sur la capture #3 (`Poitrine de poulet Costco @ 5,00 $ / -50 %`)** : les viandes vendues au poids chez Costco ont une légende CocoQuebec du type `"55503 POITRINE DE POULET DÉSOSSÉE SANS PEAU ($5.00 INSTANT SAVINGS EXPIRES ON 2026-12-04)"` sans prix total hors parenthèses. L'ancien code prenait alors `$5.00` (le rabais !) comme prix de vente et calculait `originalPrice = 5 + 5 = 10 $ (-50 %)`.
+- **Correctif** : `parseCostcoCaption()` (exporté et testé dans `costco.test.ts`) détecte les rabais à l'intérieur ET à l'extérieur des parenthèses (`$5.00 INSTANT SAVINGS`, `-$5.00`, `$5.00 OFF AT REGISTER`). Sans prix de vente distinct, il définit `price = null`, `originalPrice = null`, `discountPercent = null`, `isRebateOnly = true`, `instantRebateAmount = 5`, `priceDisplay = "-5,00 $ / paq."`.
+- **Protection des anciennes lignes Supabase** : `promos-engine.ts` (`isSuspiciousCostcoRebateRow`) filtre également les anciennes lignes Costco corrompues déjà enregistrées dans Supabase avant la V3.3. *(Optionnel en SQL Supabase si souhaité : `DELETE FROM price_snapshots WHERE merchant_name = 'Costco' AND sale_story ILIKE '%rabais instantan%' AND original_price = price * 2 AND price <= 8;`)*
+
+### 3.5 Déterminisme & Clarté de l'onglet « Aubaines » (`promos-engine.ts`, `/api/promos`, `storage.ts`, `db.ts`, `PromosView.tsx`)
+- **Cause du caractère aléatoire** : `getWeeklyRecordCandidatesStore` triait par `observed_at DESC LIMIT 750`. Chaque clic d'un utilisateur sur un circulaire insérait des lignes plus récentes qui éjectaient d'autres bannières hors de la fenêtre ! De plus `ensureSeeded` s'arrêtait dès 120 lignes même si Maxi/Super C/IGA/Metro manquaient.
+- **Correctif complet** :
+  1. Tri DB déterministe (`original_price DESC, price ASC, flyer_item_id ASC`) + **équilibrage round-robin par bannière** (`storage.ts` et `db.ts`).
+  2. `/api/promos` garantit le seeding des **7 grandes épiceries QC** (`Maxi`, `Super C`, `IGA`, `Metro`, `Provigo`, `Walmart`, `Adonis`) + **cache serveur 15 min** par jeu de filtres (`?refresh=1` pour forcer) + enrichissement parallèle `$/100g` sur le top 16.
+  3. Tri total déterministe à 7 clés (`surpriseScore`, `quickScore10`, `discountPercent`, `price`, `normalizedKey`, `merchant`, `id`) + plafond **max 3 offres par bannière** dans le Top 15 (verrouillé par test unitaire sur entrée inversée).
+  4. `PromosView.tsx` allégé : **Podium Top 3**, **1 seule catégorie affichée à la fois** (au lieu de 5 grilles empilées), encadré dépliable *« Comment c'est classé »*, puces rapides par bannière et `weekLabel`.
 
 ---
 
-## 4. Pièges connus
+## 4. État d'avancement
+
+### ✅ Fait (V1 → V3.3 complète, testée & déployée)
+- [x] **V1 → V2.4** : Circulaires QC en direct, lecteur plein écran Ultra-HD TMS, comparateur `$/100g` & `$/lb`, planificateur panier & simulateur Imbattable, scanner UPC caméra, Budget, synchro familiale temps réel Supabase, Costco Québec live.
+- [x] **V3.0 (`#1`–`#11`)** : Encerclage rapide (`#1`), Filtre 8/10+ & Halal (`#2`), Recherche `/` dans circulaire (`#3`), Split-screen 2 circulaires (`#4`), Détecteur de pièges QC (`#5`), Raretés & Records (`#6`), Stockage & Congélation (`#7`), Calendrier saisonnier QC 12 mois (`#8`), Portefeuille cartes fidélité Code128/EAN13/QR (`#9`), Couponing net (`#10`), Ordre personnalisé des rayons (`#11`).
+- [x] **V3.1 (`04f98c8`)** : Centre de Réglages (`⚙️`), 6 surfaces + 7 palettes + dispositions + backup JSON + persistance cloud `appearance`.
+- [x] **V3.2 (`4238820`)** : 20 vrais logos officiels HD (`public/icons/logos/`), persistance URL au rafraîchissement `F5` (`url-nav.ts`), onglet Grandes Promos.
+- [x] **V3.3 (`032ab81`, `cb698ce` + Lot C)** :
+  - [x] **Interface allégée « ✨ Épuré » par défaut** (`uiMode: "epure" | "complet"` dans `appearance.ts`, `AppShell.tsx`, `SettingsModal.tsx`) : 4 onglets + menu `Plus ▾` sur ordinateur, 5 boutons + feuille `Plus` sur mobile, accueil aéré sans surcharge, nouvelle surface calme **`Brume nordique` (`mist`)**.
+  - [x] **Correctif Costco rabais au poids** (`costco.ts` + garde anti-anciennes-lignes dans `promos-engine.ts` + bannière claire dans `ProductModal.tsx` + logo `/icons/logos/costco.svg`).
+  - [x] **Moteur d'identification produit & comparaison Toutes marques / Même marque** (`product-matcher.ts`, `analytics.ts`, `ProductModal.tsx`) : 30+ familles, 80+ marques QC, dédup `Shoppers Drug Mart`/`Pharmaprix`, exclusion `lait de beurre` & `lanières de poulet frais`, case `[ ] Même marque seulement`.
+  - [x] **Récolte généralisée `$/100g` & `$/100ml`** (`enrichFlyerItemsWithDetails` dans `flipp.ts`, branché dans `analytics.ts`, `/api/search` et `/api/promos`) + classement unitaire automatique et badge `⚠️ Format différent`.
+  - [x] **Historique officiel Statistique Canada Québec (`statcan-qc.ts`, Tableau `18-10-0245-01`) + bascule graphique `🌐 Marché QC` vs `🏪 Chez [Magasin]`** (`analytics.ts`, `ProductModal.tsx`, `PriceChart.tsx`).
+  - [x] **Onglet « Aubaines » 100 % déterministe, équitable et clair** (`storage.ts`, `db.ts`, `promos-engine.ts`, `/api/promos`, `PromosView.tsx`).
+  - [x] **Validation complète** : 70/70 tests unitaires, 0 erreur/warning ESLint, build Next.js 16 OK, audit live API + Google Chrome headless (`0` exception JS, 23/23 logos chargés).
+
+### 📋 Pistes d'amélioration ultérieures (V3.4 / V4 — pour une prochaine IA si souhaité)
+- [ ] **Nettoyage SQL ponctuel dans Supabase** : exécuter le `DELETE` mentionné en §3.4 pour purger définitivement les anciennes lignes Costco `$5` antérieures à V3.3 (déjà filtrées côté code, mais plus propre en base).
+- [ ] **Mise à jour des poids enrichis dans Supabase** : dans `storage.ts` (`recordPriceSnapshotsStore`), envisager un `upsert` mettant à jour `per_100g` / `per_100ml` / `unit_badge` lorsqu'une ligne existante avait `unit_badge IS NULL` et vient d'être enrichie via `/flipp/items/{id}`.
+- [ ] **Élargir encore `product-matcher.ts` et `statcan-qc.ts`** : ajouter d'autres familles fréquentes (céréales, craquelins, boissons gazeuses, charcuteries, riz, légumineuses en conserve, essuie-tout, couches) et mapper les ~55 séries restantes du tableau StatCan `18-10-0245-01`.
+- [ ] **Comparaison au `$/100g` directement dans les cartes `CompareView`** : ajouter un tri par défaut intelligent quand une recherche mélange différents formats (comme dans `ProductModal`).
+- [ ] **V4** : Notifications Web Push VAPID (alertes prix cibles), Supabase Realtime WebSockets, recettes / garde-manger.
+
+---
+
+## 5. Pièges connus (À lire absolument avant de coder !)
 1. **`node:sqlite` (Node 22+)** : Utilisé en local / fallback sans compilation native. Sur Vercel sans Supabase, la DB bascule dans `/tmp/circulaireqc.db`.
 2. **React 19 ESLint (`react-hooks/set-state-in-effect`)** : Ne jamais appeler `setState` de façon synchrone dans un `useEffect`. Pour les lectures cache client, lire `getClientCache()` pendant le rendu et incrémenter un compteur `tick` uniquement dans le `.then()` asynchrone.
-3. **Flipp `/flipp/items/{id}`** : Le champ prix s'appelle `current_price` (et non `price`), et le lien direct marchand s'appelle `ttm_url`.
-4. **Tuiles Wishabi (`FlyerPageCanvas.tsx` / `FlyerViewer.tsx`)** : Le système de coordonnées est **OpenLayers TMS bottom-up** (`tileY = (flyer.height / res) - (r + 1) * 256 - pageTopPx`). **Ne jamais imbriquer deux CSS `scale()` sous `willChange: "transform"`** : le navigateur rasterise sinon un bitmap basse résolution et rend le zoom flou. Toujours calculer `displayW`/`displayH` directement aux pixels réels avec `res = 1.0` et utiliser uniquement `translate3d()` pour le pan.
-5. **Modaux en mode plein écran** : Le Top Layer Fullscreen du navigateur masque tout élément hors de `document.fullscreenElement`. Toujours utiliser `createPortal(..., document.fullscreenElement ?? document.body)` dans `ProductModal`, `PriceMatchSheet`, `LoyaltyWalletModal` et `SettingsModal`.
+3. **Flipp `/flipp/items/{id}`** : Le champ prix s'appelle `current_price` (et non `price`), et le lien direct marchand s'appelle `ttm_url`. L'endpoint `/items/search` omet `description` (où sont les poids `454 g`, `1,36 L`) — toujours utiliser `enrichFlyerItemsWithDetails()` pour les comparaisons et aubaines.
+4. **Tuiles Wishabi (`FlyerPageCanvas.tsx` / `FlyerViewer.tsx`)** : OpenLayers TMS bottom-up. **Ne jamais imbriquer deux CSS `scale()` sous `willChange: "transform"`** : calculer `displayW`/`displayH` aux pixels réels (`res = 1.0`) + `translate3d()` pour le pan.
+5. **Modaux en mode plein écran** : Toujours utiliser `createPortal(..., document.fullscreenElement ?? document.body)` dans `ProductModal`, `PriceMatchSheet`, `LoyaltyWalletModal` et `SettingsModal`.
 6. **URLs HTTP Wishabi** : Toujours normaliser via `normalizeHttpsUrl()`.
-7. **Supabase `42501 permission denied for table`** : Nécessite les `GRANT ALL ON TABLE ... TO service_role` + `GRANT USAGE, SELECT ON ALL SEQUENCES ... TO service_role` (inclus dans `supabase/schema.sql`).
-8. **Faux positifs d'historique de prix** : Ne jamais faire de `ILIKE '%mot%'` sur un seul mot générique (`poulet`). Exiger 2+ tokens + scoring de marque + clôture ONS (`0.48×`–`2.15×`), et calculer `min/median/max` uniquement sur les correspondances exactes.
-9. **Logos de bannières flous Flipp** : Flipp renvoie des icônes PNG/JPG compressées (~80 px). Toujours passer par `resolveHighResBannerLogo(merchantName, fallbackUrl)` (`src/lib/search-taxonomy.ts`) relié aux **20 vrais logos officiels** dans `public/icons/logos/`.
-10. **Costco Québec** : Absent de Flipp au Québec — alimenté en direct via `src/lib/costco.ts` (IDs circulaires `>= 990000000`, IDs articles `880000000..989999999`).
-11. **Accords féminins/pluriels en français dans les regex** : Utiliser `desossee?s?`, `poitrines?`, `framboises?`, `fraises?`, `mures?`, `hachee?s?` avec `\b` (corrigé et verrouillé par `pricing.test.ts`).
-12. **Surfaces claires protégées en mode Sombre / OLED** : Les écrans caisse (`PriceMatchSheet`, code-barres plein écran `LoyaltyWalletModal`, QR code `SettingsModal`) et les vitrines de logos bannières (`FlyerGrid`, `PromosView`) portent la classe `.qc-keep-light` afin de rester sur fond blanc net même en mode Nuit / OLED.
-13. **Ne jamais passer `row.unit_badge` dans `parseNormalizedUnit()`** : Un `unit_badge` déjà calculé (ex. `1,09 $/100g`) ferait croire à `parseNormalizedUnit()` que le prix total de l'article est un prix `/100g`. Passer uniquement `product_name` et `sale_story`.
+7. **Supabase `42501 permission denied`** : Nécessite `GRANT ALL ON TABLE ... TO service_role` + `GRANT USAGE, SELECT ON ALL SEQUENCES ... TO service_role` (`supabase/schema.sql`).
+8. **Faux positifs d'historique & comparables** : Toujours filtrer par `ProductFamily` + `prepForm` (`product-matcher.ts`) et clôture de prix/unitaire. Attention aux pièges linguistiques français :
+   - `"lanières"` apparaît dans `"ESCALOPES OU LANIÈRES DE POITRINE DE POULET FRAIS"` (cru frais `/lb` ≠ lanières panées surgelées !).
+   - `"beurre"` apparaît dans `"LAIT DE BEURRE"` (babeurre liquide en litres ≠ beurre laitier !), `"beurre à l'ail"`, `"beurre d'arachide"`, `"croissants au beurre"`.
+   - `"sélection"` apparaît dans `"variétés sélectionnées"` (ne pas confondre avec la marque maison Metro/Super C `Selection` !).
+9. **Logos de bannières flous Flipp** : Toujours passer par `resolveHighResBannerLogo(merchantName, fallbackUrl)` (`src/lib/search-taxonomy.ts`) relié aux **20 vrais logos officiels** dans `public/icons/logos/`.
+10. **Costco Québec (`src/lib/costco.ts`)** : IDs circulaires `>= 990000000`, IDs articles `880000000..989999999`. **Toujours utiliser `parseCostcoCaption()`** : si aucun prix de vente n'existe hors parenthèses / hors mentions `INSTANT SAVINGS` / `OFF`, c'est un article **vendu au poids avec rabais par paquet** (`price = null`, `isRebateOnly = true`, JAMAIS `price = savingsAmount`).
+11. **Accords féminins/pluriels en français dans les regex** : Utiliser `desossee?s?`, `poitrines?`, `framboises?`, `fraises?`, `mures?`, `hachee?s?` avec `\b`.
+12. **Surfaces claires protégées en mode Sombre / OLED** : Conserver `.qc-keep-light` sur `PriceMatchSheet`, codes-barres `LoyaltyWalletModal`, QR `SettingsModal` et vitrines logos (`FlyerGrid`, `PromosView`).
+13. **Ne jamais passer `row.unit_badge` dans `parseNormalizedUnit()`** : Un badge déjà calculé (`1,09 $/100g`) ferait croire que le prix total est un prix `/100g`.
+14. **Ordre déterministe dans `/api/promos` et `storage.ts`** : Ne jamais trier la fenêtre de candidats sur `observed_at DESC` (car chaque visite modifie `observed_at` et fait tourner les résultats de façon aléatoire). Utiliser un tri déterministe + équilibrage round-robin par bannière.
+15. **Doublons de bannières bilingues Flipp** : Flipp renvoie parfois `Shoppers Drug Mart` ET `Pharmaprix`, ou `Giant Tiger` ET `Tigre Géant` pour un même code postal québécois. Toujours passer par `canonicalizeQuebecMerchant()` / `merchantCanonicalKey()`.
+16. **Statistique Canada (`statcan-qc.ts`)** : Ne jamais extrapoler un format individuel (`325 ml`) contre un contenant familial StatCan (`2 L`) : garder la garde `ratio >= 0.35 && ratio <= 2.6`.
 
 ---
 
-## 5. Journal des sessions
+## 6. Journal des sessions
 
 ### 2026-11-29 — Antigravity (Session 1 — V1 initiale)
 - Création du dépôt complet Next.js 16 + Tailwind v4 + `node:sqlite` + PWA + `PASSATION.md`. Commit `26b1f17`.
@@ -181,24 +241,25 @@ circulaireQC/
 - **Lot 1 (`48bcb83`)** : `#1` Encerclage rapide, `#2` Filtre Aubaines 8/10+ & Halal + tri `/10`, `#3` Recherche instantanée dans le circulaire (`/`), `#4` Comparaison côte à côte 2 circulaires (`FlyerPageCanvas.tsx` + `SplitFlyerView.tsx`) + script `npm test`.
 - **Lot 2 (`43e5b8a`)** : `#5` Détecteur de pièges QC (`detectFlyerTraps`) + `#6` Section Raretés & Records (`/api/records` + `RecordsStrip.tsx`).
 - **Lot 3 (`dd84725`)** : `#7` Conseiller Stockage & Congélation (`storage-guide.ts`) + `#8` Calendrier saisonnier QC 12 mois (`seasonality-qc.ts`).
-- **Lot 4 (`13d4f45`)** : `#9` Portefeuille de cartes de fidélité QC (`barcode-svg.ts` + `LoyaltyWalletModal.tsx`), `#10` Calculateur Couponing net (`shopping-helpers.ts` + `ShoppingListView.tsx` + `BudgetView.tsx`), `#11` Ordre personnalisé des rayons, vérifié en production sur Vercel + Supabase.
+- **Lot 4 (`13d4f45`)** : `#9` Portefeuille de cartes de fidélité QC (`barcode-svg.ts` + `LoyaltyWalletModal.tsx`), `#10` Calculateur Couponing net (`shopping-helpers.ts` + `ShoppingListView.tsx` + `BudgetView.tsx`), `#11` Ordre personnalisé des rayons.
 
 ### 2026-11-29 — Antigravity (Session 9 — V3.1 Centre de Réglages `⚙️`, Thèmes, Couleurs & Dispositions)
-- `src/lib/appearance.ts`, `src/components/SettingsModal.tsx` (remplace `SyncModal.tsx`), 6 surfaces + 7 palettes + dispositions live + export/import JSON + persistance cloud `appearance`. Commit `04f98c8`.
+- `src/lib/appearance.ts`, `src/components/SettingsModal.tsx`, 6 surfaces + 7 palettes + dispositions live + export/import JSON + persistance cloud `appearance`. Commit `04f98c8`.
 
 ### 2026-11-30 — Antigravity (Session 10 — V3.2 Vrais Logos Officiels, Persistance F5, Nouvel Onglet « Grandes Promos » & Audit Chrome E2E)
-- **20 vrais logos officiels HD** téléchargés (Wikimedia Commons + sites officiels QC) dans `public/icons/logos/` et vérifiés visuellement sur planche contact + `HD_BANNER_LOGOS` (`search-taxonomy.ts`).
-- **Persistance URL au rafraîchissement (`F5`) & Précédent/Suivant** (`src/lib/url-nav.ts`, `AppShell.tsx`, `CompareView.tsx`) : `?tab=`, `?flyer=`, `?split=1`, `?q=`.
-- **Nouvel onglet « 🔥 Grandes Promos »** (`/api/promos`, `src/lib/promos-engine.ts`, `src/components/PromosView.tsx`) : radar des surprises de la semaine (6 angles intelligents + duel des bannières + filtres Halal / Mes bannières / Sans pièges).
-- **Audit complet Chrome headless + correctifs** : barre d'en-tête strictement 1 ligne à 1440 px, fix calcul `$/100g` beurre dans `promos-engine.ts`, pluriels français dans `classifyAisle`, déduplication par bannière+produit, `role="dialog"` sur `LoyaltyWalletModal`.
-- **Validation** : `npm test` (56/56 pass), `npm run lint` (0 erreur, 0 avertissement), `npm run build` (OK), E2E Google Chrome complet (tous onglets, modaux, réglages, `+ Liste`, logos, `Page.reload`, 0 exception JS).
+- 20 vrais logos officiels HD dans `public/icons/logos/`, persistance URL `F5` (`src/lib/url-nav.ts`), onglet Grandes Promos (`/api/promos`, `promos-engine.ts`, `PromosView.tsx`), audit Chrome E2E. Commit `4238820`.
 
-
-
-
-
-
-
-
-
-
+### 2026-11-30 — Antigravity (Session 11 — V3.3 Refonte Précision Produits, Statistique Canada QC, Costco Rabais, Aubaines Déterministes & Interface Épurée)
+- **Lot A (`032ab81`) — Précision, Costco, `$/100g`, StatCan QC & Graphique Magasin** :
+  - `src/lib/costco.ts` + `costco.test.ts` : `parseCostcoCaption()` distingue les rabais instantanés au poids (`-5,00 $ / paq.`, `price = null`, `isRebateOnly = true`) des prix fixes, corrige le logo officiel `/icons/logos/costco.svg`.
+  - `src/lib/product-matcher.ts` + `product-matcher.test.ts` : 30+ familles alimentaires strictes, 80+ marques QC, comparaison **toutes marques par défaut** + filtrage **`Même marque seulement`**, canonisation `Shoppers Drug Mart → Pharmaprix` / `Giant Tiger → Tigre Géant`, exclusion `lanières de poulet frais` vs panées et `lait de beurre` vs beurre laitier.
+  - `src/lib/flipp.ts` + `src/app/api/search/route.ts` : `enrichFlyerItemsWithDetails()` en parallèle (~143 ms, cache 30 min) + `inferStandardQuebecUnitInfo()` dans `pricing.ts` pour récolter `$/100g` et `$/100ml` sur tous les comparables et recherches.
+  - `src/lib/statcan-qc.ts` + `statcan-qc.test.ts` : intégration officielle **Statistique Canada Tableau 18-10-0245-01** (`geo = 5` Québec, ~50 produits de base, conversion formats `/kg → /lb` et litres, cache 24 h).
+  - `src/lib/analytics.ts`, `src/app/api/analytics/route.ts`, `src/components/ProductModal.tsx`, `src/components/PriceChart.tsx` : case `[ ] Même marque seulement`, classement unitaire auto + badge `⚠️ Format différent`, bascule graphique **`🌐 Marché QC`** vs **`🏪 Chez [Magasin]`** et pastilles de source StatCan / Tarif régulier / CirculaireQC.
+- **Lot B (`cb698ce`) — Aubaines déterministes & Interface allégée « Épuré »** :
+  - `src/lib/storage.ts`, `src/lib/db.ts`, `src/lib/promos-engine.ts`, `src/app/api/promos/route.ts` : tri DB déterministe + équilibrage round-robin bannières, seeding garanti des 7 grandes épiceries QC, cache serveur 15 min, enrichissement `$/100g` du top 16, filtre anti-anciennes-lignes Costco `$5`, test unitaire de déterminisme.
+  - `src/components/PromosView.tsx` : Podium Top 3, 1 catégorie active à la fois, guide dépliable *« Comment c'est classé »*, filtres rapides par bannière.
+  - `src/lib/appearance.ts`, `src/app/globals.css`, `src/components/AppShell.tsx`, `src/components/SettingsModal.tsx` : mode **`Épuré`** par défaut (4 onglets + menu `Plus ▾` sur ordinateur, 5 boutons + feuille `Plus` sur mobile, accueil aéré, surface calme **`Brume nordique`**, bascule 1 clic vers `Complet`).
+- **Lot C — Correctif babeurre + Audit Chrome headless + Passation exhaustive** :
+  - Exclusion `lait de beurre` / `babeurre` / unités `ml` de `dairy_butter` (`product-matcher.ts` + test unitaire).
+  - Validation complète `npm test` (70/70), `npm run lint` (0 erreur), `npm run build` (OK), audit live API + Chrome headless (captures visuelles vérifiées, 0 exception JS) et vérification en production sur `https://circulaire-qc.vercel.app/`.

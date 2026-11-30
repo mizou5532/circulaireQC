@@ -84,6 +84,14 @@ describe("product-matcher.ts — Quebec cross-brand vs same-brand precision matc
       unitInfo: parseNormalizedUnit(5.99, "Beurre d'arachide Kraft 1 kg"),
     });
     assert.equal(peanut.compatible, false);
+
+    const buttermilk = evaluateProductMatch(gayLea, {
+      name: "NEILSON LAIT DE BEURRE",
+      description: "1 L",
+      price: 2.49,
+      unitInfo: parseNormalizedUnit(2.49, "NEILSON LAIT DE BEURRE", "1 L"),
+    });
+    assert.equal(buttermilk.compatible, false, "Buttermilk (lait de beurre) must NEVER compare to butter!");
   });
 
   it("NEVER compares breaded frozen chicken nuggets/strips to raw fresh chicken breast strips", () => {
