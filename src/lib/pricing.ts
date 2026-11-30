@@ -2,6 +2,19 @@ import type { FlyerItem, FlyerTrapWarning, GroceryAisle, NormalizedUnitInfo } fr
 
 const GRAMS_PER_LB = 453.59237;
 
+/**
+ * V3.6.1 (retest) — Recherche par mots, insensible aux accents ET aux traits d'union / apostrophes :
+ * « mini-concombre » trouve « MINI CONCOMBRES », « pomme de terre » trouve « POMMES DE TERRE ».
+ * Chaque mot de la requête doit apparaître dans le texte.
+ */
+export function searchTextMatches(haystack: string, query: string): boolean {
+  const clean = (t: string) => normalizeSearchText(t).replace(/[-‐–'’/]/g, " ").replace(/\s+/g, " ").trim();
+  const tokens = clean(query).split(" ").filter(Boolean);
+  if (!tokens.length) return true;
+  const hay = clean(haystack);
+  return tokens.every((t) => hay.includes(t));
+}
+
 export function normalizeSearchText(text: string): string {
   return text
     .toLowerCase()
@@ -114,17 +127,35 @@ export function formatPriceDisplay(
 /**
  * Parses Quebec French & English weights/volumes/counts and computes $/100g, $/lb, $/100ml, or $/unité.
  */
+/**
+ * V3.6.1 (retest) — Retire les mentions de PRIX RÉGULIER (« Rég. 60,99$/kg à 73,49$/kg »,
+ * « reg. 32,99 - 72,73/kg », « Prix régulier 9,90 $/kg ») avant de déterminer l'unité du prix
+ * COURANT. Sans ça, quand Flipp omet le « /lb » (endpoint détail d'article), « 15,99 $/lb » était
+ * pris pour 15,99 $/kg (1,60 $/100 g au lieu de 3,53 $/100 g ; hauts de cuisse 3,49 $/lb → 0,35 $/100 g).
+ */
+export function stripRegularPriceMentions(text: string): string {
+  const amount = "\\d+(?:[.,]\\d{1,2})?\\s*\\$?";
+  const unit = "(?:\\s*(?:\\/|par|per)\\s*(?:kg|lbs?|livres?|100\\s*g|100\\s*ml|l|un\\.?|unit[ée]))?";
+  const re = new RegExp(
+    `\\b(?:prix\\s+)?(?:r[ée]g(?:ulier)?\\.?|reg\\.?)\\s*:?\\s*${amount}${unit}(?:\\s*(?:à|a|-|–)\\s*${amount}${unit})?`,
+    "gi"
+  );
+  return text.replace(re, " ");
+}
+
 export function parseNormalizedUnit(
   price: number | null,
   ...textParts: Array<string | null | undefined>
 ): NormalizedUnitInfo | null {
   if (price === null || price <= 0) return null;
 
-  const text = textParts
-    .filter(Boolean)
-    .join(" ")
-    .replace(/\u00a0/g, " ")
-    .toLowerCase();
+  const text = stripRegularPriceMentions(
+    textParts
+      .filter(Boolean)
+      .join(" ")
+      .replace(/\u00a0/g, " ")
+      .toLowerCase()
+  );
 
   // V3.5 (P1-9) : jamais de $/100 g ni de $/100 ml sur le non-alimentaire (friteuse « 3,5 L »,
   // poêle, papier hygiénique, gobelets, cosmétiques) — seulement un prix à l'unité s'il est comptable.

@@ -387,7 +387,12 @@ export function ProductModal({
   const isRebateOnly = Boolean(item.isRebateOnly || analytics?.isRebateOnly);
   const added = isInList(item.id);
   const watched = isWatched(item.name);
-  const effectiveItemUnit = enriched?.unitInfo ?? analytics?.unitInfo ?? item.unitInfo;
+  // V3.6.1 (retest) : un article affiché « $/lb » dans la liste garde SON unité (le détail Flipp
+  // omet le « /lb » et pouvait donner 0,35 $/100 g pour 3,49 $/lb).
+  const effectiveItemUnit =
+    item.unitInfo?.rawUnit === "lb" && item.unitInfo.quantity === 1
+      ? item.unitInfo
+      : (enriched?.unitInfo ?? analytics?.unitInfo ?? item.unitInfo);
   // V3.5 (P1-15) : un article vendu à la livre affiche toujours « /lb » dans ses statistiques
   const priceUnitSuffix =
     effectiveItemUnit?.rawUnit === "lb" && effectiveItemUnit.quantity === 1 ? "/lb" : "";
@@ -501,6 +506,9 @@ export function ProductModal({
     <div
       className="fixed inset-0 z-[65] flex items-end sm:items-center justify-center bg-black/55 backdrop-blur-[2px] p-0 sm:p-4"
       onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Fiche produit : ${item.name}`}
     >
       <div
         className="relative flex max-h-[94vh] w-full max-w-4xl flex-col overflow-hidden rounded-t-2xl sm:rounded-2xl bg-[#F7F5F0] shadow-2xl border border-[#E5DFD3]"
@@ -1497,9 +1505,9 @@ export function ProductModal({
                         className={`md:col-span-6 rounded-xl border p-3.5 flex items-center gap-3.5 ${verdictStyle}`}
                       >
                         <div className="flex h-12 w-12 shrink-0 flex-col items-center justify-center rounded-xl bg-white/85 font-mono font-extrabold text-lg tabular-nums">
-                          {analytics.dealScore}
+                          {analytics.dealScore10.toFixed(1).replace(".", ",")}
                           <span className="text-[9px] font-sans font-semibold uppercase tracking-wide opacity-70">
-                            /100
+                            /10
                           </span>
                         </div>
                         <div className="min-w-0">
@@ -1510,6 +1518,17 @@ export function ProductModal({
                           <p className="text-xs mt-0.5 leading-relaxed opacity-90">
                             {analytics.verdictSummary}
                           </p>
+                          {/* V3.6.1 (retest 6) : lien explicite entre la note de la grille et celle de la fiche */}
+                          {typeof analytics.baseScore10 === "number" &&
+                            Math.abs(analytics.baseScore10 - analytics.dealScore10) >= 0.3 && (
+                              <p className="text-[11px] mt-1 font-semibold opacity-90">
+                                Note du circulaire : {analytics.baseScore10.toFixed(1).replace(".", ",")}/10 →{" "}
+                                {analytics.dealScore10.toFixed(1).replace(".", ",")}/10 ici,{" "}
+                                {analytics.dealScore10 < analytics.baseScore10
+                                  ? "car un format équivalent est moins cher ailleurs cette semaine."
+                                  : "car le prix est sous le régulier, la médiane ou le repère Statistique Canada."}
+                              </p>
+                            )}
                         </div>
                       </div>
 
@@ -1568,7 +1587,7 @@ export function ProductModal({
                           {formatCAD(activeMinPrice)}{priceUnitSuffix}
                         </div>
                         <div className="text-[10px] text-[#535C57]">
-                          Note {analytics.dealScore10.toFixed(1).replace(".", ",")}/10 ({analytics.dealScore}/100)
+                          Note {analytics.dealScore10.toFixed(1).replace(".", ",")}/10
                         </div>
                       </div>
                       <div className="rounded-xl bg-[#FAF8F4] border border-[#E5DFD3] p-3">

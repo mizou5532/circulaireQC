@@ -529,7 +529,9 @@ export function buildWeeklyPromosReport(params: {
 
   const headline =
     greatDealsCount > 0 && leaderNames
-      ? `${greatDealsCount} vraies aubaines vérifiées sur ${ranked.length} offres — ${leaderNames} en tête cette semaine.`
+      ? `${greatDealsCount} vraies aubaines vérifiées sur ${ranked.length} offres — ${leaderNames} ${
+          bannerLeaderboard.slice(0, 2).length > 1 ? "en comptent" : "en compte"
+        } le plus cette semaine.`
       : ranked.length > 0
         ? `${ranked.length} offres analysées cette semaine autour de ${postalCode}.`
         : `Collecte des circulaires en cours pour le secteur ${postalCode}.`;

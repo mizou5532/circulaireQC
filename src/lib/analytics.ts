@@ -218,7 +218,10 @@ export async function buildProductAnalytics(params: {
 
   const computedUnitInfo = isRebateOnly
     ? null
-    : (targetDetail?.unitInfo ??
+    : ((postPriceText
+        ? parseNormalizedUnit(price, name, effectiveDescription, postPriceText, effectiveSaleStory)
+        : null) ??
+        targetDetail?.unitInfo ??
         parseNormalizedUnit(price, name, effectiveDescription, postPriceText, effectiveSaleStory) ??
         inferStandardQuebecUnitInfo(
           price,
@@ -671,6 +674,7 @@ export async function buildProductAnalytics(params: {
 
   // 8. Grounded Glouton-inspired Deal Score (unit-aware when formats differ; guarded against rebate-only)
   let dealScore = 50;
+  let baseScore10: number | null = null;
   let verdict: DealVerdict = "Prix courant en spécial";
   let verdictSummary = "Offre dans la norme des circulaires actuels au Québec.";
 
@@ -725,6 +729,7 @@ export async function buildProductAnalytics(params: {
       aisle: classifyAisle(name, effectiveDescription),
     });
 
+    baseScore10 = Math.round(quickScore10 * 10) / 10;
     let overpayPct: number | null = null;
     if (cheapestComparable) {
       if (hasAnyFormatDiff && targetUnitVal !== null) {
@@ -810,6 +815,7 @@ export async function buildProductAnalytics(params: {
     unitInfo: computedUnitInfo,
     dealScore,
     dealScore10,
+    baseScore10,
     verdict,
     verdictSummary,
     percentVsMedian,

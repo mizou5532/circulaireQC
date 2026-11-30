@@ -341,7 +341,7 @@ export async function fetchFlyerDetail(
         merchantId: flyer.merchantId,
         merchantLogo: flyer.merchantLogo,
         name,
-        brand: it.brand ?? null,
+        brand: fixRetailerTypos(it.brand ?? null),
         description: fixRetailerTypos(it.description ?? null),
         saleStory: fixRetailerTypos(it.sale_story ?? null),
         price,
@@ -618,7 +618,7 @@ export async function fetchItemDetail(
   const enriched: EnrichedItemDetail = {
     id: it.id ?? itemId,
     name: fixRetailerTypos(it.name.trim()),
-    brand: it.brand ?? null,
+    brand: fixRetailerTypos(it.brand ?? null),
     description: fixRetailerTypos(it.description ?? null),
     disclaimerText: it.disclaimer_text ?? null,
     saleStory: fixRetailerTypos(it.sale_story ?? null),
@@ -726,7 +726,19 @@ export async function enrichFlyerItemsWithDetails(
     const mergedDescription = detail.description ?? it.description;
     const mergedBrand = detail.brand ?? it.brand;
     const mergedOriginal = detail.originalPrice ?? it.originalPrice;
+    // V3.6.1 (retest) : l'endpoint détail Flipp omet `post_price_text` (« /lb ») → on recalcule
+    // d'abord avec la description enrichie ET le « /lb » de la liste, avant le résultat du détail.
     const mergedUnit =
+      (it.postPriceText
+        ? parseNormalizedUnit(
+            effectivePrice,
+            it.name,
+            mergedDescription,
+            it.postPriceText,
+            detail.saleStory ?? it.saleStory,
+            detail.disclaimerText
+          )
+        : null) ??
       detail.unitInfo ??
       it.unitInfo ??
       parseNormalizedUnit(

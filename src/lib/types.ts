@@ -241,6 +241,8 @@ export interface ProductAnalyticsResponse {
   unitInfo: NormalizedUnitInfo | null;
   dealScore: number; // 0-100
   dealScore10: number; // 1.0 - 10.0 Glouton-style score
+  /** V3.6.1 : note /10 de la grille du circulaire (point de départ, avant ajustement fiche). */
+  baseScore10?: number | null;
   verdict: DealVerdict;
   verdictSummary: string;
   percentVsMedian: number | null;

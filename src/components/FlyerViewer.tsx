@@ -27,7 +27,7 @@ import {
   ZoomOut,
 } from "lucide-react";
 import { getClientCache, setClientCache } from "@/lib/client-cache";
-import { estimateQuickDealScore10, normalizeSearchText } from "@/lib/pricing";
+import { estimateQuickDealScore10, normalizeSearchText, searchTextMatches } from "@/lib/pricing";
 import { getAisleEmoji, getBannerTheme, getFoodEmoji } from "@/lib/search-taxonomy";
 import type { FlyerDetailResponse, FlyerItem, FlyerSummary, GroceryAisle } from "@/lib/types";
 import { computeFlyerFitBox } from "@/lib/flyer-gestures";
@@ -284,14 +284,13 @@ export function FlyerViewer({
     if (!detail) return [];
     const q = normalizeSearchText(inFlyerSearch);
     if (q.length < 2) return [];
-    const tokens = q.split(" ").filter(Boolean);
     return detail.items
-      .filter((it) => {
-        const hay = normalizeSearchText(
-          `${it.name} ${it.brand ?? ""} ${it.description ?? ""} ${it.saleStory ?? ""} ${it.aisle}`
-        );
-        return tokens.every((t) => hay.includes(t));
-      })
+      .filter((it) =>
+        searchTextMatches(
+          `${it.name} ${it.brand ?? ""} ${it.description ?? ""} ${it.saleStory ?? ""} ${it.aisle}`,
+          q
+        )
+      )
       .sort((a, b) => (a.pageNumber ?? 1) - (b.pageNumber ?? 1));
   }, [detail, inFlyerSearch]);
 
@@ -357,14 +356,13 @@ export function FlyerViewer({
       if (!detail) return;
       const q = normalizeSearchText(value);
       if (q.length < 2) return;
-      const tokens = q.split(" ").filter(Boolean);
       const first = detail.items
-        .filter((it) => {
-          const hay = normalizeSearchText(
-            `${it.name} ${it.brand ?? ""} ${it.description ?? ""} ${it.saleStory ?? ""} ${it.aisle}`
-          );
-          return tokens.every((t) => hay.includes(t));
-        })
+        .filter((it) =>
+          searchTextMatches(
+            `${it.name} ${it.brand ?? ""} ${it.description ?? ""} ${it.saleStory ?? ""} ${it.aisle}`,
+            q
+          )
+        )
         .sort((a, b) => (a.pageNumber ?? 1) - (b.pageNumber ?? 1))[0];
 
       if (first) {
@@ -460,11 +458,8 @@ export function FlyerViewer({
       if (aisleFilter !== "Tous" && it.aisle !== aisleFilter) return false;
       if (visualFilter === "deals8" && (itemScores.get(it.id) ?? 0) < 8.0) return false;
       if (visualFilter === "halal" && !(it.dietaryTags ?? []).includes("halal")) return false;
-      if (q) {
-        const hay = normalizeSearchText(
-          `${it.name} ${it.brand ?? ""} ${it.description ?? ""} ${it.saleStory ?? ""}`
-        );
-        if (!hay.includes(q)) return false;
+      if (q && !searchTextMatches(`${it.name} ${it.brand ?? ""} ${it.description ?? ""} ${it.saleStory ?? ""}`, q)) {
+        return false;
       }
       return true;
     });
