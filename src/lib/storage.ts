@@ -197,18 +197,23 @@ export async function getRealSnapshotsForKeyStore(
   }
 
   const exactRows = (exact ?? []) as sqlite.RealSnapshotRow[];
-  if (exactRows.length >= 3 || !fallbackKeyword) return exactRows;
+  if (exactRows.length >= 6 || !fallbackKeyword) return exactRows;
 
-  const token = fallbackKeyword
+  // Require at least 2 meaningful tokens (never match a single generic word like "poulet"!)
+  const tokens = fallbackKeyword
     .toLowerCase()
-    .split(/\s+/)
-    .find((w) => w.length >= 3);
-  if (!token) return exactRows;
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length >= 3 && !["les", "des", "pour", "avec", "sans", "ou"].includes(w))
+    .slice(0, 3);
+  if (tokens.length < 2) return exactRows;
 
   const { data: broad } = await sb
     .from("price_snapshots")
     .select("price, merchant_name, product_name, valid_from, observed_at, observed_week")
-    .ilike("product_name", `%${token}%`)
+    .ilike("product_name", `%${tokens[0]}%`)
+    .ilike("product_name", `%${tokens[1]}%`)
     .order("observed_at", { ascending: true })
     .limit(120);
 
@@ -340,9 +345,12 @@ export async function getUserProfileStore(syncCode: string): Promise<UserProfile
     halalPreference: Boolean(extras.halalPreference),
     weeklyBudgetTarget: Number(extras.weeklyBudgetTarget ?? 150),
     familySyncEnabled: extras.familySyncEnabled ?? true,
+    analyticsViewStyle: extras.analyticsViewStyle ?? "courbe",
     favoriteMerchants: data.favorite_merchants_json ?? [],
     favoriteProducts: data.favorite_products_json ?? [],
     shoppingList: data.shopping_list_json ?? [],
+    shoppingLists: extras.shoppingLists,
+    activeListId: extras.activeListId,
     staples: extras.staples ?? [],
     budgetHistory: extras.budgetHistory ?? [],
     updatedAt: data.updated_at,
@@ -369,6 +377,9 @@ export async function upsertUserProfileStore(profile: UserProfileState): Promise
         halalPreference: Boolean(profile.halalPreference),
         weeklyBudgetTarget: Number(profile.weeklyBudgetTarget ?? 150),
         familySyncEnabled: profile.familySyncEnabled ?? true,
+        analyticsViewStyle: profile.analyticsViewStyle ?? "courbe",
+        shoppingLists: profile.shoppingLists,
+        activeListId: profile.activeListId,
         staples: profile.staples ?? [],
         budgetHistory: profile.budgetHistory ?? [],
       },

@@ -129,6 +129,8 @@ export type DealVerdict =
   | "Prix courant en spécial"
   | "Peu avantageux";
 
+export type AnalyticsViewStyle = "essentiel" | "courbe" | "expert";
+
 export interface ComparableOffer {
   id: number;
   flyerId: number;
@@ -145,6 +147,7 @@ export interface ComparableOffer {
   unitInfo: NormalizedUnitInfo | null;
   savingsVsCurrent: number | null;
   isCheaper: boolean;
+  isExactMatch?: boolean;
   dietaryTags?: DietaryTag[];
   loyaltyInfo?: LoyaltyRewardInfo | null;
 }
@@ -153,18 +156,22 @@ export interface ProductAnalyticsResponse {
   queryKey: string;
   productName: string;
   currentPrice: number | null;
+  regularPrice: number | null;
   merchant: string;
   unitInfo: NormalizedUnitInfo | null;
   dealScore: number; // 0-100
+  dealScore10: number; // 1.0 - 10.0 Glouton-style score
   verdict: DealVerdict;
   verdictSummary: string;
   percentVsMedian: number | null;
+  percentVsRegular: number | null;
   minPrice: number | null;
   medianPrice: number | null;
   maxPrice: number | null;
   estimatedPromoCycleWeeks: number;
-  dataSourceMode: "verified" | "hybrid";
+  dataSourceMode: "verified" | "market_snapshot" | "building";
   realSnapshotCount: number;
+  rejectedOutlierCount: number;
   history: PriceHistoryPoint[];
   comparables: ComparableOffer[];
   shrinkflation?: ShrinkflationAlert | null;
@@ -207,6 +214,15 @@ export interface ShoppingListItem {
   createdAt: string;
 }
 
+export interface ShoppingListCollection {
+  id: string;
+  name: string;
+  color: string;
+  hidden: boolean;
+  items: ShoppingListItem[];
+  createdAt: string;
+}
+
 export interface StapleItem {
   id: string;
   query: string;
@@ -233,9 +249,12 @@ export interface UserProfileState {
   halalPreference: boolean;
   weeklyBudgetTarget: number;
   familySyncEnabled: boolean;
+  analyticsViewStyle?: AnalyticsViewStyle;
   favoriteMerchants: FavoriteMerchant[];
   favoriteProducts: FavoriteProduct[];
   shoppingList: ShoppingListItem[];
+  shoppingLists?: ShoppingListCollection[];
+  activeListId?: string;
   staples: StapleItem[];
   budgetHistory: BudgetEntry[];
   updatedAt: string;

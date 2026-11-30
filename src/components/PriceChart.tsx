@@ -8,9 +8,17 @@ interface PriceChartProps {
   history: PriceHistoryPoint[];
   medianPrice: number | null;
   currentPrice: number | null;
+  regularPrice?: number | null;
+  variant?: "smooth" | "step";
 }
 
-export function PriceChart({ history, medianPrice, currentPrice }: PriceChartProps) {
+export function PriceChart({
+  history,
+  medianPrice,
+  currentPrice,
+  regularPrice = null,
+  variant = "smooth",
+}: PriceChartProps) {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
 
   if (!history.length) {
@@ -22,21 +30,22 @@ export function PriceChart({ history, medianPrice, currentPrice }: PriceChartPro
   }
 
   const width = 640;
-  const height = 210;
-  const padLeft = 52;
-  const padRight = 18;
-  const padTop = 18;
-  const padBottom = 32;
+  const height = 215;
+  const padLeft = 56;
+  const padRight = 22;
+  const padTop = 20;
+  const padBottom = 34;
 
   const prices = history.map((h) => h.price);
   if (medianPrice !== null) prices.push(medianPrice);
   if (currentPrice !== null) prices.push(currentPrice);
+  if (regularPrice !== null && regularPrice > 0) prices.push(regularPrice);
 
   const rawMin = Math.min(...prices);
   const rawMax = Math.max(...prices);
-  const spread = Math.max(0.5, rawMax - rawMin);
-  const minVal = Math.max(0, rawMin - spread * 0.15);
-  const maxVal = rawMax + spread * 0.15;
+  const spread = Math.max(0.6, rawMax - rawMin);
+  const minVal = Math.max(0, rawMin - spread * 0.16);
+  const maxVal = rawMax + spread * 0.16;
 
   const plotW = width - padLeft - padRight;
   const plotH = height - padTop - padBottom;
@@ -44,7 +53,9 @@ export function PriceChart({ history, medianPrice, currentPrice }: PriceChartPro
   const xAt = (idx: number) =>
     history.length === 1
       ? padLeft + plotW / 2
-      : padLeft + (idx / (history.length - 1)) * plotW;
+      : history.length === 2
+        ? padLeft + (idx === 0 ? plotW * 0.22 : plotW * 0.78)
+        : padLeft + (idx / (history.length - 1)) * plotW;
 
   const yAt = (val: number) => padTop + ((maxVal - val) / (maxVal - minVal || 1)) * plotH;
 
@@ -54,13 +65,29 @@ export function PriceChart({ history, medianPrice, currentPrice }: PriceChartPro
     y: yAt(h.price),
   }));
 
-  const linePath = points
-    .map((p, i) => `${i === 0 ? "M" : "L"} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
-    .join(" ");
+  // Build smooth polyline or Keepa-style horizontal-then-vertical step path
+  const linePath =
+    points.length === 1
+      ? `M ${(padLeft + plotW * 0.15).toFixed(1)} ${points[0].y.toFixed(1)} L ${(
+          padLeft +
+          plotW * 0.85
+        ).toFixed(1)} ${points[0].y.toFixed(1)}`
+      : variant === "step"
+        ? points
+            .map((p, i) => {
+              if (i === 0) return `M ${p.x.toFixed(1)} ${p.y.toFixed(1)}`;
+              return `H ${p.x.toFixed(1)} V ${p.y.toFixed(1)}`;
+            })
+            .join(" ")
+        : points
+            .map((p, i) => `${i === 0 ? "M" : "L"} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
+            .join(" ");
 
-  const areaPath = `${linePath} L ${points[points.length - 1].x.toFixed(1)} ${(
-    padTop + plotH
-  ).toFixed(1)} L ${points[0].x.toFixed(1)} ${(padTop + plotH).toFixed(1)} Z`;
+  const firstX = points.length === 1 ? padLeft + plotW * 0.15 : points[0].x;
+  const lastX = points.length === 1 ? padLeft + plotW * 0.85 : points[points.length - 1].x;
+  const areaPath = `${linePath} L ${lastX.toFixed(1)} ${(padTop + plotH).toFixed(1)} L ${firstX.toFixed(
+    1
+  )} ${(padTop + plotH).toFixed(1)} Z`;
 
   const yTicks = [minVal, (minVal + maxVal) / 2, maxVal];
   const xLabelStep = Math.max(1, Math.ceil(history.length / 6));
@@ -70,16 +97,22 @@ export function PriceChart({ history, medianPrice, currentPrice }: PriceChartPro
       ? points[hoveredIdx]
       : points[points.length - 1];
 
+  const strokeColor = variant === "step" ? "#1E40AF" : "#114B3C";
+  const gradientId = variant === "step" ? "qcPriceAreaStep" : "qcPriceAreaSmooth";
+
   return (
     <div className="relative select-none">
       {/* Live readout strip above SVG */}
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex items-center gap-2 text-[#181C1A]">
           <span className="font-semibold">{activePoint.label}</span>
-          <span className="font-mono font-bold text-[#114B3C] text-sm tabular-nums">
+          <span
+            className="font-mono font-bold text-sm tabular-nums"
+            style={{ color: strokeColor }}
+          >
             {formatCAD(activePoint.price)}
           </span>
-          <span className="text-[#535C57]">chez {activePoint.merchant}</span>
+          <span className="text-[#535C57]">· {activePoint.merchant}</span>
         </div>
         <span
           className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
@@ -93,7 +126,7 @@ export function PriceChart({ history, medianPrice, currentPrice }: PriceChartPro
               activePoint.isRealSnapshot ? "bg-[#114B3C]" : "bg-[#8A8F89]"
             }`}
           />
-          {activePoint.isRealSnapshot ? "Relevé réel" : "Référence estimée QC"}
+          {activePoint.isRealSnapshot ? "Relevé vérifié" : "Prix observé"}
         </span>
       </div>
 
@@ -104,9 +137,9 @@ export function PriceChart({ history, medianPrice, currentPrice }: PriceChartPro
         aria-label="Graphique d'évolution du prix"
       >
         <defs>
-          <linearGradient id="qcPriceArea" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#114B3C" stopOpacity="0.18" />
-            <stop offset="100%" stopColor="#114B3C" stopOpacity="0.01" />
+          <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={strokeColor} stopOpacity="0.18" />
+            <stop offset="100%" stopColor={strokeColor} stopOpacity="0.01" />
           </linearGradient>
         </defs>
 
@@ -135,6 +168,30 @@ export function PriceChart({ history, medianPrice, currentPrice }: PriceChartPro
           );
         })}
 
+        {/* Regular price reference line */}
+        {regularPrice !== null && regularPrice > 0 && (
+          <g>
+            <line
+              x1={padLeft}
+              x2={width - padRight}
+              y1={yAt(regularPrice)}
+              y2={yAt(regularPrice)}
+              stroke="#D94E28"
+              strokeWidth="1.25"
+              strokeDasharray="3 3"
+              strokeOpacity="0.7"
+            />
+            <text
+              x={padLeft + 4}
+              y={yAt(regularPrice) - 5}
+              textAnchor="start"
+              className="fill-[#D94E28] text-[10px] font-semibold"
+            >
+              Prix rég. {formatCAD(regularPrice)}
+            </text>
+          </g>
+        )}
+
         {/* Median reference line */}
         {medianPrice !== null && (
           <g>
@@ -159,13 +216,13 @@ export function PriceChart({ history, medianPrice, currentPrice }: PriceChartPro
         )}
 
         {/* Area fill & line */}
-        <path d={areaPath} fill="url(#qcPriceArea)" />
+        <path d={areaPath} fill={`url(#${gradientId})`} />
         <path
           d={linePath}
           fill="none"
-          stroke="#114B3C"
+          stroke={strokeColor}
           strokeWidth="2.5"
-          strokeLinejoin="round"
+          strokeLinejoin={variant === "step" ? "miter" : "round"}
           strokeLinecap="round"
         />
 
@@ -175,7 +232,7 @@ export function PriceChart({ history, medianPrice, currentPrice }: PriceChartPro
           x2={activePoint.x}
           y1={padTop}
           y2={padTop + plotH}
-          stroke="#114B3C"
+          stroke={strokeColor}
           strokeOpacity="0.22"
           strokeWidth="1"
         />
@@ -189,16 +246,16 @@ export function PriceChart({ history, medianPrice, currentPrice }: PriceChartPro
               <circle
                 cx={p.x}
                 cy={p.y}
-                r={isHovered ? 6 : isLast ? 5 : p.isRealSnapshot ? 3.5 : 2.5}
-                fill={isLast ? "#D94E28" : p.isRealSnapshot ? "#114B3C" : "#FFFFFF"}
-                stroke={isLast ? "#FFFFFF" : "#114B3C"}
+                r={isHovered ? 6 : isLast ? 5 : 4}
+                fill={isLast ? "#D94E28" : strokeColor}
+                stroke="#FFFFFF"
                 strokeWidth={isLast || isHovered ? 2.5 : 1.75}
               />
               {/* Invisible wide touch/hover column */}
               <rect
-                x={p.x - Math.max(10, plotW / Math.max(history.length * 2, 1))}
+                x={p.x - Math.max(14, plotW / Math.max(history.length * 2, 1))}
                 y={padTop}
-                width={Math.max(20, plotW / Math.max(history.length, 1))}
+                width={Math.max(28, plotW / Math.max(history.length, 1))}
                 height={plotH}
                 fill="transparent"
                 className="cursor-pointer"
@@ -211,7 +268,15 @@ export function PriceChart({ history, medianPrice, currentPrice }: PriceChartPro
                 <text
                   x={p.x}
                   y={height - 8}
-                  textAnchor={idx === 0 ? "start" : isLast ? "end" : "middle"}
+                  textAnchor={
+                    points.length === 1
+                      ? "middle"
+                      : idx === 0
+                        ? "start"
+                        : isLast
+                          ? "end"
+                          : "middle"
+                  }
                   className="fill-[#7F8782] text-[10px]"
                 >
                   {p.label}

@@ -166,28 +166,32 @@ export function getRealSnapshotsForKey(normalizedKey: string, fallbackKeyword?: 
     )
     .all(normalizedKey) as unknown as RealSnapshotRow[];
 
-  if (exact.length >= 3 || !fallbackKeyword) {
+  if (exact.length >= 6 || !fallbackKeyword) {
     return exact;
   }
 
+  // Require AT LEAST 2 meaningful tokens to prevent matching e.g. "%poulet%" to soup or whole farm chicken
   const tokens = fallbackKeyword
     .toLowerCase()
-    .split(/\s+/)
-    .filter((w) => w.length >= 3)
-    .slice(0, 2);
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length >= 3 && !["les", "des", "pour", "avec", "sans", "ou"].includes(w))
+    .slice(0, 3);
 
-  if (tokens.length === 0) return exact;
+  if (tokens.length < 2) return exact;
 
-  const pattern = `%${tokens.join("%")}%`;
+  const p1 = `%${tokens[0]}%`;
+  const p2 = `%${tokens[1]}%`;
   const broad = db
     .prepare(
       `SELECT price, merchant_name, product_name, valid_from, observed_at, observed_week
        FROM price_snapshots
-       WHERE lower(product_name) LIKE ? OR normalized_key LIKE ?
+       WHERE lower(product_name) LIKE ? AND lower(product_name) LIKE ?
        ORDER BY COALESCE(valid_from, observed_at) ASC
        LIMIT 120`
     )
-    .all(pattern, `%${tokens[0]}%`) as unknown as RealSnapshotRow[];
+    .all(p1, p2) as unknown as RealSnapshotRow[];
 
   return broad.length > exact.length ? broad : exact;
 }
@@ -322,6 +326,9 @@ interface ProfileExtras {
   halalPreference?: boolean;
   weeklyBudgetTarget?: number;
   familySyncEnabled?: boolean;
+  analyticsViewStyle?: UserProfileState["analyticsViewStyle"];
+  shoppingLists?: UserProfileState["shoppingLists"];
+  activeListId?: string;
   staples?: UserProfileState["staples"];
   budgetHistory?: UserProfileState["budgetHistory"];
 }
@@ -356,9 +363,12 @@ export function getUserProfile(syncCode: string): UserProfileState | null {
     halalPreference: Boolean(extras.halalPreference),
     weeklyBudgetTarget: Number(extras.weeklyBudgetTarget ?? 150),
     familySyncEnabled: extras.familySyncEnabled ?? true,
+    analyticsViewStyle: extras.analyticsViewStyle ?? "courbe",
     favoriteMerchants: safeJsonParse<FavoriteMerchant[]>(row.favorite_merchants_json, []),
     favoriteProducts: safeJsonParse<FavoriteProduct[]>(row.favorite_products_json, []),
     shoppingList: safeJsonParse<ShoppingListItem[]>(row.shopping_list_json, []),
+    shoppingLists: extras.shoppingLists,
+    activeListId: extras.activeListId,
     staples: extras.staples ?? [],
     budgetHistory: extras.budgetHistory ?? [],
     updatedAt: row.updated_at,
@@ -375,6 +385,9 @@ export function upsertUserProfile(profile: UserProfileState): UserProfileState {
     halalPreference: Boolean(profile.halalPreference),
     weeklyBudgetTarget: Number(profile.weeklyBudgetTarget ?? 150),
     familySyncEnabled: profile.familySyncEnabled ?? true,
+    analyticsViewStyle: profile.analyticsViewStyle ?? "courbe",
+    shoppingLists: profile.shoppingLists,
+    activeListId: profile.activeListId,
     staples: profile.staples ?? [],
     budgetHistory: profile.budgetHistory ?? [],
   };

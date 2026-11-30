@@ -11,6 +11,7 @@ import {
   Scale,
   Store,
 } from "lucide-react";
+import { getClientCache, setClientCache } from "@/lib/client-cache";
 import type { FlyerItem, GroceryAisle } from "@/lib/types";
 
 interface TopDealsStripProps {
@@ -50,16 +51,16 @@ export function TopDealsStrip({
   const [aisle, setAisle] = useState<GroceryAisle | "Tous">("Tous");
   const [halalOnly, setHalalOnly] = useState<boolean>(defaultHalal);
   const [expanded, setExpanded] = useState(false);
-  const requestKey = `${postalCode}:${aisle}:${halalOnly ? "1" : "0"}`;
-  const [state, setState] = useState<{ key: string; deals: FlyerItem[] }>({
-    key: "",
-    deals: [],
-  });
+  const [cacheTick, setCacheTick] = useState(0);
+  const requestKey = `deals:${postalCode}:${aisle}:${halalOnly ? "1" : "0"}`;
 
-  const deals = state.key === requestKey ? state.deals : [];
-  const loading = state.key !== requestKey;
+  void cacheTick;
+  const cachedDeals = getClientCache<FlyerItem[]>(requestKey);
+  const deals = cachedDeals ?? [];
+  const loading = cachedDeals === undefined;
 
   useEffect(() => {
+    if (getClientCache<FlyerItem[]>(requestKey) !== undefined) return;
     let cancelled = false;
     fetch(
       `/api/deals?postalCode=${encodeURIComponent(postalCode)}&aisle=${encodeURIComponent(
@@ -79,14 +80,18 @@ export function TopDealsStrip({
           };
         }) => {
           if (cancelled) return;
-          setState({ key: requestKey, deals: data.deals ?? [] });
+          setClientCache(requestKey, data.deals ?? []);
+          setCacheTick((t) => t + 1);
           if (data.dbStats && onStatsUpdated) {
             onStatsUpdated(data.dbStats);
           }
         }
       )
       .catch(() => {
-        if (!cancelled) setState({ key: requestKey, deals: [] });
+        if (!cancelled) {
+          setClientCache(requestKey, [], 60 * 1000);
+          setCacheTick((t) => t + 1);
+        }
       });
 
     return () => {
@@ -173,69 +178,72 @@ export function TopDealsStrip({
           Aucune aubaine trouvée dans ce rayon pour l&apos;instant.
         </div>
       ) : (
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3.5">
           {visibleDeals.map((it) => {
             const added = isInList(it.id);
             return (
               <div
                 key={`${it.flyerId}-${it.id}`}
                 onClick={() => onSelectItem(it)}
-                className="group flex flex-col rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] p-2.5 hover:bg-white hover:border-[#CFC6B5] hover:shadow-md transition cursor-pointer"
+                className="group flex flex-col rounded-xl border border-[#E5DFD3] bg-white overflow-hidden hover:border-[#CFC6B5] hover:shadow-md transition cursor-pointer"
               >
-                <div className="relative flex h-24 items-center justify-center rounded-lg bg-white border border-[#EFEAE0] p-2 mb-2">
+                <div className="relative flex h-36 sm:h-40 items-center justify-center bg-white border-b border-[#EFEAE0] p-3">
                   {it.cutoutImageUrl ? (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img
                       src={it.cutoutImageUrl}
                       alt={it.name}
                       loading="lazy"
-                      className="max-h-full max-w-full object-contain transition group-hover:scale-105"
+                      className="max-h-full max-w-full object-contain transition duration-200 group-hover:scale-105"
                     />
                   ) : (
-                    <Store className="h-6 w-6 text-[#CFC6B5]" />
+                    <Store className="h-7 w-7 text-[#CFC6B5]" />
                   )}
+                  <span className="absolute top-2 left-2 rounded-full bg-white/95 border border-[#E5DFD3] px-2 py-0.5 text-[10px] font-extrabold text-[#114B3C]">
+                    {it.merchant}
+                  </span>
                   {it.discountPercent && it.discountPercent >= 10 && (
-                    <span className="absolute top-1 left-1 rounded bg-[#D94E28] px-1.5 py-0.5 text-[10px] font-extrabold text-white">
+                    <span className="absolute top-2 right-2 rounded-md bg-[#D94E28] px-1.5 py-0.5 text-[10px] font-extrabold text-white">
                       -{it.discountPercent}%
                     </span>
                   )}
                 </div>
 
-                <div className="text-[11px] font-extrabold text-[#114B3C] truncate">
-                  {it.merchant}
-                </div>
-                <h3 className="text-xs font-bold text-[#181C1A] line-clamp-2 leading-snug mt-0.5 mb-2">
-                  {it.name}
-                </h3>
-
-                <div className="mt-auto flex items-end justify-between gap-1.5 pt-1">
-                  <div className="min-w-0">
-                    <div className="font-mono text-sm sm:text-base font-extrabold text-[#D94E28] tabular-nums leading-none">
-                      {it.priceDisplay}
+                <div className="p-3 flex flex-col flex-1 gap-2">
+                  <div className="flex items-end justify-between gap-2 flex-1">
+                    <div className="min-w-0 flex-1">
+                      <h3 className="text-xs sm:text-sm font-bold text-[#181C1A] line-clamp-2 leading-snug">
+                        {it.name}
+                      </h3>
+                      {it.unitInfo?.displayBadge && (
+                        <div className="mt-1 inline-flex items-center gap-0.5 font-mono text-[10px] font-semibold text-[#114B3C] truncate">
+                          <Scale className="h-2.5 w-2.5 shrink-0" />
+                          {it.unitInfo.displayBadge}
+                        </div>
+                      )}
                     </div>
-                    {it.unitInfo?.displayBadge && (
-                      <div className="mt-0.5 inline-flex items-center gap-0.5 font-mono text-[10px] font-semibold text-[#114B3C] truncate">
-                        <Scale className="h-2.5 w-2.5 shrink-0" />
-                        {it.unitInfo.displayBadge}
-                      </div>
-                    )}
-                  </div>
 
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onAddToList(it);
-                    }}
-                    className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition cursor-pointer ${
-                      added
-                        ? "bg-[#E6F2EE] text-[#114B3C]"
-                        : "bg-[#114B3C] text-white hover:bg-[#0C392D]"
-                    }`}
-                    title={added ? "Déjà dans ma liste" : "Ajouter à ma liste"}
-                  >
-                    {added ? <Check className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
-                  </button>
+                    <div className="flex flex-col items-end gap-1.5 shrink-0">
+                      <div className="font-mono text-lg font-black text-[#D94E28] tabular-nums leading-none">
+                        {it.priceDisplay}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onAddToList(it);
+                        }}
+                        className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition cursor-pointer ${
+                          added
+                            ? "bg-[#E6F2EE] text-[#114B3C]"
+                            : "bg-[#114B3C] text-white hover:bg-[#0C392D]"
+                        }`}
+                        title={added ? "Déjà dans ma liste" : "Ajouter à ma liste"}
+                      >
+                        {added ? <Check className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
+                      </button>
+                    </div>
+                  </div>
                 </div>
               </div>
             );

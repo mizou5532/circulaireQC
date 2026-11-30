@@ -14,6 +14,7 @@ import {
   ShoppingBasket,
   Sparkles,
 } from "lucide-react";
+import { getClientCache, setClientCache } from "@/lib/client-cache";
 import { classifyAisle, formatCAD } from "@/lib/pricing";
 import type {
   ComparableOffer,
@@ -21,6 +22,7 @@ import type {
   FlyerSummary,
   GroceryAisle,
   LoyaltyProgram,
+  ShoppingListCollection,
   ShoppingListItem,
   UserProfileState,
 } from "@/lib/types";
@@ -48,7 +50,19 @@ function createLocalSyncCode(): string {
   return `QC-${part(4)}-${part(4)}`;
 }
 
+function createDefaultList(initialItems: ShoppingListItem[] = []): ShoppingListCollection {
+  return {
+    id: "list-main",
+    name: "Ma liste principale",
+    color: "#114B3C",
+    hidden: false,
+    items: initialItems,
+    createdAt: new Date().toISOString(),
+  };
+}
+
 function defaultProfile(): UserProfileState {
+  const mainList = createDefaultList();
   return {
     syncCode: createLocalSyncCode(),
     postalCode: "H2X1Y4",
@@ -57,9 +71,12 @@ function defaultProfile(): UserProfileState {
     halalPreference: false,
     weeklyBudgetTarget: 150,
     familySyncEnabled: true,
+    analyticsViewStyle: "courbe",
     favoriteMerchants: [],
     favoriteProducts: [],
     shoppingList: [],
+    shoppingLists: [mainList],
+    activeListId: mainList.id,
     staples: [],
     budgetHistory: [],
     updatedAt: new Date().toISOString(),
@@ -68,6 +85,23 @@ function defaultProfile(): UserProfileState {
 
 function mergeProfileDefaults(raw: Partial<UserProfileState>): UserProfileState {
   const base = defaultProfile();
+  const legacyItems = raw.shoppingList ?? [];
+  let lists: ShoppingListCollection[] =
+    raw.shoppingLists && raw.shoppingLists.length > 0
+      ? raw.shoppingLists
+      : [createDefaultList(legacyItems)];
+
+  // Ensure at least one visible list exists
+  if (lists.every((l) => l.hidden)) {
+    lists = lists.map((l, i) => (i === 0 ? { ...l, hidden: false } : l));
+  }
+
+  const requestedActive = raw.activeListId;
+  const active =
+    lists.find((l) => l.id === requestedActive && !l.hidden) ??
+    lists.find((l) => !l.hidden) ??
+    lists[0];
+
   return {
     ...base,
     ...raw,
@@ -75,9 +109,12 @@ function mergeProfileDefaults(raw: Partial<UserProfileState>): UserProfileState 
     halalPreference: Boolean(raw.halalPreference),
     weeklyBudgetTarget: Number(raw.weeklyBudgetTarget ?? base.weeklyBudgetTarget),
     familySyncEnabled: raw.familySyncEnabled ?? true,
+    analyticsViewStyle: raw.analyticsViewStyle ?? "courbe",
     favoriteMerchants: raw.favoriteMerchants ?? [],
     favoriteProducts: raw.favoriteProducts ?? [],
-    shoppingList: raw.shoppingList ?? [],
+    shoppingLists: lists,
+    activeListId: active.id,
+    shoppingList: active.items,
     staples: raw.staples ?? [],
     budgetHistory: raw.budgetHistory ?? [],
   };
@@ -127,6 +164,23 @@ export function AppShell() {
     }, 2600);
   }, []);
 
+  // Derived multi-list state
+  const shoppingLists = useMemo(
+    () =>
+      profile.shoppingLists && profile.shoppingLists.length > 0
+        ? profile.shoppingLists
+        : [createDefaultList(profile.shoppingList)],
+    [profile.shoppingLists, profile.shoppingList]
+  );
+
+  const activeList = useMemo(
+    () =>
+      shoppingLists.find((l) => l.id === profile.activeListId && !l.hidden) ??
+      shoppingLists.find((l) => !l.hidden) ??
+      shoppingLists[0],
+    [shoppingLists, profile.activeListId]
+  );
+
   // Hydrate profile from localStorage or ?sync= QR link + pull latest cloud state
   useEffect(() => {
     let cancelled = false;
@@ -155,7 +209,7 @@ export function AppShell() {
             if (data?.exists && data.profile) {
               initial = mergeProfileDefaults(data.profile);
               localStorage.setItem(STORAGE_KEY, JSON.stringify(initial));
-              showToast(`Liste synchronisée (${urlSyncCode}) !`);
+              showToast(`Listes synchronisées (${urlSyncCode}) !`);
             }
           }
         } catch {
@@ -229,7 +283,7 @@ export function AppShell() {
     };
   }, [profile, hydrated]);
 
-  // Real-time Family Collaborative Sync polling (#9) — pulls remote updates every 6s when tab is active
+  // Real-time Family Collaborative Sync polling (#9)
   useEffect(() => {
     if (!hydrated || !profile.familySyncEnabled || !profile.syncCode) return;
 
@@ -256,8 +310,18 @@ export function AppShell() {
     return () => clearInterval(interval);
   }, [hydrated, profile.familySyncEnabled, profile.syncCode]);
 
-  // Fetch live flyers for current postal code
+  // Fetch live flyers with client cache
   const loadFlyers = useCallback(async (postalCode: string, refresh = false) => {
+    const cacheKey = `flyers:${postalCode}`;
+    if (!refresh) {
+      const cached = getClientCache<{ flyers: FlyerSummary[]; dbStats?: typeof dbStats }>(cacheKey);
+      if (cached) {
+        setFlyers(cached.flyers);
+        if (cached.dbStats) setDbStats(cached.dbStats);
+        setFlyersLoading(false);
+        return;
+      }
+    }
     setFlyersLoading(true);
     try {
       const res = await fetch(
@@ -267,8 +331,10 @@ export function AppShell() {
         flyers?: FlyerSummary[];
         dbStats?: typeof dbStats;
       };
-      setFlyers(data.flyers ?? []);
+      const list = data.flyers ?? [];
+      setFlyers(list);
       if (data.dbStats) setDbStats(data.dbStats);
+      setClientCache(cacheKey, { flyers: list, dbStats: data.dbStats });
     } catch {
       // keep existing flyers if offline
     } finally {
@@ -278,13 +344,30 @@ export function AppShell() {
 
   useEffect(() => {
     if (!hydrated) return;
+    const cacheKey = `flyers:${profile.postalCode}`;
+    const cached = getClientCache<{ flyers: FlyerSummary[]; dbStats?: typeof dbStats }>(cacheKey);
     let cancelled = false;
+
+    if (cached) {
+      Promise.resolve().then(() => {
+        if (cancelled) return;
+        setFlyers(cached.flyers);
+        if (cached.dbStats) setDbStats(cached.dbStats);
+        setFlyersLoading(false);
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
+
     fetch(`/api/flyers?postalCode=${encodeURIComponent(profile.postalCode)}`)
       .then((res) => res.json())
       .then((data: { flyers?: FlyerSummary[]; dbStats?: typeof dbStats }) => {
         if (cancelled) return;
-        setFlyers(data.flyers ?? []);
+        const list = data.flyers ?? [];
+        setFlyers(list);
         if (data.dbStats) setDbStats(data.dbStats);
+        setClientCache(cacheKey, { flyers: list, dbStats: data.dbStats });
       })
       .catch(() => {})
       .finally(() => {
@@ -306,15 +389,169 @@ export function AppShell() {
     []
   );
 
-  // Shopping list helpers
+  // Helper to update items in the currently active list (and keep legacy shoppingList mirrored)
+  const updateActiveListItems = useCallback(
+    (itemsUpdater: (items: ShoppingListItem[], prev: UserProfileState) => ShoppingListItem[]) => {
+      updateProfile((prev) => {
+        const lists =
+          prev.shoppingLists && prev.shoppingLists.length > 0
+            ? prev.shoppingLists
+            : [createDefaultList(prev.shoppingList)];
+        const targetId =
+          lists.find((l) => l.id === prev.activeListId && !l.hidden)?.id ??
+          lists.find((l) => !l.hidden)?.id ??
+          lists[0].id;
+
+        const nextLists = lists.map((l) =>
+          l.id === targetId ? { ...l, items: itemsUpdater(l.items, prev) } : l
+        );
+        const updatedActive = nextLists.find((l) => l.id === targetId) ?? nextLists[0];
+        return {
+          ...prev,
+          shoppingLists: nextLists,
+          activeListId: targetId,
+          shoppingList: updatedActive.items,
+        };
+      });
+    },
+    [updateProfile]
+  );
+
+  // Multi-list management actions
+  const handleSelectList = useCallback(
+    (listId: string) => {
+      updateProfile((prev) => {
+        const lists = prev.shoppingLists ?? [createDefaultList(prev.shoppingList)];
+        const found = lists.find((l) => l.id === listId);
+        if (!found) return prev;
+        return {
+          ...prev,
+          activeListId: found.id,
+          shoppingList: found.items,
+        };
+      });
+    },
+    [updateProfile]
+  );
+
+  const handleCreateList = useCallback(
+    (name: string, color: string) => {
+      const newList: ShoppingListCollection = {
+        id: `list-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        name,
+        color,
+        hidden: false,
+        items: [],
+        createdAt: new Date().toISOString(),
+      };
+      updateProfile((prev) => {
+        const lists = prev.shoppingLists ?? [createDefaultList(prev.shoppingList)];
+        return {
+          ...prev,
+          shoppingLists: [...lists, newList],
+          activeListId: newList.id,
+          shoppingList: [],
+        };
+      });
+      showToast(`Liste « ${name} » créée !`);
+    },
+    [updateProfile, showToast]
+  );
+
+  const handleUpdateListMeta = useCallback(
+    (
+      listId: string,
+      patch: Partial<Pick<ShoppingListCollection, "name" | "color" | "hidden">>
+    ) => {
+      updateProfile((prev) => {
+        const lists = prev.shoppingLists ?? [createDefaultList(prev.shoppingList)];
+        const nextLists = lists.map((l) => (l.id === listId ? { ...l, ...patch } : l));
+        const activeStillVisible = nextLists.find(
+          (l) => l.id === prev.activeListId && !l.hidden
+        );
+        const fallback = activeStillVisible ?? nextLists.find((l) => !l.hidden) ?? nextLists[0];
+        return {
+          ...prev,
+          shoppingLists: nextLists,
+          activeListId: fallback.id,
+          shoppingList: fallback.items,
+        };
+      });
+      if (patch.hidden === true) showToast("Liste masquée (retrouvable dans Masquées)");
+      if (patch.hidden === false) showToast("Liste réaffichée !");
+    },
+    [updateProfile, showToast]
+  );
+
+  const handleDeleteList = useCallback(
+    (listId: string) => {
+      updateProfile((prev) => {
+        const lists = prev.shoppingLists ?? [createDefaultList(prev.shoppingList)];
+        const remaining = lists.filter((l) => l.id !== listId);
+        const safeLists =
+          remaining.length > 0 ? remaining : [createDefaultList([])];
+        const nextVisible =
+          safeLists.find((l) => l.id === prev.activeListId && !l.hidden) ??
+          safeLists.find((l) => !l.hidden) ??
+          safeLists[0];
+        // Ensure nextVisible isn't hidden
+        const normalized = safeLists.map((l) =>
+          l.id === nextVisible.id ? { ...l, hidden: false } : l
+        );
+        return {
+          ...prev,
+          shoppingLists: normalized,
+          activeListId: nextVisible.id,
+          shoppingList: nextVisible.items,
+        };
+      });
+      showToast("Liste supprimée");
+    },
+    [updateProfile, showToast]
+  );
+
+  const handleMoveItemToList = useCallback(
+    (itemId: string, targetListId: string) => {
+      let targetName = "";
+      updateProfile((prev) => {
+        const lists = prev.shoppingLists ?? [createDefaultList(prev.shoppingList)];
+        const source = lists.find((l) => l.id === activeList.id);
+        const target = lists.find((l) => l.id === targetListId);
+        if (!source || !target) return prev;
+        const item = source.items.find((i) => i.id === itemId);
+        if (!item) return prev;
+        targetName = target.name;
+
+        const nextLists = lists.map((l) => {
+          if (l.id === source.id) {
+            return { ...l, items: l.items.filter((i) => i.id !== itemId) };
+          }
+          if (l.id === target.id) {
+            return { ...l, items: [item, ...l.items] };
+          }
+          return l;
+        });
+        const updatedActive = nextLists.find((l) => l.id === source.id) ?? nextLists[0];
+        return {
+          ...prev,
+          shoppingLists: nextLists,
+          shoppingList: updatedActive.items,
+        };
+      });
+      if (targetName) showToast(`Déplacé vers « ${targetName} »`);
+    },
+    [activeList.id, updateProfile, showToast]
+  );
+
+  // Shopping list item helpers
   const listFlyerItemIds = useMemo(
     () =>
       new Set(
-        profile.shoppingList
+        activeList.items
           .map((i) => i.flyerItemId)
           .filter((id): id is number => id !== null)
       ),
-    [profile.shoppingList]
+    [activeList.items]
   );
 
   const isInList = useCallback(
@@ -350,37 +587,31 @@ export function AppShell() {
 
   const handleAddToList = useCallback(
     (item: FlyerItem, options?: { isPriceMatch?: boolean }) => {
-      updateProfile((prev) => {
-        const existing = prev.shoppingList.find((i) => i.flyerItemId === item.id);
+      updateActiveListItems((items, prev) => {
+        const existing = items.find((i) => i.flyerItemId === item.id);
         if (existing) {
-          return {
-            ...prev,
-            shoppingList: prev.shoppingList.map((i) =>
-              i.id === existing.id
-                ? {
-                    ...i,
-                    quantity: i.quantity + 1,
-                    isPriceMatch: options?.isPriceMatch ?? i.isPriceMatch,
-                  }
-                : i
-            ),
-          };
+          return items.map((i) =>
+            i.id === existing.id
+              ? {
+                  ...i,
+                  quantity: i.quantity + 1,
+                  isPriceMatch: options?.isPriceMatch ?? i.isPriceMatch,
+                }
+              : i
+          );
         }
-        return {
-          ...prev,
-          shoppingList: [
-            buildShoppingEntry(item, Boolean(options?.isPriceMatch), prev.priceMatchStore),
-            ...prev.shoppingList,
-          ],
-        };
+        return [
+          buildShoppingEntry(item, Boolean(options?.isPriceMatch), prev.priceMatchStore),
+          ...items,
+        ];
       });
       showToast(
         options?.isPriceMatch
-          ? `Ajouté en mode Imbattable (${item.merchant})`
-          : `${item.name.slice(0, 32)} ajouté à ta liste`
+          ? `Imbattable ajouté à « ${activeList.name} »`
+          : `Ajouté à « ${activeList.name} »`
       );
     },
-    [updateProfile, showToast]
+    [updateActiveListItems, activeList.name, showToast]
   );
 
   const handleAddComparableToList = useCallback(
@@ -471,7 +702,7 @@ export function AppShell() {
     let savings = 0;
     let unchecked = 0;
     let pmCount = 0;
-    for (const i of profile.shoppingList) {
+    for (const i of activeList.items) {
       if (!i.checked) unchecked += 1;
       if (i.isPriceMatch) pmCount += 1;
       total += (i.price ?? 0) * i.quantity;
@@ -480,54 +711,54 @@ export function AppShell() {
       }
     }
     return { total, savings, unchecked, pmCount };
-  }, [profile.shoppingList]);
+  }, [activeList.items]);
 
   const handleArchiveCurrentBasket = useCallback(() => {
-    if (!profile.shoppingList.length) return;
-    const stores = Array.from(new Set(profile.shoppingList.map((i) => i.merchant))).slice(0, 2);
-    const label = stores.length ? `Épicerie ${stores.join(" + ")}` : "Tournée d'épicerie";
+    if (!activeList.items.length) return;
     updateProfile((prev) => ({
       ...prev,
       budgetHistory: [
         {
           id: `b-${Date.now()}`,
           date: new Date().toISOString(),
-          label,
+          label: activeList.name,
           totalSpent: Math.round(listMetrics.total * 100) / 100,
           totalSavings: Math.round(listMetrics.savings * 100) / 100,
           priceMatchCount: listMetrics.pmCount,
-          itemCount: prev.shoppingList.length,
+          itemCount: activeList.items.length,
         },
         ...prev.budgetHistory,
       ],
     }));
-    showToast(`Panier enregistré dans ton Budget (${formatCAD(listMetrics.total)}) !`);
+    showToast(`« ${activeList.name} » enregistrée dans Budget (${formatCAD(listMetrics.total)}) !`);
     setActiveTab("budget");
-  }, [profile.shoppingList, listMetrics, updateProfile, showToast]);
+  }, [activeList, listMetrics, updateProfile, showToast]);
 
   const showSidePanel =
     showDesktopDrawer &&
     (activeTab === "circulaires" || activeTab === "comparer" || activeTab === "planificateur");
 
   const listHandlers = {
+    lists: shoppingLists,
+    activeListId: activeList.id,
+    onSelectList: handleSelectList,
+    onCreateList: handleCreateList,
+    onUpdateListMeta: handleUpdateListMeta,
+    onDeleteList: handleDeleteList,
+    onMoveItemToList: handleMoveItemToList,
     onToggleChecked: (id: string) =>
-      updateProfile((prev) => ({
-        ...prev,
-        shoppingList: prev.shoppingList.map((i) =>
-          i.id === id ? { ...i, checked: !i.checked } : i
-        ),
-      })),
+      updateActiveListItems((items) =>
+        items.map((i) => (i.id === id ? { ...i, checked: !i.checked } : i))
+      ),
     onChangeQty: (id: string, delta: number) =>
-      updateProfile((prev) => ({
-        ...prev,
-        shoppingList: prev.shoppingList
+      updateActiveListItems((items) =>
+        items
           .map((i) => (i.id === id ? { ...i, quantity: Math.max(0, i.quantity + delta) } : i))
-          .filter((i) => i.quantity > 0),
-      })),
+          .filter((i) => i.quantity > 0)
+      ),
     onTogglePriceMatch: (id: string) =>
-      updateProfile((prev) => ({
-        ...prev,
-        shoppingList: prev.shoppingList.map((i) =>
+      updateActiveListItems((items, prev) =>
+        items.map((i) =>
           i.id === id
             ? {
                 ...i,
@@ -535,46 +766,36 @@ export function AppShell() {
                 priceMatchTargetStore: !i.isPriceMatch ? prev.priceMatchStore : null,
               }
             : i
-        ),
-      })),
+        )
+      ),
     onRemoveItem: (id: string) =>
-      updateProfile((prev) => ({
-        ...prev,
-        shoppingList: prev.shoppingList.filter((i) => i.id !== id),
-      })),
-    onClearChecked: () =>
-      updateProfile((prev) => ({
-        ...prev,
-        shoppingList: prev.shoppingList.filter((i) => !i.checked),
-      })),
+      updateActiveListItems((items) => items.filter((i) => i.id !== id)),
+    onClearChecked: () => updateActiveListItems((items) => items.filter((i) => !i.checked)),
     onAddManualItem: (name: string, aisle: GroceryAisle) =>
-      updateProfile((prev) => ({
-        ...prev,
-        shoppingList: [
-          {
-            id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-            name,
-            merchant: "Ajout manuel",
-            flyerId: null,
-            flyerItemId: null,
-            price: null,
-            originalPrice: null,
-            unitBadge: null,
-            quantity: 1,
-            aisle,
-            checked: false,
-            isPriceMatch: false,
-            priceMatchTargetStore: null,
-            cutoutImageUrl: null,
-            validFrom: null,
-            validTo: null,
-            saleStory: null,
-            notes: null,
-            createdAt: new Date().toISOString(),
-          },
-          ...prev.shoppingList,
-        ],
-      })),
+      updateActiveListItems((items) => [
+        {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          name,
+          merchant: "Ajout manuel",
+          flyerId: null,
+          flyerItemId: null,
+          price: null,
+          originalPrice: null,
+          unitBadge: null,
+          quantity: 1,
+          aisle,
+          checked: false,
+          isPriceMatch: false,
+          priceMatchTargetStore: null,
+          cutoutImageUrl: null,
+          validFrom: null,
+          validTo: null,
+          saleStory: null,
+          notes: null,
+          createdAt: new Date().toISOString(),
+        },
+        ...items,
+      ]),
   };
 
   return (
@@ -614,7 +835,7 @@ export function AppShell() {
                 { id: "circulaires", label: "Circulaires", icon: BookOpen },
                 { id: "comparer", label: "Comparer", icon: Scale },
                 { id: "planificateur", label: "Planificateur", icon: Sparkles },
-                { id: "liste", label: "Liste", icon: ShoppingBasket },
+                { id: "liste", label: "Mes Listes", icon: ShoppingBasket },
                 { id: "favoris", label: "Favoris", icon: Heart },
                 { id: "budget", label: "Budget", icon: PiggyBank },
               ] as Array<{ id: NavTab; label: string; icon: typeof BookOpen }>
@@ -685,16 +906,19 @@ export function AppShell() {
               <button
                 onClick={() => setShowDesktopDrawer((v) => !v)}
                 className="hidden xl:inline-flex items-center gap-1.5 rounded-xl border border-[#E5DFD3] bg-white px-3 py-1.5 text-xs font-bold text-[#114B3C] hover:bg-[#F3FAF7] cursor-pointer"
-                title="Afficher/masquer le panneau Ma Liste"
+                title="Afficher/masquer le panneau Mes Listes"
               >
                 {showDesktopDrawer ? (
                   <PanelRightClose className="h-4 w-4" />
                 ) : (
                   <PanelRightOpen className="h-4 w-4" />
                 )}
-                <span>
-                  Liste ({listMetrics.unchecked})
-                  {listMetrics.total > 0 ? ` · ${formatCAD(listMetrics.total)}` : ""}
+                <span className="inline-flex items-center gap-1.5">
+                  <span
+                    className="h-2 w-2 rounded-full"
+                    style={{ backgroundColor: activeList.color }}
+                  />
+                  {activeList.name.slice(0, 14)} ({listMetrics.unchecked})
                 </span>
               </button>
             )}
@@ -785,9 +1009,9 @@ export function AppShell() {
                   }))
                 }
                 onAddAllBestToList={(picks) => {
-                  updateProfile((prev) => {
+                  updateActiveListItems((items, prev) => {
                     const existingIds = new Set(
-                      prev.shoppingList
+                      items
                         .map((i) => i.flyerItemId)
                         .filter((id): id is number => id !== null)
                     );
@@ -796,12 +1020,9 @@ export function AppShell() {
                       .map((p) =>
                         buildShoppingEntry(p.item, p.isPriceMatch, prev.priceMatchStore)
                       );
-                    return {
-                      ...prev,
-                      shoppingList: [...additions, ...prev.shoppingList],
-                    };
+                    return [...additions, ...items];
                   });
-                  showToast(`${picks.length} meilleurs prix envoyés dans Ma Liste !`);
+                  showToast(`${picks.length} meilleurs prix envoyés dans « ${activeList.name} » !`);
                 }}
                 onSelectItem={(it) => setSelectedItem(it)}
                 onAddToList={handleAddToList}
@@ -811,7 +1032,6 @@ export function AppShell() {
             {activeTab === "liste" && (
               <div className="max-w-3xl mx-auto">
                 <ShoppingListView
-                  items={profile.shoppingList}
                   priceMatchStore={profile.priceMatchStore}
                   {...listHandlers}
                   onOpenPriceMatch={(proof) => setPriceMatchProof(proof)}
@@ -862,7 +1082,15 @@ export function AppShell() {
                   }))
                 }
                 onAddStarterStores={() => {
-                  const targets = ["maxi", "super c", "iga", "metro", "provigo", "walmart", "adonis"];
+                  const targets = [
+                    "maxi",
+                    "super c",
+                    "iga",
+                    "metro",
+                    "provigo",
+                    "walmart",
+                    "adonis",
+                  ];
                   const seen = new Set<number>();
                   const found = flyers
                     .filter((f) => {
@@ -920,7 +1148,7 @@ export function AppShell() {
                 currentListEstimatedTotal={listMetrics.total}
                 currentListSavings={listMetrics.savings}
                 currentPriceMatchCount={listMetrics.pmCount}
-                currentItemCount={profile.shoppingList.length}
+                currentItemCount={activeList.items.length}
                 onChangeBudgetTarget={(target) => {
                   updateProfile((prev) => ({ ...prev, weeklyBudgetTarget: target }));
                   showToast(`Objectif budget : ${formatCAD(target)} / sem.`);
@@ -936,12 +1164,11 @@ export function AppShell() {
             )}
           </div>
 
-          {/* Desktop Persistent Live Shopping List Sidebar */}
+          {/* Desktop Persistent Live Multi-List Sidebar */}
           {showSidePanel && (
             <aside className="hidden xl:block w-[340px] shrink-0 sticky top-20 max-h-[calc(100vh-6rem)] overflow-y-auto pr-0.5">
               <ShoppingListView
                 compact
-                items={profile.shoppingList}
                 priceMatchStore={profile.priceMatchStore}
                 {...listHandlers}
                 onOpenPriceMatch={(proof) => setPriceMatchProof(proof)}
@@ -956,7 +1183,7 @@ export function AppShell() {
         <div className="grid grid-cols-5 px-1 pt-1.5">
           {(
             [
-              { id: "liste", label: "Magasin", icon: ShoppingBasket },
+              { id: "liste", label: "Listes", icon: ShoppingBasket },
               { id: "circulaires", label: "Circulaires", icon: BookOpen },
               { id: "comparer", label: "Comparer", icon: Scale },
               { id: "planificateur", label: "Panier", icon: Sparkles },
@@ -997,6 +1224,15 @@ export function AppShell() {
         item={selectedItem}
         postalCode={profile.postalCode}
         priceMatchStore={profile.priceMatchStore}
+        analyticsViewStyle={profile.analyticsViewStyle ?? "courbe"}
+        onChangeAnalyticsViewStyle={(style) => {
+          updateProfile((prev) => ({ ...prev, analyticsViewStyle: style }));
+          showToast(
+            `Affichage stats : ${
+              style === "essentiel" ? "Essentiel (/10)" : style === "expert" ? "Expert Keepa" : "Courbe classique"
+            }`
+          );
+        }}
         isInList={isInList}
         isWatched={(name) =>
           profile.favoriteProducts.some((p) => p.label.toLowerCase() === name.toLowerCase())
@@ -1015,7 +1251,7 @@ export function AppShell() {
         onClose={() => setPriceMatchProof(null)}
       />
 
-      {/* Barcode Scanner Modal (#7) */}
+      {/* Barcode Scanner Modal */}
       <BarcodeScannerModal
         open={scannerOpen}
         postalCode={profile.postalCode}
@@ -1034,6 +1270,7 @@ export function AppShell() {
         syncCode={profile.syncCode}
         postalCode={profile.postalCode}
         priceMatchStore={profile.priceMatchStore}
+        analyticsViewStyle={profile.analyticsViewStyle ?? "courbe"}
         dbStats={dbStats}
         familySyncEnabled={profile.familySyncEnabled}
         onToggleFamilySync={() =>
@@ -1057,6 +1294,14 @@ export function AppShell() {
           updateProfile((prev) => ({ ...prev, priceMatchStore: store }));
           showToast(`Magasin Imbattable : ${store}`);
         }}
+        onChangeAnalyticsViewStyle={(style) => {
+          updateProfile((prev) => ({ ...prev, analyticsViewStyle: style }));
+          showToast(
+            `Style des statistiques : ${
+              style === "essentiel" ? "Essentiel (/10)" : style === "expert" ? "Expert Keepa" : "Courbe classique"
+            }`
+          );
+        }}
         onLinkSyncCode={async (code) => {
           try {
             const res = await fetch(`/api/profile?code=${encodeURIComponent(code)}`);
@@ -1070,7 +1315,7 @@ export function AppShell() {
               localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
               return {
                 ok: true,
-                message: `Synchronisé ! ${merged.shoppingList.length} articles chargés.`,
+                message: `Synchronisé ! ${(merged.shoppingLists ?? []).length} liste(s) chargée(s).`,
               };
             }
             return { ok: false, message: "Profil introuvable." };

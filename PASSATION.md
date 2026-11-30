@@ -60,37 +60,38 @@ circulaireQC/
     │       ├── sync-flyers/route.ts   # POST collecte batch bannières QC majeures
     │       └── profile/route.ts       # GET / PUT synchro cloud profil/liste/favoris/budget/famille
     ├── lib/
-    │   ├── types.ts                   # Tous les types V1 + V2
+    │   ├── types.ts                   # Tous les types V1 + V2 + V2.1 (multi-listes, AnalyticsViewStyle)
+    │   ├── client-cache.ts            # Cache mémoire client (TTL 15 min) pour bascules 0 ms sans rechargement
     │   ├── pricing.ts                 # $/100g & $/lb, rayons, détecteurs Halal/Québec/Bio, Fidélité QC, Réduflation
-    │   ├── db.ts                      # Implémentation locale node:sqlite (Vercel-safe /tmp)
+    │   ├── db.ts                      # Implémentation locale node:sqlite (Vercel-safe /tmp, requête 2+ tokens)
     │   ├── storage.ts                 # Façade asynchrone dual-backend (Supabase PostgreSQL -> fallback SQLite)
     │   ├── flipp.ts                   # Client Flipp/Wishabi + enrichissement V2
-    │   └── analytics.ts               # Moteur Indice Vraie Aubaine + historique réel/hybride
+    │   └── analytics.ts               # Moteur Indice Vraie Aubaine précis (similarité marque+tokens + clôture ONS)
     └── components/
-        ├── AppShell.tsx               # Navigation Desktop/Mobile, sidebar liste, polling famille 6s, ?sync= QR
-        ├── FlyerGrid.tsx              # Catalogue des circulaires + Avant-première + Favoris
-        ├── TopDealsStrip.tsx          # Vedettes auto-collectées + filtre Halal uniquement
-        ├── FlyerViewer.tsx            # Plein écran tuilé + drag-pan + Ctrl+molette + hotspots + Grille
-        ├── CompareView.tsx            # Comparateur + filtres Halal/Québec/Bio/Sans gluten + prix net fidélité
+        ├── AppShell.tsx               # Navigation Desktop/Mobile, multi-listes illimitées, cache circulaires, polling 6s
+        ├── FlyerGrid.tsx              # Accueil Logos HD par bannière + Sélecteur multi-circulaires + onglet Halal
+        ├── TopDealsStrip.tsx          # Vedettes auto-collectées (grandes images) + filtre Halal + cache client
+        ├── FlyerViewer.tsx            # Plein écran tuilé corrigé (TMS bottom-up exact) + drag-pan + zoom + hotspots
+        ├── CompareView.tsx            # Cartes grandes images produit (titre bas-gauche, prix bas-droite) + vue compacte + cache
         ├── PlannerView.tsx            # Planificateur panier, Pack QC Halal, simulateur 1/2 arrêts/Imbattable, cartes fidélité
-        ├── ProductModal.tsx           # Fiche enrichie, graphique prix, comparables, Réduflation, Halal, Fidélité
-        ├── PriceChart.tsx             # Graphique SVG interactif + médiane
-        ├── ShoppingListView.tsx       # Mode En magasin, Scanner, Clôturer Budget, Imbattables
+        ├── ProductModal.tsx           # Fiche Produit-First (tous magasins triables) + 3 styles d'analyse + préchargement 0 ms
+        ├── PriceChart.tsx             # Graphique SVG interactif (lissé classique & escalier Keepa + ligne prix régulier)
+        ├── ShoppingListView.tsx       # Multi-listes illimitées (nom, couleur, masquer, déplacer, supprimer) + En magasin
         ├── PriceMatchSheet.tsx        # Preuve plein écran caisse (Maxi/Walmart)
         ├── BarcodeScannerModal.tsx    # Scanner caméra BarcodeDetector + saisie UPC + preuves caisse
         ├── BudgetView.tsx             # Suivi budget hebdo, cumul économies, historique barres
-        ├── FavoritesView.tsx          # Magasins favoris + produits suivis + packs démarrage QC
-        └── SyncModal.tsx              # QR Code téléphone, Synchro famille temps réel, statut Supabase/SQLite
+        ├── FavoritesView.tsx          # Magasins favoris + produits suivis + packs démarrage QC + cache client
+        └── SyncModal.tsx              # QR Code téléphone, choix style stats (Essentiel/Courbe/Expert), statut Supabase
 ```
 
 ---
 
 ## 3. État d'avancement
 
-### ✅ Fait (V1 + V1.5 + V2 complète + Supabase)
+### ✅ Fait (V1 + V1.5 + V2 + V2.1 Refonte UX & Stats)
 - [x] **V1** : Circulaires QC en direct, visionneuse plein écran tuilée, comparateur `$/100g` & `$/lb`, historique & Indice Vraie Aubaine, liste d'achats desktop/mobile, mode Imbattable plein écran, favoris/alertes, PWA hors-ligne.
 - [x] **V1.5** : Vedettes auto-collectées (`/api/deals`), enrichissement détail Flipp (`/api/item/[id]`), drag-pan + zoom, Code QR synchro (`/?sync=`), packs de démarrage QC, workflow Cron GitHub Actions.
-- [x] **V2 (toutes les fonctionnalités choisies par l'utilisateur : 1, 2, 3, 4, 5, 7, 8, 9, 10-Halal + Supabase)** :
+- [x] **V2 (fonctionnalités 1, 2, 3, 4, 5, 7, 8, 9, 10-Halal + Supabase)** :
   - [x] **#1 Planificateur « Panier de la semaine »** (`PlannerView.tsx` + `/api/planner`) avec Pack QC Halal & Classique.
   - [x] **#2 Comparaison « Cette semaine vs Semaine prochaine »** (conseils *Prendre avant mercredi* vs *Attendre jeudi*).
   - [x] **#3 Simulateur chiffré « 1 arrêt vs 2 arrêts vs Imbattable »** en dollars exacts.
@@ -99,27 +100,39 @@ circulaireQC/
   - [x] **#7 Scanner de code-barres caméra** (`BarcodeScannerModal.tsx` + `/api/barcode/[code]` via Open Food Facts) avec fallback saisie UPC + exemples testables.
   - [x] **#8 Suivi de budget & compteur d'économies** (`BudgetView.tsx` + archivage depuis `ShoppingListView`).
   - [x] **#9 Liste familiale partagée en temps réel** (auto-polling 6 s actif dans `AppShell` + interrupteur dans `SyncModal`).
-  - [x] **#10 Filtres « Halal » & « Aliments du Québec / Bio / Sans gluten »** intégrés dans `TopDealsStrip`, `CompareView`, `PlannerView` et `ProductModal` (détection marques/bannières Halal QC : Zabiha, Mina, Al-Safa, Adonis, Aurès, etc. + exclusion porc/alcool en mode Halal).
-  - [x] **Intégration Supabase complète** : `@supabase/supabase-js`, `src/lib/storage.ts` dual-backend automatique, `supabase/schema.sql`, `.env.example`, badge statut `Supabase Cloud ✓` vs `SQLite local` dans `SyncModal`.
+  - [x] **#10 Filtres « Halal » & « Aliments du Québec / Bio / Sans gluten »** intégrés dans `TopDealsStrip`, `CompareView`, `PlannerView` et `ProductModal`.
+  - [x] **Intégration Supabase complète** : `@supabase/supabase-js`, `src/lib/storage.ts`, `supabase/schema.sql`, production Vercel `https://circulaire-qc.vercel.app/` vérifiée (`tablesReady: true`, `2 054+` relevés).
+- [x] **V2.1 (Retours visuels & précision des données utilisateur)** :
+  - [x] **Accueil Logos HD + Sélecteur multi-circulaires (`FlyerGrid.tsx`)** : Remplacement des miniatures basse qualité par des cartes **Logos HD groupées par bannière** ; clic sur une bannière avec 2+ circulaires ouvre un sélecteur expliquant les différences (circulaire hebdo, thématique, avant-première, spécial court) et les dates.
+  - [x] **Correctif pixel-perfect de la vue circulaire (`FlyerViewer.tsx`)** : Résolution définitive du découpage/chevauchement des tuiles grâce à la formule exacte **Wishabi TMS bottom-up** (`tileY = scaledH - (r + 1) * 256 - pageTopPx`), tuiles `256.6px` anti-fissures, zoom haute résolution par défaut et alignement exact des zones cliquables.
+  - [x] **Grandes images produits dans Comparer & Vedettes (`CompareView.tsx`, `TopDealsStrip.tsx`)** : Cartes visuelles avec grande photo produit (`h-52 sm:h-56`), titre en bas à gauche, gros prix en bas à droite + bascule vue compacte.
+  - [x] **Cache mémoire client 0 ms (`src/lib/client-cache.ts`)** : Plus aucun rechargement en basculant `30 jours ↔ 3 mois ↔ 6 mois ↔ 1 an` dans `ProductModal` (avec préchargement silencieux des autres plages), ni en revenant sur une recherche, les favoris ou un circulaire déjà ouvert.
+  - [x] **Multi-listes illimitées (`ShoppingListView.tsx`, `AppShell.tsx`, `db.ts`, `storage.ts`)** : Création d'autant de listes que voulu avec nom personnalisé, 8 couleurs, renommage, masquage/affichage, suppression et déplacement d'articles entre listes (synchronisé sur Supabase).
+  - [x] **Refonte Analyse & Historique de prix (`analytics.ts`, `db.ts`, `storage.ts`, `ProductModal.tsx`, `PriceChart.tsx`, `SyncModal.tsx`)** :
+    - Élimination des faux records aberrants (ex. `2,59 $` ou `59,99 $` sur des ailes Flamingo à `8,98 $`) via filtrage DB multi-tokens (2+ mots significatifs), scoring marque+similarité strict pour l'historique et **clôture ONS (`0.48×`–`2.15×`)**.
+    - **Fiche Produit-First** : bannière d'alerte si moins cher ailleurs, section **« Prix dans tous les magasins cette semaine »** proéminente et triable (`Moins cher`, `Plus cher`, `$/100g`) avec barres comparatives et bouton Imbattable par magasin.
+    - **3 styles d'affichage des statistiques configurables** (dans `SyncModal` et en 1 clic dans `ProductModal`, sauvegardés dans le profil) : **Essentiel (`/10` style Glouton)**, **Courbe classique (`/100`)** et **Expert (courbe en escalier Keepa + tableau des relevés vérifiés)**.
 
 ### 🚧 En cours
-- [x] **Production Vercel + Supabase 100 % opérationnelle** : `https://circulaire-qc.vercel.app/` (`GET /api/health` → `tablesReady: true`, `hasServiceKey: true`, `2 054+` relevés réels enregistrés dans Supabase PostgreSQL, synchro cloud profil/liste vérifiée).
-- [ ] En attente des premiers retours d'utilisation réelle (ordinateur + téléphone en magasin) pour les ajustements V2.1 / V3.
+- [x] **Production Vercel + Supabase opérationnelle** : `https://circulaire-qc.vercel.app/` (déploiement automatique à chaque push sur `main`).
+- [ ] En attente de validation utilisateur sur la mise à jour V2.1 déployée.
 
 ### 📋 À faire (Backlog V3)
 - [ ] **Notifications Web Push réelles (VAPID)** sur téléphone pour les alertes de prix cible et les sorties en avant-première.
-- [ ] **Supabase Realtime (WebSockets)** en remplacement du polling 6 s pour la liste familiale dès que le projet Supabase est connecté.
+- [ ] **Supabase Realtime (WebSockets)** en remplacement du polling 6 s pour la liste familiale.
 - [ ] **Authentification optionnelle Supabase Auth** (Magic Link / Google) en plus du Code de synchro rapide.
-- [ ] **Recettes / idées de soupers (#6)** selon les rabais de la semaine (si l'utilisateur souhaite l'ajouter plus tard).
+- [ ] **Recettes / idées de soupers (#6)** selon les rabais de la semaine (optionnel).
 
 ---
 
 ## 4. Pièges connus
-1. **`node:sqlite` (Node 22+)** : Utilisé en local / fallback sans compilation native. Sur Vercel sans Supabase, la DB bascule dans `/tmp/circulaireqc.db` (éphémère entre cold starts — d'où l'intérêt de brancher Supabase!).
-2. **React 19 ESLint (`react-hooks/set-state-in-effect`)** : Ne jamais appeler `setState` de façon synchrone dans un `useEffect`.
+1. **`node:sqlite` (Node 22+)** : Utilisé en local / fallback sans compilation native. Sur Vercel sans Supabase, la DB bascule dans `/tmp/circulaireqc.db`.
+2. **React 19 ESLint (`react-hooks/set-state-in-effect`)** : Ne jamais appeler `setState` de façon synchrone dans un `useEffect`. Pour les lectures cache client, lire `getClientCache()` pendant le rendu et incrémenter un compteur `tick` uniquement dans le `.then()` asynchrone.
 3. **Flipp `/flipp/items/{id}`** : Le champ prix s'appelle `current_price` (et non `price`). Géré via `it.current_price ?? it.price` dans `flipp.ts`.
-4. **URLs HTTP Wishabi** : Toujours normaliser via `normalizeHttpsUrl()`.
-5. **Supabase `42501 permission denied for table`** : Sur les projets Supabase récents, les tables créées via SQL Editor nécessitent des `GRANT ALL ON TABLE ... TO service_role` + `GRANT USAGE, SELECT ON ALL SEQUENCES ... TO service_role` explicites (inclus dans `supabase/schema.sql`).
+4. **Tuiles Wishabi (`FlyerViewer.tsx`)** : Le système de coordonnées des tuiles `https://f.wishabi.net/<path><zoom>_<col>_<row>.jpg` est **OpenLayers TMS bottom-up** (`row = 0` en bas du circulaire à `y = -height`, `row = maxRow` en haut). Formule vérifiée au pixel : `tileY = (flyer.height / res) - (r + 1) * 256 - pageTopPx`.
+5. **URLs HTTP Wishabi** : Toujours normaliser via `normalizeHttpsUrl()`.
+6. **Supabase `42501 permission denied for table`** : Sur les projets Supabase récents, les tables créées via SQL Editor nécessitent des `GRANT ALL ON TABLE ... TO service_role` + `GRANT USAGE, SELECT ON ALL SEQUENCES ... TO service_role` explicites (inclus dans `supabase/schema.sql`).
+7. **Faux positifs d'historique de prix** : Ne jamais faire de `ILIKE '%mot%'` sur un seul mot générique (`poulet`, `lait`, `boeuf`) — cela mélange des bouillons à `2,59 $`, du frais à la livre et des boîtes 4 kg à `59,99 $`. Toujours exiger 2+ tokens + scoring de marque + clôture ONS (`0.48×`–`2.15×`), et calculer `min/median/max` uniquement sur les correspondances exactes.
 
 ---
 
@@ -132,7 +145,15 @@ circulaireQC/
 - Vedettes auto-collectées (`/api/deals`), enrichissement `/api/item/[id]`, drag-pan + zoom, synchro QR code, packs de démarrage, Cron GitHub Actions. Commit `47cbfda`.
 
 ### 2026-11-29 — Antigravity (Session 3 — V2 Complète + Supabase)
-- **Demandes utilisateur** : Implémenter les fonctionnalités 1, 2, 3, 4, 5, 7, 8, 9, 10 (focus **Halal**) + **Supabase** + accès au lien du site.
-- **Réalisations** :
-  - Ajout du backend dual-mode **Supabase PostgreSQL + fallback SQLite** (`src/lib/storage.ts`, `supabase/schema.sql`, `.env.example`, `@supabase/supabase-js`) et compatibilité Vercel `/tmp`.
-  - Implémentation complète de `PlannerView` + `/api/planner` (#1, #2, #3, #4, #10-Halal), `BarcodeScannerModal` + `/api/barcode/[code]` (#7), `BudgetView` (#8), polling familial temps réel (#9), détecteur de Réduflation (#5), calculateur fidélité QC (#4) et filtres Halal/Aliments du Québec (#10) partout dans l'interface.
+- Implémentation des fonctionnalités #1, #2, #3, #4, #5, #7, #8, #9, #10 (Halal) + Supabase PostgreSQL (`src/lib/storage.ts`, `supabase/schema.sql`, `/api/health`) et mise en ligne vérifiée sur `https://circulaire-qc.vercel.app/`. Commits jusqu'à `74af4c1`.
+
+### 2026-11-29 — Antigravity (Session 4 — V2.1 Refonte Visuelle, Cache 0 ms, Multi-Listes & Précision Stats)
+- **Demandes utilisateur (avec captures réelles)** :
+  1. Remplacer les couvertures floues de l'accueil par des logos HD par compagnie + sélecteur multi-circulaires expliquant les différences.
+  2. Corriger complètement l'affichage coupé/chevauché de la visionneuse circulaire.
+  3. Agrandir massivement les photos produits dans Comparer (photo principale, titre bas-gauche, prix bas-droite).
+  4. Supprimer les rechargements répétés lors du changement de période (`30 jours` ↔ `3 mois` ↔ `6 mois` ↔ `1 an`) et de navigation.
+  5. Offrir un contrôle complet multi-listes illimitées (nom, couleur, masquer, supprimer, déplacer).
+  6. Corriger les statistiques aberrantes (`2,59 $` / `59,99 $` sur ailes Flamingo), passer en fiche **Produit-First** comparant tous les magasins (du moins cher au plus cher) et ajouter plusieurs styles d'affichage configurables dans les paramètres.
+- **Fichiers créés / modifiés** : `src/lib/client-cache.ts`, `src/lib/types.ts`, `src/lib/db.ts`, `src/lib/storage.ts`, `src/lib/analytics.ts`, `src/app/api/profile/route.ts`, `src/components/FlyerGrid.tsx`, `src/components/FlyerViewer.tsx`, `src/components/CompareView.tsx`, `src/components/TopDealsStrip.tsx`, `src/components/FavoritesView.tsx`, `src/components/ShoppingListView.tsx`, `src/components/PriceChart.tsx`, `src/components/ProductModal.tsx`, `src/components/SyncModal.tsx`, `src/components/AppShell.tsx`, `PASSATION.md`.
+

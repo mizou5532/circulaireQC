@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import QRCode from "qrcode";
 import {
+  BarChart3,
   Check,
   Cloud,
   Copy,
@@ -16,12 +17,14 @@ import {
   Smartphone,
   X,
 } from "lucide-react";
+import type { AnalyticsViewStyle } from "@/lib/types";
 
 interface SyncModalProps {
   open: boolean;
   syncCode: string;
   postalCode: string;
   priceMatchStore: string;
+  analyticsViewStyle: AnalyticsViewStyle;
   dbStats: {
     totalSnapshots: number;
     distinctMerchants: number;
@@ -34,6 +37,7 @@ interface SyncModalProps {
   onClose: () => void;
   onChangePostalCode: (postalCode: string) => void;
   onChangePriceMatchStore: (store: string) => void;
+  onChangeAnalyticsViewStyle: (style: AnalyticsViewStyle) => void;
   onLinkSyncCode: (code: string) => Promise<{ ok: boolean; message: string }>;
   onRunBatchSync: () => Promise<{
     ok: boolean;
@@ -52,17 +56,45 @@ const QC_PRESETS = [
   { label: "Saguenay", code: "G7H5A9" },
 ];
 
+const ANALYTICS_STYLES: Array<{
+  id: AnalyticsViewStyle;
+  title: string;
+  badge: string;
+  desc: string;
+}> = [
+  {
+    id: "essentiel",
+    title: "Essentiel",
+    badge: "Note /10",
+    desc: "Ultra-simple style Glouton : note sur 10, jauge de prix et verdict instantané.",
+  },
+  {
+    id: "courbe",
+    title: "Courbe classique",
+    badge: "Équilibré",
+    desc: "Graphique lissé, score /100, plus bas, médiane et prix régulier.",
+  },
+  {
+    id: "expert",
+    title: "Expert Keepa",
+    badge: "Détaillé",
+    desc: "Courbe en escalier, tableau des relevés vérifiés et filtre anti-aberrations.",
+  },
+];
+
 export function SyncModal({
   open,
   syncCode,
   postalCode,
   priceMatchStore,
+  analyticsViewStyle,
   dbStats,
   familySyncEnabled,
   onToggleFamilySync,
   onClose,
   onChangePostalCode,
   onChangePriceMatchStore,
+  onChangeAnalyticsViewStyle,
   onLinkSyncCode,
   onRunBatchSync,
 }: SyncModalProps) {
@@ -300,6 +332,54 @@ export function SyncModal({
                   {store}
                 </button>
               ))}
+            </div>
+          </div>
+
+          {/* Analytics Display Style Selector */}
+          <div className="qc-card p-4 space-y-2.5">
+            <div className="flex items-center gap-2 font-extrabold text-sm text-[#181C1A]">
+              <BarChart3 className="h-4 w-4 text-[#114B3C]" />
+              Style d&apos;affichage des statistiques et de l&apos;historique
+            </div>
+            <p className="text-xs text-[#535C57]">
+              Choisis ton format préféré dans les fiches produits (modifiable en 1 clic à tout moment).
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              {ANALYTICS_STYLES.map((opt) => {
+                const selected = analyticsViewStyle === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => onChangeAnalyticsViewStyle(opt.id)}
+                    className={`rounded-xl border p-3 text-left transition cursor-pointer ${
+                      selected
+                        ? "border-[#114B3C] bg-[#F3FAF7] ring-1 ring-[#114B3C]/20"
+                        : "border-[#E5DFD3] bg-white hover:bg-[#FAF8F4]"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span
+                        className={`text-xs font-extrabold ${
+                          selected ? "text-[#114B3C]" : "text-[#181C1A]"
+                        }`}
+                      >
+                        {opt.title}
+                      </span>
+                      <span
+                        className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                          selected
+                            ? "bg-[#114B3C] text-white"
+                            : "bg-[#EFEAE0] text-[#535C57]"
+                        }`}
+                      >
+                        {opt.badge}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-[11px] leading-snug text-[#535C57]">{opt.desc}</p>
+                  </button>
+                );
+              })}
             </div>
           </div>
 

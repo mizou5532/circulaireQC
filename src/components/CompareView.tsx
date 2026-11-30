@@ -5,6 +5,8 @@ import {
   Award,
   BarChart3,
   Check,
+  LayoutGrid,
+  List,
   Loader2,
   Plus,
   Scale,
@@ -12,6 +14,7 @@ import {
   ShieldCheck,
   Store,
 } from "lucide-react";
+import { getClientCache, setClientCache } from "@/lib/client-cache";
 import { formatCAD } from "@/lib/pricing";
 import type { DietaryTag, FlyerItem, LoyaltyProgram } from "@/lib/types";
 
@@ -59,23 +62,24 @@ export function CompareView({
 }: CompareViewProps) {
   const [input, setInput] = useState(initialQuery || "Beurre");
   const [activeQuery, setActiveQuery] = useState(initialQuery || "Beurre");
-  const searchKey = `${activeQuery.trim()}:${postalCode}`;
-  const [searchState, setSearchState] = useState<{ key: string; items: FlyerItem[] }>({
-    key: "",
-    items: [],
-  });
+  const searchKey = `search:${activeQuery.trim().toLowerCase()}:${postalCode}`;
+  const [cacheTick, setCacheTick] = useState(0);
   const [sortBy, setSortBy] = useState<"price" | "unit" | "discount">("price");
   const [storeFilter, setStoreFilter] = useState<string>("Tous");
   const [dietaryFilter, setDietaryFilter] = useState<DietaryTag | "all">("all");
+  const [layoutMode, setLayoutMode] = useState<"cards" | "rows">("cards");
 
-  const items = useMemo(
-    () => (searchState.key === searchKey ? searchState.items : []),
-    [searchState, searchKey]
-  );
-  const loading = Boolean(activeQuery.trim() && searchState.key !== searchKey);
+  const cachedItems = useMemo(() => {
+    void cacheTick;
+    return getClientCache<FlyerItem[]>(searchKey);
+  }, [searchKey, cacheTick]);
+
+  const items = useMemo(() => cachedItems ?? [], [cachedItems]);
+  const loading = Boolean(activeQuery.trim() && cachedItems === undefined);
 
   useEffect(() => {
     if (!activeQuery.trim()) return;
+    if (getClientCache<FlyerItem[]>(searchKey) !== undefined) return;
     let cancelled = false;
 
     fetch(
@@ -86,12 +90,16 @@ export function CompareView({
       .then((r) => r.json())
       .then((data: { items?: FlyerItem[] }) => {
         if (!cancelled) {
-          setSearchState({ key: searchKey, items: data.items ?? [] });
+          setClientCache(searchKey, data.items ?? []);
+          setCacheTick((t) => t + 1);
           setStoreFilter("Tous");
         }
       })
       .catch(() => {
-        if (!cancelled) setSearchState({ key: searchKey, items: [] });
+        if (!cancelled) {
+          setClientCache(searchKey, [], 60 * 1000);
+          setCacheTick((t) => t + 1);
+        }
       });
 
     return () => {
@@ -141,9 +149,9 @@ export function CompareView({
             Comparateur multi-magasins & Prix au 100 g / lb
           </h1>
           <p className="text-xs sm:text-sm text-[#535C57] mt-1">
-            Compare instantanément toutes les bannières du Québec autour de{" "}
+            Compare visuellement toutes les bannières du Québec autour de{" "}
             <span className="font-mono font-bold text-[#114B3C]">{postalCode}</span>. Clique sur
-            n&apos;importe quel article pour voir son graphique historique.
+            n&apos;importe quel produit pour ouvrir ses statistiques et son graphique historique.
           </p>
         </div>
 
@@ -213,7 +221,7 @@ export function CompareView({
           ))}
         </div>
 
-        {/* Sort & Store Filters */}
+        {/* Sort, Store Filter & Visual Layout Toggle */}
         {items.length > 0 && (
           <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-[#EFEAE0]">
             <div className="flex flex-wrap items-center gap-1.5">
@@ -251,43 +259,236 @@ export function CompareView({
                 <option value="unit">Trier : Prix au 100g / lb</option>
                 <option value="discount">Trier : Plus gros rabais %</option>
               </select>
+
+              <div className="inline-flex rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setLayoutMode("cards")}
+                  className={`rounded-lg p-1.5 transition cursor-pointer ${
+                    layoutMode === "cards"
+                      ? "bg-[#114B3C] text-white"
+                      : "text-[#535C57] hover:text-[#181C1A]"
+                  }`}
+                  title="Vue grandes images"
+                >
+                  <LayoutGrid className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLayoutMode("rows")}
+                  className={`rounded-lg p-1.5 transition cursor-pointer ${
+                    layoutMode === "rows"
+                      ? "bg-[#114B3C] text-white"
+                      : "text-[#535C57] hover:text-[#181C1A]"
+                  }`}
+                  title="Vue liste compacte"
+                >
+                  <List className="h-3.5 w-3.5" />
+                </button>
+              </div>
             </div>
           </div>
         )}
       </div>
 
-      {/* Results List */}
+      {/* Results Display */}
       {loading ? (
-        <div className="qc-card p-12 flex flex-col items-center justify-center gap-3 text-[#535C57]">
+        <div className="qc-card p-12 flex flex-col items-center justify-center gap-3 text-[#535C57] bg-white">
           <Loader2 className="h-6 w-6 animate-spin text-[#114B3C]" />
           <p className="text-sm font-medium">
             Comparaison de « {activeQuery} » dans les circulaires du Québec…
           </p>
         </div>
       ) : sortedItems.length === 0 ? (
-        <div className="qc-card p-12 text-center text-sm text-[#535C57]">
+        <div className="qc-card p-12 text-center text-sm text-[#535C57] bg-white">
           Aucun article trouvé pour « <strong>{activeQuery}</strong> » avec ce filtre cette semaine.
         </div>
+      ) : layoutMode === "cards" ? (
+        /* LARGE-IMAGE VISUAL CARD GRID (Primary view!) */
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {sortedItems.map((it, idx) => {
+            const added = isInList(it.id);
+            const isBest = idx === 0 && it.price !== null;
+            const canPriceMatch = it.merchant.toLowerCase() !== priceMatchStore.toLowerCase();
+            const hasActiveLoyalty =
+              it.loyaltyInfo && loyaltyCards.includes(it.loyaltyInfo.program);
+
+            return (
+              <article
+                key={`${it.flyerId}-${it.id}`}
+                onClick={() => onSelectItem(it)}
+                className={`qc-card qc-card-interactive group flex flex-col overflow-hidden cursor-pointer bg-white ${
+                  isBest ? "ring-2 ring-[#114B3C]" : ""
+                }`}
+              >
+                {/* HERO LARGE PRODUCT IMAGE STAGE */}
+                <div className="relative flex h-52 sm:h-56 w-full items-center justify-center bg-white border-b border-[#EFEAE0] p-4">
+                  {it.cutoutImageUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={it.cutoutImageUrl}
+                      alt={it.name}
+                      loading="lazy"
+                      className="max-h-full max-w-full object-contain transition duration-300 group-hover:scale-105"
+                    />
+                  ) : (
+                    <div className="flex flex-col items-center gap-1.5 text-[#7F8782]">
+                      <Store className="h-8 w-8 opacity-40" />
+                      <span className="text-xs">Image indisponible</span>
+                    </div>
+                  )}
+
+                  {/* Top-left: Store badge + #1 winner */}
+                  <div className="absolute top-2.5 left-2.5 flex items-center gap-1.5">
+                    {isBest && (
+                      <span className="rounded-full bg-[#114B3C] px-2.5 py-0.5 text-[11px] font-extrabold text-white shadow-sm">
+                        #1 Meilleur prix
+                      </span>
+                    )}
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-white/95 border border-[#E5DFD3] px-2.5 py-0.5 text-xs font-extrabold text-[#181C1A] shadow-xs backdrop-blur-xs">
+                      {it.merchantLogo && (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={it.merchantLogo}
+                          alt=""
+                          className="h-4 w-4 rounded-xs object-contain"
+                        />
+                      )}
+                      {it.merchant}
+                    </span>
+                  </div>
+
+                  {/* Top-right: Discount & Dietary badges */}
+                  <div className="absolute top-2.5 right-2.5 flex flex-col items-end gap-1">
+                    {it.discountPercent && it.discountPercent >= 10 && (
+                      <span className="rounded-lg bg-[#D94E28] px-2 py-0.5 text-xs font-extrabold text-white shadow-xs">
+                        -{it.discountPercent}%
+                      </span>
+                    )}
+                    {(it.dietaryTags ?? []).includes("halal") && (
+                      <span className="rounded-lg bg-[#114B3C] px-2 py-0.5 text-[10px] font-extrabold text-white shadow-xs">
+                        Halal
+                      </span>
+                    )}
+                    {(it.dietaryTags ?? []).includes("quebec") && (
+                      <span className="rounded-lg bg-[#E6F2EE] border border-[#B6DDD0] px-2 py-0.5 text-[10px] font-bold text-[#114B3C]">
+                        Québec
+                      </span>
+                    )}
+                    {it.shrinkflation?.detected && (
+                      <span className="rounded-lg bg-[#FDF4E3] border border-[#ECD5A6] px-2 py-0.5 text-[10px] font-bold text-[#8F5D0B]">
+                        Format -{it.shrinkflation.shrinkPercent}%
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {/* BOTTOM DETAILS: Title bottom-left + Big Price bottom-right */}
+                <div className="p-4 flex flex-col flex-1 gap-3">
+                  <div className="flex items-start justify-between gap-3 flex-1">
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      <div className="text-[11px] font-semibold text-[#7F8782]">{it.aisle}</div>
+                      <h3 className="font-extrabold text-sm sm:text-base text-[#181C1A] line-clamp-2 leading-snug">
+                        {it.name}
+                      </h3>
+
+                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                        {it.unitInfo?.displayBadge && (
+                          <span className="inline-flex items-center gap-1 rounded-md bg-[#E6F2EE] px-2 py-0.5 font-mono text-[11px] font-bold text-[#114B3C]">
+                            <Scale className="h-3 w-3" />
+                            {it.unitInfo.displayBadge}
+                            {it.unitInfo.secondaryBadge ? ` · ${it.unitInfo.secondaryBadge}` : ""}
+                          </span>
+                        )}
+                        {hasActiveLoyalty && it.loyaltyInfo && (
+                          <span className="rounded-md bg-[#F3FAF7] border border-[#B6DDD0] px-2 py-0.5 font-mono text-[11px] font-bold text-[#114B3C]">
+                            Net {it.loyaltyInfo.programLabel} : {formatCAD(it.loyaltyInfo.netPrice)}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Big Price Bottom-Right */}
+                    <div className="text-right shrink-0">
+                      <div className="font-mono text-2xl font-black text-[#D94E28] tabular-nums leading-none">
+                        {it.priceDisplay}
+                      </div>
+                      {it.originalPrice && it.price && it.originalPrice > it.price && (
+                        <div className="mt-1 font-mono text-xs text-[#7F8782] line-through tabular-nums">
+                          {formatCAD(it.originalPrice)}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Clean Action Footer */}
+                  <div className="flex items-center gap-1.5 pt-2.5 border-t border-[#EFEAE0]">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onAddToList(it);
+                      }}
+                      className={`flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-extrabold transition cursor-pointer ${
+                        added
+                          ? "bg-[#E6F2EE] text-[#114B3C]"
+                          : "bg-[#114B3C] text-white hover:bg-[#0C392D]"
+                      }`}
+                    >
+                      {added ? <Check className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
+                      {added ? "Dans ma liste" : "Ajouter"}
+                    </button>
+
+                    {canPriceMatch && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onAddToList(it, { isPriceMatch: true });
+                        }}
+                        className="inline-flex items-center gap-1 rounded-xl border border-[#114B3C]/25 bg-[#F3FAF7] px-3 py-2 text-xs font-bold text-[#114B3C] hover:bg-[#114B3C] hover:text-white transition cursor-pointer"
+                        title={`Ajouter comme Imbattable chez ${priceMatchStore}`}
+                      >
+                        <ShieldCheck className="h-3.5 w-3.5" />
+                        Imbattable
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSelectItem(it);
+                      }}
+                      className="inline-flex items-center justify-center rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] p-2 text-[#535C57] hover:bg-[#EFEAE0] hover:text-[#181C1A] cursor-pointer"
+                      title="Voir historique & statistiques"
+                    >
+                      <BarChart3 className="h-4 w-4 text-[#114B3C]" />
+                    </button>
+                  </div>
+                </div>
+              </article>
+            );
+          })}
+        </div>
       ) : (
+        /* COMPACT LIST VIEW (still with enlarged 96px product images!) */
         <div className="space-y-2.5">
           {sortedItems.map((it, idx) => {
             const added = isInList(it.id);
             const isBest = idx === 0 && it.price !== null;
-            const canPriceMatch =
-              it.merchant.toLowerCase() !== priceMatchStore.toLowerCase();
-            const hasActiveLoyalty =
-              it.loyaltyInfo && loyaltyCards.includes(it.loyaltyInfo.program);
+            const canPriceMatch = it.merchant.toLowerCase() !== priceMatchStore.toLowerCase();
 
             return (
               <div
                 key={`${it.flyerId}-${it.id}`}
                 onClick={() => onSelectItem(it)}
-                className={`qc-card qc-card-interactive p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center gap-3.5 cursor-pointer ${
-                  isBest ? "ring-1 ring-[#114B3C]/35 bg-[#FBFDFC]" : ""
+                className={`qc-card qc-card-interactive p-3.5 flex flex-col sm:flex-row sm:items-center gap-4 cursor-pointer bg-white ${
+                  isBest ? "ring-1 ring-[#114B3C]/40" : ""
                 }`}
               >
-                <div className="flex items-center gap-3.5 flex-1 min-w-0">
-                  <div className="relative h-16 w-16 shrink-0 rounded-xl bg-[#FAF8F4] border border-[#EFEAE0] p-1.5 flex items-center justify-center">
+                <div className="flex items-center gap-4 flex-1 min-w-0">
+                  <div className="relative h-24 w-24 shrink-0 rounded-xl bg-white border border-[#EFEAE0] p-2 flex items-center justify-center">
                     {it.cutoutImageUrl ? (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img
@@ -297,17 +498,17 @@ export function CompareView({
                         className="max-h-full max-w-full object-contain"
                       />
                     ) : (
-                      <Store className="h-5 w-5 text-[#7F8782]" />
+                      <Store className="h-6 w-6 text-[#7F8782]" />
                     )}
                     {isBest && (
-                      <span className="absolute -top-2 -left-2 rounded-full bg-[#114B3C] px-2 py-0.5 text-[10px] font-extrabold text-white shadow-xs">
+                      <span className="absolute -top-2 -left-2 rounded-full bg-[#114B3C] px-2 py-0.5 text-[10px] font-extrabold text-white">
                         #1
                       </span>
                     )}
                   </div>
 
                   <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-1.5 mb-0.5">
+                    <div className="flex flex-wrap items-center gap-1.5 mb-1">
                       <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#114B3C]">
                         {it.merchantLogo && (
                           // eslint-disable-next-line @next/next/no-img-element
@@ -325,16 +526,6 @@ export function CompareView({
                           Halal
                         </span>
                       )}
-                      {(it.dietaryTags ?? []).includes("quebec") && (
-                        <span className="rounded bg-[#E6F2EE] px-1.5 py-0.5 text-[10px] font-bold text-[#114B3C]">
-                          Québec
-                        </span>
-                      )}
-                      {it.shrinkflation?.detected && (
-                        <span className="rounded bg-[#FDF4E3] px-1.5 py-0.5 text-[10px] font-bold text-[#8F5D0B]">
-                          Format -{it.shrinkflation.shrinkPercent}%
-                        </span>
-                      )}
                       {it.discountPercent && it.discountPercent >= 10 && (
                         <span className="rounded bg-[#FCECE7] px-1.5 py-0.5 text-[10px] font-bold text-[#D94E28]">
                           -{it.discountPercent}%
@@ -346,53 +537,21 @@ export function CompareView({
                       {it.name}
                     </h3>
 
-                    <div className="mt-1 flex flex-wrap items-center gap-2">
-                      {it.unitInfo?.displayBadge && (
-                        <span className="inline-flex items-center gap-1 rounded-md bg-[#E6F2EE] px-2 py-0.5 font-mono text-[11px] font-bold text-[#114B3C]">
-                          <Scale className="h-3 w-3" />
-                          {it.unitInfo.displayBadge}
-                          {it.unitInfo.secondaryBadge ? ` · ${it.unitInfo.secondaryBadge}` : ""}
-                        </span>
-                      )}
-                      {hasActiveLoyalty && it.loyaltyInfo && (
-                        <span className="rounded-md bg-[#F3FAF7] border border-[#B6DDD0] px-2 py-0.5 font-mono text-[11px] font-bold text-[#114B3C]">
-                          Net {it.loyaltyInfo.programLabel} : {formatCAD(it.loyaltyInfo.netPrice)}
-                        </span>
-                      )}
-                      {it.saleStory && (
-                        <span className="text-xs text-[#535C57]">{it.saleStory}</span>
-                      )}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Price + Actions */}
-                <div className="flex sm:flex-col items-center sm:items-end justify-between gap-2 pt-2 sm:pt-0 border-t sm:border-t-0 border-[#EFEAE0] shrink-0">
-                  <div className="text-left sm:text-right">
-                    <div className="font-mono text-xl font-extrabold text-[#D94E28] tabular-nums">
-                      {it.priceDisplay}
-                    </div>
-                    {it.originalPrice && it.price && it.originalPrice > it.price && (
-                      <div className="font-mono text-xs text-[#7F8782] line-through tabular-nums">
-                        {formatCAD(it.originalPrice)}
+                    {it.unitInfo?.displayBadge && (
+                      <div className="mt-1 inline-flex items-center gap-1 rounded-md bg-[#E6F2EE] px-2 py-0.5 font-mono text-[11px] font-bold text-[#114B3C]">
+                        <Scale className="h-3 w-3" />
+                        {it.unitInfo.displayBadge}
+                        {it.unitInfo.secondaryBadge ? ` · ${it.unitInfo.secondaryBadge}` : ""}
                       </div>
                     )}
                   </div>
+                </div>
 
+                <div className="flex sm:flex-col items-center sm:items-end justify-between gap-2 shrink-0">
+                  <div className="font-mono text-2xl font-black text-[#D94E28] tabular-nums">
+                    {it.priceDisplay}
+                  </div>
                   <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onSelectItem(it);
-                      }}
-                      className="inline-flex items-center gap-1 rounded-lg border border-[#E5DFD3] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#535C57] hover:bg-[#F7F5F0] hover:text-[#181C1A] cursor-pointer"
-                      title="Voir l'historique de prix et l'indice Vraie Aubaine"
-                    >
-                      <BarChart3 className="h-3.5 w-3.5 text-[#114B3C]" />
-                      Stats
-                    </button>
-
                     {canPriceMatch && (
                       <button
                         type="button"
@@ -400,28 +559,22 @@ export function CompareView({
                           e.stopPropagation();
                           onAddToList(it, { isPriceMatch: true });
                         }}
-                        className="inline-flex items-center gap-1 rounded-lg border border-[#114B3C]/25 bg-[#E6F2EE] px-2.5 py-1.5 text-xs font-bold text-[#114B3C] hover:bg-[#114B3C] hover:text-white transition cursor-pointer"
-                        title={`Ajouter à la liste comme Imbattable chez ${priceMatchStore}`}
+                        className="rounded-lg border border-[#114B3C]/25 bg-[#E6F2EE] px-2.5 py-1.5 text-xs font-bold text-[#114B3C] cursor-pointer"
                       >
-                        <ShieldCheck className="h-3.5 w-3.5" />
-                        <span className="hidden md:inline">Imbattable</span>
+                        Imbattable
                       </button>
                     )}
-
                     <button
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
                         onAddToList(it);
                       }}
-                      className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
-                        added
-                          ? "bg-[#E6F2EE] text-[#114B3C]"
-                          : "bg-[#114B3C] text-white hover:bg-[#0C392D]"
+                      className={`rounded-lg px-3 py-1.5 text-xs font-bold cursor-pointer ${
+                        added ? "bg-[#E6F2EE] text-[#114B3C]" : "bg-[#114B3C] text-white"
                       }`}
                     >
-                      {added ? <Check className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
-                      {added ? "Ajouté" : "Liste"}
+                      {added ? "Ajouté ✓" : "+ Liste"}
                     </button>
                   </div>
                 </div>

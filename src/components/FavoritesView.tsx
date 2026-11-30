@@ -11,6 +11,7 @@ import {
   Store,
   Trash2,
 } from "lucide-react";
+import { getClientCache, setClientCache } from "@/lib/client-cache";
 import { formatCAD } from "@/lib/pricing";
 import type { FavoriteMerchant, FavoriteProduct, FlyerItem, FlyerSummary } from "@/lib/types";
 
@@ -45,25 +46,32 @@ export function FavoritesView({
 }: FavoritesViewProps) {
   const [newQuery, setNewQuery] = useState("");
   const [newTarget, setNewTarget] = useState("");
-  const favSignature = `${postalCode}:${favoriteProducts.map((f) => f.id).join(",")}`;
-  const [matchState, setMatchState] = useState<{
-    sig: string;
-    matches: Record<string, FlyerItem[]>;
-  }>({ sig: "", matches: {} });
+  const favSignature = `favs:${postalCode}:${favoriteProducts.map((f) => f.id).join(",")}`;
+  const [cacheTick, setCacheTick] = useState(0);
 
-  const matchesByFavId = favoriteProducts.length
-    ? matchState.sig === favSignature
-      ? matchState.matches
-      : {}
+  void cacheTick;
+  const cachedMatches = favoriteProducts.length
+    ? getClientCache<Record<string, FlyerItem[]>>(favSignature)
     : {};
-  const checking = favoriteProducts.length > 0 && matchState.sig !== favSignature;
+  const matchesByFavId = cachedMatches ?? {};
+  const checking = favoriteProducts.length > 0 && cachedMatches === undefined;
 
   useEffect(() => {
     if (!favoriteProducts.length) return;
+    if (getClientCache<Record<string, FlyerItem[]>>(favSignature) !== undefined) return;
     let cancelled = false;
 
     Promise.all(
       favoriteProducts.map(async (fav) => {
+        const searchKey = `search:${fav.query.trim().toLowerCase()}:${postalCode}`;
+        const existing = getClientCache<FlyerItem[]>(searchKey);
+        if (existing) {
+          const sorted = existing
+            .filter((i) => i.price !== null)
+            .sort((a, b) => (a.price ?? 999) - (b.price ?? 999))
+            .slice(0, 3);
+          return [fav.id, sorted] as const;
+        }
         try {
           const r = await fetch(
             `/api/search?q=${encodeURIComponent(fav.query)}&postalCode=${encodeURIComponent(
@@ -71,7 +79,9 @@ export function FavoritesView({
             )}`
           );
           const data = (await r.json()) as { items?: FlyerItem[] };
-          const sorted = (data.items ?? [])
+          const all = data.items ?? [];
+          setClientCache(searchKey, all);
+          const sorted = all
             .filter((i) => i.price !== null)
             .sort((a, b) => (a.price ?? 999) - (b.price ?? 999))
             .slice(0, 3);
@@ -82,7 +92,8 @@ export function FavoritesView({
       })
     ).then((entries) => {
       if (!cancelled) {
-        setMatchState({ sig: favSignature, matches: Object.fromEntries(entries) });
+        setClientCache(favSignature, Object.fromEntries(entries));
+        setCacheTick((t) => t + 1);
       }
     });
 

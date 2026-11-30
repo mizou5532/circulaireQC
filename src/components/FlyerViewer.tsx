@@ -18,6 +18,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
+import { getClientCache, setClientCache } from "@/lib/client-cache";
 import { formatCAD } from "@/lib/pricing";
 import type { FlyerDetailResponse, FlyerItem, FlyerSummary, GroceryAisle } from "@/lib/types";
 
@@ -56,18 +57,27 @@ export function FlyerViewer({
   }>({ active: false, moved: false, startX: 0, startY: 0, scrollLeft: 0, scrollTop: 0 });
   const [isPanning, setIsPanning] = useState(false);
 
-  const fetchKey = `${flyer.id}:${postalCode}`;
-  const [fetchState, setFetchState] = useState<{
-    key: string;
-    detail: FlyerDetailResponse | null;
-    error: string | null;
-  }>({ key: "", detail: null, error: null });
+  const fetchKey = `flyer_detail:${flyer.id}:${postalCode}`;
+  const [cacheTick, setCacheTick] = useState(0);
+  const [errorState, setErrorState] = useState<{ key: string; msg: string | null }>({
+    key: "",
+    msg: null,
+  });
 
-  const detail = fetchState.key === fetchKey ? fetchState.detail : null;
-  const error = fetchState.key === fetchKey ? fetchState.error : null;
-  const loading = fetchState.key !== fetchKey;
+  void cacheTick;
+  const cachedDetail = getClientCache<FlyerDetailResponse>(fetchKey) ?? null;
+  const detail = cachedDetail;
+  const error = errorState.key === fetchKey ? errorState.msg : null;
+  const loading = !detail && !error;
 
-  const [viewMode, setViewMode] = useState<"visual" | "grid">("visual");
+  const [viewMode, setViewMode] = useState<"visual" | "grid">(() =>
+    cachedDetail &&
+    (!cachedDetail.flyer.path ||
+      !cachedDetail.pages.length ||
+      !cachedDetail.flyer.resolutions.length)
+      ? "grid"
+      : "visual"
+  );
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [currentPageIdx, setCurrentPageIdx] = useState(0);
   const [zoom, setZoom] = useState(1);
@@ -80,6 +90,7 @@ export function FlyerViewer({
   const [sortBy, setSortBy] = useState<"page" | "price_asc" | "discount" | "unit">("page");
 
   useEffect(() => {
+    if (getClientCache<FlyerDetailResponse>(fetchKey)) return;
     let cancelled = false;
 
     fetch(`/api/flyers/${flyer.id}?postalCode=${encodeURIComponent(postalCode)}`)
@@ -89,7 +100,8 @@ export function FlyerViewer({
       })
       .then((data: FlyerDetailResponse) => {
         if (!cancelled) {
-          setFetchState({ key: fetchKey, detail: data, error: null });
+          setClientCache(fetchKey, data);
+          setCacheTick((t) => t + 1);
           if (!data.flyer.path || !data.pages.length || !data.flyer.resolutions.length) {
             setViewMode("grid");
           }
@@ -97,10 +109,9 @@ export function FlyerViewer({
       })
       .catch(() => {
         if (!cancelled) {
-          setFetchState({
+          setErrorState({
             key: fetchKey,
-            detail: null,
-            error: "Impossible de charger ce circulaire pour le moment.",
+            msg: "Impossible de charger ce circulaire pour le moment.",
           });
         }
       });
@@ -139,6 +150,13 @@ export function FlyerViewer({
   const pages = useMemo(() => detail?.pages ?? [], [detail]);
   const activePage = pages[currentPageIdx] ?? null;
 
+  // Scroll viewport back to top when switching pages
+  useEffect(() => {
+    if (viewportRef.current) {
+      viewportRef.current.scrollTo({ top: 0, left: 0, behavior: "instant" as ScrollBehavior });
+    }
+  }, [currentPageIdx]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
@@ -158,17 +176,28 @@ export function FlyerViewer({
     return () => window.removeEventListener("keydown", onKey);
   }, [pages.length, toggleFullscreen]);
 
-  // Compute crisp tile grid for active page
+  /**
+   * Exact Wishabi TMS (bottom-up) tile geometry verified pixel-for-pixel against Maxi/IGA/Walmart flyers:
+   * - Flyer world coords: x in [0, width], y in [-height, 0] (0 is top, -height is bottom)
+   * - Tile (col = c, row = r) originates at the BOTTOM-LEFT of the flyer (y = -height),
+   *   so in top-down scaled pixels (0 = top, scaledH = height / res = bottom):
+   *     tileX = c * 256 - pageLeftPx
+   *     tileY = (scaledH - (r + 1) * 256) - pageTopPx
+   */
   const visualCanvas = useMemo(() => {
     if (!detail || !activePage || !detail.flyer.path || !detail.flyer.resolutions.length) {
       return null;
     }
     const resolutions = detail.flyer.resolutions;
-    // Choose a sharp resolution index (prefer ~2.3x or ~1.5x depending on zoom)
-    let zoomIdx = Math.max(0, resolutions.length - 3);
-    if (zoom >= 1.35) zoomIdx = Math.max(0, resolutions.length - 2);
-    if (zoom >= 1.8) zoomIdx = resolutions.length - 1;
-    const res = resolutions[zoomIdx] || 2.33;
+    // Choose a razor-sharp resolution level (higher zoomIdx = lower divisor = higher resolution)
+    let zoomIdx = Math.max(0, resolutions.length - 2); // crisp HD by default (~1.55x)
+    if (zoom <= 0.85) zoomIdx = Math.max(0, resolutions.length - 3);
+    if (zoom >= 1.5) zoomIdx = resolutions.length - 1; // native 1.0 full-res
+    const res = resolutions[zoomIdx] || 1.55;
+
+    const scaledH = detail.flyer.height / res;
+    const maxRow = Math.ceil(scaledH / TILE_SIZE) - 1;
+    const maxCol = Math.ceil(detail.flyer.width / res / TILE_SIZE) - 1;
 
     const pageLeftPx = activePage.left / res;
     const pageRightPx = activePage.right / res;
@@ -179,9 +208,11 @@ export function FlyerViewer({
     const pageH = Math.max(100, pageBottomPx - pageTopPx);
 
     const startCol = Math.max(0, Math.floor(pageLeftPx / TILE_SIZE));
-    const endCol = Math.floor((pageRightPx - 1) / TILE_SIZE);
-    const startRow = Math.max(0, Math.floor(pageTopPx / TILE_SIZE));
-    const endRow = Math.floor((pageBottomPx - 1) / TILE_SIZE);
+    const endCol = Math.min(maxCol, Math.floor((pageRightPx - 0.5) / TILE_SIZE));
+
+    // Bottom-up row range covering [pageTopPx, pageBottomPx]
+    const startRow = Math.max(0, Math.floor((scaledH - pageBottomPx) / TILE_SIZE));
+    const endRow = Math.min(maxRow, Math.floor((scaledH - pageTopPx - 0.5) / TILE_SIZE));
 
     const pathClean = detail.flyer.path.replace(/^\/+/, "").replace(/\/?$/, "/");
     const tiles: Array<{ key: string; url: string; x: number; y: number }> = [];
@@ -191,7 +222,7 @@ export function FlyerViewer({
           key: `${zoomIdx}_${c}_${r}`,
           url: `https://f.wishabi.net/${pathClean}${zoomIdx}_${c}_${r}.jpg`,
           x: c * TILE_SIZE - pageLeftPx,
-          y: r * TILE_SIZE - pageTopPx,
+          y: scaledH - (r + 1) * TILE_SIZE - pageTopPx,
         });
       }
     }
@@ -201,8 +232,8 @@ export function FlyerViewer({
       return cx >= activePage.left && cx <= activePage.right;
     });
 
-    // Base display width fitted comfortably to desktop screen, multiplied by zoom
-    const baseDisplayW = 760;
+    // Clean display width fitted comfortably to desktop or fullscreen
+    const baseDisplayW = isFullscreen ? 940 : 780;
     const scaleFactor = (baseDisplayW / pageW) * zoom;
 
     return {
@@ -217,7 +248,7 @@ export function FlyerViewer({
       tiles,
       pageItems,
     };
-  }, [detail, activePage, zoom]);
+  }, [detail, activePage, zoom, isFullscreen]);
 
   const availableAisles = useMemo(() => {
     if (!detail) return [];
@@ -231,7 +262,9 @@ export function FlyerViewer({
     const list = detail.items.filter((it) => {
       if (aisleFilter !== "Tous" && it.aisle !== aisleFilter) return false;
       if (q) {
-        const hay = `${it.name} ${it.brand ?? ""} ${it.description ?? ""} ${it.saleStory ?? ""}`.toLowerCase();
+        const hay = `${it.name} ${it.brand ?? ""} ${it.description ?? ""} ${
+          it.saleStory ?? ""
+        }`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -260,7 +293,9 @@ export function FlyerViewer({
     <div
       ref={containerRef}
       className={`flex flex-col bg-[#F7F5F0] ${
-        isFullscreen ? "fixed inset-0 z-50 h-screen w-screen" : "min-h-[75vh] rounded-2xl border border-[#E5DFD3] overflow-hidden"
+        isFullscreen
+          ? "fixed inset-0 z-50 h-screen w-screen"
+          : "min-h-[78vh] rounded-2xl border border-[#E5DFD3] overflow-hidden"
       }`}
     >
       {/* Viewer Top Toolbar */}
@@ -271,7 +306,7 @@ export function FlyerViewer({
             className="inline-flex items-center gap-1.5 rounded-xl border border-[#E5DFD3] bg-[#F7F5F0] px-2.5 py-1.5 text-xs font-bold text-[#181C1A] hover:bg-[#EFEAE0] cursor-pointer"
           >
             <ArrowLeft className="h-4 w-4" />
-            <span className="hidden sm:inline">Circulaires</span>
+            <span className="hidden sm:inline">Bannières</span>
           </button>
 
           {flyer.merchantLogo && (
@@ -295,7 +330,9 @@ export function FlyerViewer({
                     ? "text-[#D94E28] bg-[#FCECE7]"
                     : "text-[#7F8782] hover:bg-[#EFEAE0]"
                 }`}
-                title={isFavoriteMerchant ? "Retirer des magasins favoris" : "Ajouter aux magasins favoris"}
+                title={
+                  isFavoriteMerchant ? "Retirer des magasins favoris" : "Ajouter aux magasins favoris"
+                }
               >
                 <Heart className={`h-4 w-4 ${isFavoriteMerchant ? "fill-current" : ""}`} />
               </button>
@@ -308,7 +345,6 @@ export function FlyerViewer({
 
         {/* Mode toggle + Zoom + Fullscreen */}
         <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-          {/* Visual / Grid switcher */}
           <div className="inline-flex rounded-xl bg-[#F7F5F0] p-0.5 border border-[#E5DFD3]">
             <button
               onClick={() => setViewMode("visual")}
@@ -405,7 +441,7 @@ export function FlyerViewer({
             onClick={onClose}
             className="mt-4 rounded-xl bg-[#114B3C] px-4 py-2 text-xs font-bold text-white cursor-pointer"
           >
-            Retour aux circulaires
+            Retour aux bannières
           </button>
         </div>
       ) : viewMode === "visual" && visualCanvas ? (
@@ -416,20 +452,20 @@ export function FlyerViewer({
               <button
                 onClick={() => setCurrentPageIdx((p) => Math.max(0, p - 1))}
                 disabled={currentPageIdx === 0}
-                className="inline-flex items-center gap-1 rounded-lg border border-[#E5DFD3] bg-white px-2.5 py-1 text-xs font-bold text-[#181C1A] disabled:opacity-40 hover:bg-[#EFEAE0] cursor-pointer"
+                className="inline-flex items-center gap-1 rounded-lg border border-[#E5DFD3] bg-white px-2.5 py-1.5 text-xs font-bold text-[#181C1A] disabled:opacity-40 hover:bg-[#EFEAE0] cursor-pointer shrink-0"
               >
                 <ChevronLeft className="h-4 w-4" />
-                Précédente
+                <span className="hidden sm:inline">Précédente</span>
               </button>
 
-              <div className="flex items-center gap-1 overflow-x-auto max-w-md sm:max-w-2xl py-0.5">
+              <div className="flex items-center gap-1 overflow-x-auto py-0.5 min-w-0">
                 {pages.map((p, idx) => (
                   <button
                     key={p.id}
                     onClick={() => setCurrentPageIdx(idx)}
                     className={`shrink-0 rounded-lg px-2.5 py-1 text-xs font-bold transition cursor-pointer ${
                       idx === currentPageIdx
-                        ? "bg-[#114B3C] text-white"
+                        ? "bg-[#114B3C] text-white shadow-xs"
                         : "bg-white border border-[#E5DFD3] text-[#535C57] hover:bg-[#EFEAE0]"
                     }`}
                   >
@@ -441,15 +477,15 @@ export function FlyerViewer({
               <button
                 onClick={() => setCurrentPageIdx((p) => Math.min(pages.length - 1, p + 1))}
                 disabled={currentPageIdx >= pages.length - 1}
-                className="inline-flex items-center gap-1 rounded-lg border border-[#E5DFD3] bg-white px-2.5 py-1 text-xs font-bold text-[#181C1A] disabled:opacity-40 hover:bg-[#EFEAE0] cursor-pointer"
+                className="inline-flex items-center gap-1 rounded-lg border border-[#E5DFD3] bg-white px-2.5 py-1.5 text-xs font-bold text-[#181C1A] disabled:opacity-40 hover:bg-[#EFEAE0] cursor-pointer shrink-0"
               >
-                Suivante
+                <span className="hidden sm:inline">Suivante</span>
                 <ChevronRight className="h-4 w-4" />
               </button>
             </div>
           )}
 
-          {/* Interactive tiled flyer canvas */}
+          {/* Interactive TMS-aligned tiled flyer canvas */}
           <div
             ref={viewportRef}
             onWheel={(e) => {
@@ -498,18 +534,18 @@ export function FlyerViewer({
               panStateRef.current.active = false;
               setIsPanning(false);
             }}
-            className={`flex-1 overflow-auto bg-[#252A27] p-3 sm:p-6 flex justify-center items-start ${
+            className={`flex-1 overflow-auto bg-[#202421] p-3 sm:p-6 flex justify-center items-start ${
               isPanning ? "cursor-grabbing select-none" : "cursor-grab"
             }`}
           >
             <div
-              className="relative bg-white shadow-2xl rounded-md overflow-hidden shrink-0"
+              className="relative bg-white shadow-2xl rounded-lg overflow-hidden shrink-0"
               style={{
                 width: `${visualCanvas.displayW}px`,
                 height: `${visualCanvas.displayH}px`,
               }}
             >
-              {/* Rendered high-res Wishabi tiles */}
+              {/* Rendered high-res Wishabi TMS tiles */}
               <div
                 style={{
                   position: "absolute",
@@ -518,6 +554,7 @@ export function FlyerViewer({
                   transform: `scale(${visualCanvas.scaleFactor})`,
                   width: `${visualCanvas.pageW}px`,
                   height: `${visualCanvas.pageH}px`,
+                  overflow: "hidden",
                 }}
               >
                 {visualCanvas.tiles.map((tile) => (
@@ -526,28 +563,29 @@ export function FlyerViewer({
                     key={tile.key}
                     src={tile.url}
                     alt=""
-                    loading="lazy"
+                    loading="eager"
                     draggable={false}
                     style={{
                       position: "absolute",
                       left: `${tile.x}px`,
                       top: `${tile.y}px`,
-                      width: `${TILE_SIZE}px`,
-                      height: `${TILE_SIZE}px`,
+                      width: `${TILE_SIZE + 0.6}px`,
+                      height: `${TILE_SIZE + 0.6}px`,
                       maxWidth: "none",
                       userSelect: "none",
+                      display: "block",
                     }}
                   />
                 ))}
 
-                {/* Interactive product hotspots */}
+                {/* Interactive product hotspots aligned pixel-for-pixel */}
                 {showHotspots &&
                   visualCanvas.pageItems.map((it) => {
                     const leftPx = it.left / visualCanvas.res - visualCanvas.pageLeftPx;
                     const topPx = -it.top / visualCanvas.res - visualCanvas.pageTopPx;
                     const wPx = (it.right - it.left) / visualCanvas.res;
                     const hPx = (it.top - it.bottom) / visualCanvas.res;
-                    if (wPx < 12 || hPx < 12) return null;
+                    if (wPx < 14 || hPx < 14) return null;
 
                     const hovered = hoveredItemId === it.id;
                     const added = isInList(it.id);
@@ -579,12 +617,12 @@ export function FlyerViewer({
                           width: `${wPx}px`,
                           height: `${hPx}px`,
                         }}
-                        className={`group cursor-pointer transition-colors duration-150 ${
+                        className={`cursor-pointer transition-all duration-150 rounded-xs ${
                           added
-                            ? "border-2 border-[#114B3C] bg-[#114B3C]/15"
+                            ? "ring-2 ring-[#114B3C] bg-[#114B3C]/12"
                             : hovered
-                              ? "border-2 border-[#D94E28] bg-[#D94E28]/12"
-                              : "border border-transparent hover:border-[#D94E28] hover:bg-[#D94E28]/10"
+                              ? "ring-2 ring-[#D94E28] bg-[#D94E28]/10 shadow-sm"
+                              : "hover:ring-2 hover:ring-[#D94E28]"
                         }`}
                         title={`${it.name} — ${it.priceDisplay} (cliquer pour stats & comparateur)`}
                       >
@@ -599,7 +637,7 @@ export function FlyerViewer({
                               transform: `scale(${1 / visualCanvas.scaleFactor})`,
                               transformOrigin: "top right",
                             }}
-                            className={`absolute top-1 right-1 inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] font-bold shadow-md cursor-pointer ${
+                            className={`absolute top-1.5 right-1.5 inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-extrabold shadow-lg cursor-pointer whitespace-nowrap ${
                               added
                                 ? "bg-[#114B3C] text-white"
                                 : "bg-[#D94E28] text-white hover:bg-[#114B3C]"
@@ -619,17 +657,17 @@ export function FlyerViewer({
           {/* Helpful hint bar at bottom of visual canvas */}
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E5DFD3] bg-white px-4 py-2 text-xs text-[#535C57]">
             <span>
-              <strong>Astuce :</strong> clique directement sur n&apos;importe quel produit du
-              circulaire pour voir son <strong>historique de prix</strong> et les{" "}
-              <strong>autres magasins</strong>.
+              <strong>Page {activePage?.page ?? 1} / {pages.length}</strong> ·{" "}
+              {visualCanvas.pageItems.length} produits cliquables — clique sur un produit pour voir
+              son <strong>historique de prix</strong> et les <strong>autres magasins</strong>.
             </span>
             <span className="hidden sm:inline font-mono text-[11px] text-[#7F8782]">
-              Raccourcis : ← → pages · +/- zoom · F plein écran
+              Glisser pour déplacer · ← → pages · Ctrl+Molette zoom · F plein écran
             </span>
           </div>
         </div>
       ) : (
-        /* Grid & Prices Mode */
+        /* Grid & Prices Mode — Large Product Images! */
         <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
           <div className="flex flex-wrap items-center gap-2.5">
             <div className="relative flex-1 min-w-[200px]">
@@ -670,66 +708,68 @@ export function FlyerViewer({
             </select>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
             {filteredGridItems.map((it) => {
               const added = isInList(it.id);
               return (
                 <div
                   key={it.id}
                   onClick={() => onSelectItem(it)}
-                  className="qc-card qc-card-interactive flex flex-col p-3 cursor-pointer"
+                  className="qc-card qc-card-interactive flex flex-col overflow-hidden cursor-pointer bg-white"
                 >
-                  <div className="relative flex h-28 items-center justify-center rounded-lg bg-[#FAF8F4] p-2 mb-2.5">
+                  <div className="relative flex h-44 items-center justify-center bg-white border-b border-[#EFEAE0] p-4">
                     {it.cutoutImageUrl ? (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img
                         src={it.cutoutImageUrl}
                         alt={it.name}
                         loading="lazy"
-                        className="max-h-full max-w-full object-contain"
+                        className="max-h-full max-w-full object-contain transition duration-200 hover:scale-105"
                       />
                     ) : (
-                      <span className="text-[11px] text-[#7F8782]">Sans image</span>
+                      <span className="text-xs text-[#7F8782]">Aperçu indisponible</span>
                     )}
                     {it.discountPercent && it.discountPercent >= 10 && (
-                      <span className="absolute top-1.5 left-1.5 rounded-md bg-[#D94E28] px-1.5 py-0.5 text-[10px] font-extrabold text-white">
+                      <span className="absolute top-2.5 right-2.5 rounded-lg bg-[#D94E28] px-2 py-0.5 text-xs font-extrabold text-white shadow-xs">
                         -{it.discountPercent}%
                       </span>
                     )}
                   </div>
 
-                  <div className="text-[11px] text-[#7F8782] mb-0.5">{it.aisle}</div>
-                  <h3 className="text-xs sm:text-sm font-bold text-[#181C1A] line-clamp-2 leading-snug mb-2">
-                    {it.name}
-                  </h3>
-
-                  <div className="mt-auto flex items-end justify-between gap-2 pt-1">
-                    <div>
-                      <div className="font-mono text-base font-extrabold text-[#D94E28] tabular-nums">
-                        {it.priceDisplay}
+                  <div className="p-3.5 flex flex-col flex-1 gap-2">
+                    <div className="text-[11px] font-medium text-[#7F8782]">{it.aisle}</div>
+                    <div className="flex items-end justify-between gap-3 flex-1">
+                      <div className="min-w-0 flex-1">
+                        <h3 className="text-sm font-bold text-[#181C1A] line-clamp-2 leading-snug">
+                          {it.name}
+                        </h3>
+                        {it.unitInfo?.displayBadge && (
+                          <div className="mt-1 font-mono text-[11px] font-semibold text-[#114B3C]">
+                            {it.unitInfo.displayBadge}
+                          </div>
+                        )}
                       </div>
-                      {it.unitInfo?.displayBadge && (
-                        <div className="font-mono text-[10px] font-semibold text-[#114B3C]">
-                          {it.unitInfo.displayBadge}
+                      <div className="text-right shrink-0">
+                        <div className="font-mono text-xl font-black text-[#D94E28] tabular-nums">
+                          {it.priceDisplay}
                         </div>
-                      )}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onAddToList(it);
+                          }}
+                          className={`mt-1.5 inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-bold transition cursor-pointer ${
+                            added
+                              ? "bg-[#E6F2EE] text-[#114B3C]"
+                              : "bg-[#114B3C] text-white hover:bg-[#0C392D]"
+                          }`}
+                        >
+                          {added ? <Check className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
+                          {added ? "Ajouté" : "Liste"}
+                        </button>
+                      </div>
                     </div>
-
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onAddToList(it);
-                      }}
-                      className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition cursor-pointer ${
-                        added
-                          ? "bg-[#E6F2EE] text-[#114B3C]"
-                          : "bg-[#114B3C] text-white hover:bg-[#0C392D]"
-                      }`}
-                      title={added ? "Déjà dans ma liste" : "Ajouter à ma liste"}
-                    >
-                      {added ? <Check className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
-                    </button>
                   </div>
                 </div>
               );
