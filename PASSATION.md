@@ -47,6 +47,7 @@
 ```text
 circulaireQC/
 ├── PASSATION.md                       # CE FICHIER — source de vérité multi-IA
+├── QA_PLAN_V35.md                     # ★ PLAN QA V3.5 : Audit complet Bureau + Mobile (30 nov. 2026), causes racines vérifiées & plan en 7 lots
 ├── ROADMAP_V3.md                      # Cahier des charges V3 complet (#1–#11 ✅)
 ├── AGENTS.md / CLAUDE.md              # Directives agents pointant vers PASSATION.md
 ├── README.md                          # Guide démarrage + déploiement Vercel/Supabase
@@ -193,11 +194,19 @@ circulaireQC/
     - Onglet **`🤖 Connexion IA (MCP)`** dans `SettingsModal.tsx` (raccourci dans `Plus ▾` bureau & mobile) : activation 1 clic + flush immédiat Supabase, copie JSON MCP / commande `claude mcp add` / OpenAPI / Prompt universel, et bouton **« Tester la connexion IA »** en direct.
   - [x] **Validation complète** : 85/85 tests unitaires (`npm test`, 23 suites), 0 erreur/warning ESLint, build Next.js 16 OK, tests E2E live MCP/REST/sécurité et tests E2E Chrome headless (`0` exception JS, pavé tactile + UI Connexion IA vérifiés).
 
-### 📋 Pistes d'amélioration ultérieures (V3.5 / V4 — pour une prochaine IA si souhaité)
+### 🟡 En cours / Planifié (V3.5 — Plan QA complet en attente d'accord utilisateur)
+- [ ] **Plan complet documenté dans [`QA_PLAN_V35.md`](./QA_PLAN_V35.md)** suite au compte rendu QA exhaustif Bureau (Critique `#1`–`#6`, Majeur `#7`–`#18`, Moyen/Mineur `#19`–`#22`) + Mobile (`A1`–`A13`, `B14`–`B25`).
+- [ ] **Lot 1 (P0)** : Crash scanneur « Nutella 725g » (`BarcodeScannerModal.tsx` + `/api/barcode/[code]` + `error.tsx`), bug `$/lb` vs `/kg` facteur `2,2×` (`pricing.ts`), tri comparateur multi-unités + tri note `/10`, filtre anti-faux-appariements & non-food (`product-matcher.ts`, `search-taxonomy.ts`).
+- [ ] **Lot 2 (P0)** : Fiabilité Planificateur (anti-faux-appariements + unités explicites + signe positif) & harmonisation des scores (`analytics.ts` vs grille vs Podium `PromosView`).
+- [ ] **Lot 3 (P1)** : Déduplication (Maxi, Shoppers/Pharmaprix, double Costco Favoris, `SplitFlyerView`), refonte rayons `classifyAisle` (dont `œ → oe` pour `Œufs`, non-food prioritaire, suppression « Avec os » sur beurre), prix unitaires multipacks bière & exclusion `$/100ml` non-food.
+- [ ] **Lot 4 (P1)** : Articles sans prix (« Voir circulaire »), cohérence compteurs/signe économies (`+4,02 $` vert)/Budget multi-listes, bascule Halal ON/OFF + reset + alertes pertinentes + fallback vignettes.
+- [ ] **Lot 5 (P1)** : Lecteur circulaire responsive bureau (`ResizeObserver`) + préchargement P+1 + recherche mobile (`A1`), Imbattable non autoréférentiel, StatCan fenêtre/cycle honnête/Ritz vs Triscuit, navigation mobile `Favoris` + renommage `Panier → Tournée`, `TopDealsStrip` & `SplitFlyerView` alimentaires, gestionnaire listes de magasins dans `FavoritesView`.
+- [ ] **Lot 6 (P1/P2)** : Espace insécable `\u00A0$` (`formatCAD`), traduction titres Flipp anglais, collures JSX, confirmations destructrices, statut synchro honnête sur profil neuf, `aria-label` & renommage « Expert (Escalier) ».
+- [ ] **Lot 7 (Validation)** : Rejeu E2E complet Chrome Bureau & Mobile + déploiement production.
+
+### 📋 Pistes d'amélioration ultérieures (V4)
 - [ ] **Nettoyage SQL ponctuel dans Supabase** : exécuter le `DELETE` mentionné en §3.4 pour purger définitivement les anciennes lignes Costco `$5` antérieures à V3.3 (déjà filtrées côté code, mais plus propre en base).
 - [ ] **Mise à jour des poids enrichis dans Supabase** : dans `storage.ts` (`recordPriceSnapshotsStore`), envisager un `upsert` mettant à jour `per_100g` / `per_100ml` / `unit_badge` lorsqu'une ligne existante avait `unit_badge IS NULL` et vient d'être enrichie via `/flipp/items/{id}`.
-- [ ] **Élargir encore `product-matcher.ts` et `statcan-qc.ts`** : ajouter d'autres familles fréquentes (céréales, craquelins, boissons gazeuses, charcuteries, riz, légumineuses en conserve, essuie-tout, couches) et mapper les ~55 séries restantes du tableau StatCan `18-10-0245-01`.
-- [ ] **Comparaison au `$/100g` directement dans les cartes `CompareView`** : ajouter un tri par défaut intelligent quand une recherche mélange différents formats (comme dans `ProductModal`).
 - [ ] **V4** : Notifications Web Push VAPID (alertes prix cibles), Supabase Realtime WebSockets, recettes / garde-manger.
 
 ---
@@ -207,12 +216,12 @@ circulaireQC/
 2. **React 19 ESLint (`react-hooks/set-state-in-effect` & `react-hooks/refs`)** : Ne jamais appeler `setState` de façon synchrone dans un `useEffect`, ni écrire dans un `.current` de ref pendant le rendu (mettre à jour les refs comme `canvasDimsRef` dans un `useEffect` ou un gestionnaire d'événement).
 3. **Flipp `/flipp/items/{id}`** : Le champ prix s'appelle `current_price` (et non `price`), et le lien direct marchand s'appelle `ttm_url`. L'endpoint `/items/search` omet `description` (où sont les poids `454 g`, `1,36 L`) — toujours utiliser `enrichFlyerItemsWithDetails()` pour les comparaisons et aubaines.
 4. **Tuiles Wishabi & Pavé tactile MacBook (`FlyerPageCanvas.tsx` / `flyer-gestures.ts`)** : OpenLayers TMS bottom-up. **Ne jamais imbriquer deux CSS `scale()` sous `willChange: "transform"`** : calculer `displayW`/`displayH` aux pixels réels (`res = 1.0`) + `translate3d()` pour le pan. **Ne jamais zoomer sur `wheel` sans `ctrlKey`/`metaKey`** : le glissement à 2 doigts sur MacBook envoie `wheel` avec `ctrlKey: false`, tandis que le pincement envoie `ctrlKey: true` (Chrome/Firefox/Edge) ou `gesturestart`/`gesturechange` (macOS Safari). Toujours conserver `overscroll-none` pour éviter le retour arrière navigateur en glissant à l'horizontale.
-5. **Modaux en mode plein écran** : Toujours utiliser `createPortal(..., document.fullscreenElement ?? document.body)` dans `ProductModal`, `PriceMatchSheet`, `LoyaltyWalletModal` et `SettingsModal`.
+5. **Modaux en mode plein écran** : Toujours utiliser `createPortal(..., document.fullscreenElement ?? document.body)` dans `ProductModal`, `PriceMatchSheet`, `LoyaltyWalletModal`, `SettingsModal` et `BarcodeScannerModal`.
 6. **URLs HTTP Wishabi** : Toujours normaliser via `normalizeHttpsUrl()`.
 7. **Supabase `42501 permission denied`** : Nécessite `GRANT ALL ON TABLE ... TO service_role` + `GRANT USAGE, SELECT ON ALL SEQUENCES ... TO service_role` (`supabase/schema.sql`).
 8. **Faux positifs d'historique & comparables** : Toujours filtrer par `ProductFamily` + `prepForm` (`product-matcher.ts`) et clôture de prix/unitaire. Attention aux pièges linguistiques français :
    - `"lanières"` apparaît dans `"ESCALOPES OU LANIÈRES DE POITRINE DE POULET FRAIS"` (cru frais `/lb` ≠ lanières panées surgelées !).
-   - `"beurre"` apparaît dans `"LAIT DE BEURRE"` (babeurre liquide en litres ≠ beurre laitier !), `"beurre à l'ail"`, `"beurre d'arachide"`, `"croissants au beurre"`.
+   - `"beurre"` apparaît dans `"LAIT DE BEURRE"` (babeurre liquide en litres ≠ beurre laitier !), `"beurre à l'ail"`, `"beurre d'arachide"`, `"croissants au beurre"`, cosmétiques (`Revlon beurre à lèvres`, `beurre de karité`), instruments (`Gibson Les Paul crème au beurre`).
    - `"sélection"` apparaît dans `"variétés sélectionnées"` (ne pas confondre avec la marque maison Metro/Super C `Selection` !).
 9. **Logos de bannières flous Flipp** : Toujours passer par `resolveHighResBannerLogo(merchantName, fallbackUrl)` (`src/lib/search-taxonomy.ts`) relié aux **20 vrais logos officiels** dans `public/icons/logos/`.
 10. **Costco Québec (`src/lib/costco.ts`)** : IDs circulaires `>= 990000000`, IDs articles `880000000..989999999`. **Toujours utiliser `parseCostcoCaption()`** : si aucun prix de vente n'existe hors parenthèses / hors mentions `INSTANT SAVINGS` / `OFF`, c'est un article **vendu au poids avec rabais par paquet** (`price = null`, `isRebateOnly = true`, JAMAIS `price = savingsAmount`).
@@ -225,6 +234,11 @@ circulaireQC/
 17. **Séparation client/serveur pour les clés IA** : `src/lib/ai-key.ts` utilise uniquement Web Crypto (`globalThis.crypto.getRandomValues`) et peut être importé dans les Client Components (`SettingsModal.tsx`), tandis que `src/lib/ai-auth.ts` utilise `node:crypto.timingSafeEqual` + `storage.ts` et reste strictement serveur.
 18. **Ne jamais exposer `aiAccess.apiKey` dans les sorties outils IA** : `sanitizeProfileForAiOutput()` masque toujours la clé secrète ; de plus, les outils IA en lecture seule ne doivent pas muter `updatedAt` afin de ne pas déclencher inutilement le rafraîchissement 6 s de `AppShell.tsx`.
 19. **Flush immédiat sur modification `aiAccess`** : Dans `AppShell.tsx`, `onUpdateAiAccess` annule le timer debounce de 600 ms et envoie immédiatement `PUT /api/profile` afin que le bouton *« Tester la connexion IA »* ou un collage immédiat dans Claude/ChatGPT trouve la clé à jour dans Supabase sans délai.
+20. **Pièges découverts par l'audit QA du 30 nov. 2026 (à corriger en V3.5 — voir `QA_PLAN_V35.md`)** :
+    - `pricing.ts` (`parseNormalizedUnit`) : Flipp envoie `postPriceText = "LB"` sans `/`, ce qui faisait rater la branche `/lb` et tomber sur `/kg` dans `description` (erreur facteur `2,20462×`).
+    - `pricing.ts` (`classifyAisle`) : normalisait NFD sans `œ → oe` (classait `Œufs` en `Autres`) et testait `Fruits & légumes` avant `Pharmacie & maison` / `Garde-manger`.
+    - `BarcodeScannerModal.tsx` : accédait à `result.offers.length` même quand `/api/barcode/[code]` renvoyait une erreur `{ error }` sans champ `offers`.
+    - `formatCAD` utilisait un espace sécable (`" "`) au lieu de `"\u00A0"`, coupant `4,77` et `$` sur 2 lignes en mobile.
 
 ---
 
@@ -269,13 +283,10 @@ circulaireQC/
 - **Lot C (`6528cb0`)** : Correctif babeurre, audit Chrome headless, `PASSATION.md` exhaustive.
 
 ### 2026-11-30 — Antigravity (Session 12 — V3.4 Navigation Pavé Tactile MacBook (Pinch-Only Zoom) & Plateforme Complète de Connexion IA MCP / OpenAPI)
-- **Pavé tactile MacBook & Tactile (`src/lib/flyer-gestures.ts`, `src/components/FlyerPageCanvas.tsx`, `src/components/FlyerViewer.tsx`)** :
-  - Zoom uniquement sur pincement (`ctrlKey`/`metaKey` sur Chrome/Firefox/Edge + `gesturestart`/`gesturechange`/`gestureend` natif macOS Safari + pincement 2 doigts tactile) ; glissement à 2 doigts sur pavé tactile déplace le circulaire sans jamais zoomer, avec `overscroll-none` (évite le retour arrière MacBook) et `clampPanOffset` sans jamais casser le rendu Ultra-HD sans flou (`res = 1.0`, zéro CSS `scale()`).
-- **Connexion complète pour Intelligences Artificielles** :
-  - `src/lib/types.ts`, `src/lib/storage.ts`, `src/lib/db.ts`, `src/app/api/profile/route.ts` : ajout de `AiAccessConfig` persisté dans `extras_json` (zéro migration SQL).
-  - `src/lib/ai-key.ts` & `src/lib/ai-auth.ts` : clés `cqc_<SYNC>_<32hex>` O(1), comparaison `timingSafeEqual`, permissions granulaires `enabled` / `allowWrite`, support `Authorization: Bearer`, `X-API-Key` et `?apiKey=`.
-  - `src/lib/ai-tools.ts` : **24 outils natifs** couvrant profil/préférences, circulaires/recherche `$/100g`/StatCan/planificateur/code-barres, CRUD complet multi-listes d'épicerie + `bulk_add_to_shopping_list` avec recherche automatique des meilleurs spéciaux QC, favoris magasins/produits/listes personnalisées de magasins, essentiels, budget et portefeuille fidélité + 4 ressources MCP + générateurs OpenAPI 3.1 et `/llms.txt`.
-  - Endpoints : `/api/mcp` (MCP Streamable HTTP JSON-RPC 2.0), `/api/ai/execute`, `/api/ai/tools/[name]`, `/api/ai/openapi.json`, `/llms.txt`.
-  - UI : nouvel onglet **`🤖 Connexion IA (MCP)`** dans `src/components/SettingsModal.tsx` + accès rapide dans `Plus ▾` bureau et mobile (`src/components/AppShell.tsx`) avec flush Cloud immédiat, snippets copiables 1 clic (MCP JSON, Claude Code CLI, OpenAPI/ChatGPT, Prompt universel) et bouton de test MCP en direct.
-- **Tests & Vérifications** : 3 nouvelles suites (`flyer-gestures.test.ts`, `ai-auth.test.ts`, `ai-tools.test.ts`) → **85/85 tests unitaires** réussis, 0 erreur ESLint, build Next.js 16 OK, tests live MCP/REST/sécurité + tests Chrome headless (gestes pavé tactile + UI Connexion IA, 0 exception JS).
+- Pavé tactile MacBook pinch-only zoom + Safari `GestureEvent` + pan 2 doigts + `overscroll-none` (`flyer-gestures.ts`, `FlyerPageCanvas.tsx`, `FlyerViewer.tsx`).
+- Plateforme Connexion IA complète : `/api/mcp` (MCP Streamable HTTP), `/api/ai/execute`, `/api/ai/tools/[name]`, `/api/ai/openapi.json`, `/llms.txt`, 24 outils (`ai-tools.ts`), auth `timingSafeEqual` (`ai-key.ts`, `ai-auth.ts`), onglet `🤖 Connexion IA (MCP)` dans `SettingsModal.tsx`. Commit `4cf737e`.
+
+### 2026-11-30 — Antigravity (Session 13 — Planification QA V3.5)
+- Intégration exhaustive du compte rendu QA Bureau (Critique `#1`–`#6`, Majeur `#7`–`#18`, Moyen/Mineur) + Mobile (`A1`–`A13`, `B14`–`B25`) dans **`QA_PLAN_V35.md`** avec diagnostic précis (fichier/ligne) de chaque cause racine dans le code source et plan d'exécution en **7 lots** en attente de validation utilisateur avant modification du code.
+
 
