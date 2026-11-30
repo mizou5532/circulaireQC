@@ -1,0 +1,579 @@
+"use client";
+
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { BarChart3, Check, Plus } from "lucide-react";
+import { formatCAD } from "@/lib/pricing";
+import { getFoodEmoji } from "@/lib/search-taxonomy";
+import type { FlyerDetailResponse, FlyerItem, FlyerPage } from "@/lib/types";
+
+export type VisualFilterMode = "all" | "deals8" | "halal";
+
+export interface FlyerPageCanvasHandle {
+  zoomBy: (delta: number) => void;
+  setZoom: (nextZoom: number) => void;
+  resetCamera: () => void;
+  centerOnItem: (item: FlyerItem) => void;
+}
+
+interface FlyerPageCanvasProps {
+  detail: FlyerDetailResponse;
+  activePage: FlyerPage;
+  baseFitW: number;
+  baseFitH: number;
+  backgroundStyle: React.CSSProperties;
+  isFullscreen?: boolean;
+  showHotspots: boolean;
+  quickCircleMode: boolean;
+  visualFilter: VisualFilterMode;
+  itemScores: Map<number, number>;
+  matchedItemIds?: Set<number>;
+  focusedMatchItemId?: number | null;
+  isInList: (flyerItemId: number) => boolean;
+  onSelectItem: (item: FlyerItem) => void;
+  onAddToList: (item: FlyerItem) => void;
+  onRemoveFromListByFlyerItemId?: (flyerItemId: number) => void;
+  onZoomChange?: (zoom: number, pan: { x: number; y: number }) => void;
+  onPageItemsCount?: (count: number) => void;
+  minHeightClass?: string;
+}
+
+const TILE_SIZE = 256;
+export const MIN_FLYER_ZOOM = 0.55;
+export const MAX_FLYER_ZOOM = 3.2;
+
+export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvasProps>(
+  function FlyerPageCanvas(
+    {
+      detail,
+      activePage,
+      baseFitW,
+      baseFitH,
+      backgroundStyle,
+      isFullscreen = false,
+      showHotspots,
+      quickCircleMode,
+      visualFilter,
+      itemScores,
+      matchedItemIds,
+      focusedMatchItemId,
+      isInList,
+      onSelectItem,
+      onAddToList,
+      onRemoveFromListByFlyerItemId,
+      onZoomChange,
+      minHeightClass = "min-h-[68vh]",
+    },
+    ref
+  ) {
+    const viewportRef = useRef<HTMLDivElement | null>(null);
+    const [zoom, setZoomState] = useState(1);
+    const [pan, setPanState] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+    const zoomRef = useRef<number>(1);
+    const panRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+    const [isPanning, setIsPanning] = useState(false);
+    const [hoveredItemId, setHoveredItemId] = useState<number | null>(null);
+    const [recentlyCircledId, setRecentlyCircledId] = useState<number | null>(null);
+
+    const dragRef = useRef<{
+      active: boolean;
+      moved: boolean;
+      startClientX: number;
+      startClientY: number;
+      startPanX: number;
+      startPanY: number;
+    }>({
+      active: false,
+      moved: false,
+      startClientX: 0,
+      startClientY: 0,
+      startPanX: 0,
+      startPanY: 0,
+    });
+
+    const emitCamera = useCallback(
+      (nextZ: number, nextP: { x: number; y: number }) => {
+        onZoomChange?.(nextZ, nextP);
+      },
+      [onZoomChange]
+    );
+
+    const resetCamera = useCallback(() => {
+      zoomRef.current = 1;
+      panRef.current = { x: 0, y: 0 };
+      setZoomState(1);
+      setPanState({ x: 0, y: 0 });
+      emitCamera(1, { x: 0, y: 0 });
+    }, [emitCamera]);
+
+    const updateZoomAnchored = useCallback(
+      (nextZoomRaw: number, clientX?: number, clientY?: number) => {
+        const prevZoom = zoomRef.current;
+        const nextZoom = Math.max(
+          MIN_FLYER_ZOOM,
+          Math.min(MAX_FLYER_ZOOM, Math.round(nextZoomRaw * 100) / 100)
+        );
+        if (nextZoom === prevZoom) return;
+
+        let nextPan = panRef.current;
+        const vp = viewportRef.current;
+        if (vp && clientX !== undefined && clientY !== undefined) {
+          const rect = vp.getBoundingClientRect();
+          const cx = clientX - (rect.left + rect.width / 2);
+          const cy = clientY - (rect.top + rect.height / 2);
+          const ratio = nextZoom / prevZoom;
+          nextPan = {
+            x: cx - (cx - panRef.current.x) * ratio,
+            y: cy - (cy - panRef.current.y) * ratio,
+          };
+          panRef.current = nextPan;
+          setPanState(nextPan);
+        }
+
+        zoomRef.current = nextZoom;
+        setZoomState(nextZoom);
+        emitCamera(nextZoom, nextPan);
+      },
+      [emitCamera]
+    );
+
+    /**
+     * ULTRA-HD ZERO-BLUR WISHABI TMS ENGINE:
+     * - ALWAYS uses maximum native resolution (res = 1.0, 2560px–4096px) from zoom >= 0.78!
+     * - Renders tiles & hotspots directly at real pixel dimensions (displayW × displayH) with ZERO nested CSS scale(),
+     *   preventing browser GPU compositor bitmap upscaling blur when zooming to 200%-300%!
+     */
+    const visualCanvas = useMemo(() => {
+      if (!detail.flyer.path || !detail.flyer.resolutions.length) {
+        return null;
+      }
+      const resolutions = detail.flyer.resolutions;
+      const zoomIdx =
+        zoom < 0.78 && resolutions.length >= 2
+          ? resolutions.length - 2
+          : resolutions.length - 1;
+      const res = resolutions[zoomIdx] || 1.0;
+
+      const scaledH = detail.flyer.height / res;
+      const maxRow = Math.ceil(scaledH / TILE_SIZE) - 1;
+      const maxCol = Math.ceil(detail.flyer.width / res / TILE_SIZE) - 1;
+
+      const pageLeftPx = activePage.left / res;
+      const pageRightPx = activePage.right / res;
+      const pageTopPx = -activePage.top / res;
+      const pageBottomPx = -activePage.bottom / res;
+
+      const pageW = Math.max(100, pageRightPx - pageLeftPx);
+      const pageH = Math.max(100, pageBottomPx - pageTopPx);
+
+      const startCol = Math.max(0, Math.floor(pageLeftPx / TILE_SIZE));
+      const endCol = Math.min(maxCol, Math.floor((pageRightPx - 0.5) / TILE_SIZE));
+      const startRow = Math.max(0, Math.floor((scaledH - pageBottomPx) / TILE_SIZE));
+      const endRow = Math.min(maxRow, Math.floor((scaledH - pageTopPx - 0.5) / TILE_SIZE));
+
+      const pathClean = detail.flyer.path.replace(/^\/+/, "").replace(/\/?$/, "/");
+      const tiles: Array<{ key: string; url: string; x: number; y: number }> = [];
+      for (let c = startCol; c <= endCol; c++) {
+        for (let r = startRow; r <= endRow; r++) {
+          tiles.push({
+            key: `${zoomIdx}_${c}_${r}`,
+            url: `https://f.wishabi.net/${pathClean}${zoomIdx}_${c}_${r}.jpg`,
+            x: c * TILE_SIZE - pageLeftPx,
+            y: scaledH - (r + 1) * TILE_SIZE - pageTopPx,
+          });
+        }
+      }
+
+      const pageItems = detail.items.filter((it) => {
+        const cx = (it.left + it.right) / 2;
+        return cx >= activePage.left && cx <= activePage.right;
+      });
+
+      const fitScale = Math.min(baseFitW / pageW, baseFitH / pageH);
+      const totalScale = fitScale * zoom;
+
+      return {
+        res,
+        pageLeftPx,
+        pageTopPx,
+        pageW,
+        pageH,
+        totalScale,
+        displayW: Math.round(pageW * totalScale),
+        displayH: Math.round(pageH * totalScale),
+        tiles,
+        pageItems,
+      };
+    }, [detail, activePage, zoom, baseFitW, baseFitH]);
+
+    const centerOnItem = useCallback(
+      (item: FlyerItem) => {
+        if (!visualCanvas || zoomRef.current <= 1.02) return;
+        const s = visualCanvas.totalScale;
+        const itemCenterX =
+          (((item.left + item.right) / 2) / visualCanvas.res - visualCanvas.pageLeftPx) * s;
+        const itemCenterY =
+          (-((item.top + item.bottom) / 2) / visualCanvas.res - visualCanvas.pageTopPx) * s;
+        const nextPan = {
+          x: Math.round(visualCanvas.displayW / 2 - itemCenterX),
+          y: Math.round(visualCanvas.displayH / 2 - itemCenterY),
+        };
+        panRef.current = nextPan;
+        setPanState(nextPan);
+        emitCamera(zoomRef.current, nextPan);
+      },
+      [visualCanvas, emitCamera]
+    );
+
+    useImperativeHandle(
+      ref,
+      () => ({
+        zoomBy: (delta: number) => updateZoomAnchored(zoomRef.current + delta),
+        setZoom: (nextZoom: number) => updateZoomAnchored(nextZoom),
+        resetCamera,
+        centerOnItem,
+      }),
+      [updateZoomAnchored, resetCamera, centerOnItem]
+    );
+
+    // Direct non-passive mouse-wheel zoom anchored around cursor (no Ctrl needed!)
+    useEffect(() => {
+      const vp = viewportRef.current;
+      if (!vp) return;
+
+      const handleWheel = (e: WheelEvent) => {
+        e.preventDefault();
+        const delta = -e.deltaY;
+        const factor = Math.exp(Math.max(-120, Math.min(120, delta)) * 0.0022);
+        updateZoomAnchored(zoomRef.current * factor, e.clientX, e.clientY);
+      };
+
+      vp.addEventListener("wheel", handleWheel, { passive: false });
+      return () => vp.removeEventListener("wheel", handleWheel);
+    }, [updateZoomAnchored]);
+
+    const handleToggleListForItem = useCallback(
+      (it: FlyerItem) => {
+        const already = isInList(it.id);
+        if (already && onRemoveFromListByFlyerItemId) {
+          onRemoveFromListByFlyerItemId(it.id);
+        } else {
+          onAddToList(it);
+        }
+        if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+          try {
+            navigator.vibrate(15);
+          } catch {
+            // ignore unsupported haptics
+          }
+        }
+        setRecentlyCircledId(it.id);
+        setTimeout(() => {
+          setRecentlyCircledId((curr) => (curr === it.id ? null : curr));
+        }, 550);
+      },
+      [isInList, onAddToList, onRemoveFromListByFlyerItemId]
+    );
+
+    if (!visualCanvas) return null;
+
+    const hasVisualFilter = visualFilter !== "all";
+    const hasSearchMatches = Boolean(matchedItemIds && matchedItemIds.size > 0);
+
+    return (
+      <div
+        ref={viewportRef}
+        style={backgroundStyle}
+        onMouseDown={(e) => {
+          if (e.button !== 0) return;
+          dragRef.current = {
+            active: true,
+            moved: false,
+            startClientX: e.clientX,
+            startClientY: e.clientY,
+            startPanX: panRef.current.x,
+            startPanY: panRef.current.y,
+          };
+        }}
+        onMouseMove={(e) => {
+          const d = dragRef.current;
+          if (!d.active) return;
+          const dx = e.clientX - d.startClientX;
+          const dy = e.clientY - d.startClientY;
+          if (Math.abs(dx) > 5 || Math.abs(dy) > 5) {
+            if (!d.moved) {
+              d.moved = true;
+              setIsPanning(true);
+            }
+            const nextPan = { x: d.startPanX + dx, y: d.startPanY + dy };
+            panRef.current = nextPan;
+            setPanState(nextPan);
+          }
+        }}
+        onMouseUp={() => {
+          dragRef.current.active = false;
+          setIsPanning(false);
+        }}
+        onMouseLeave={() => {
+          dragRef.current.active = false;
+          setIsPanning(false);
+        }}
+        onDoubleClick={(e) => {
+          if (zoomRef.current > 1.2) {
+            resetCamera();
+          } else {
+            updateZoomAnchored(1.85, e.clientX, e.clientY);
+          }
+        }}
+        className={`relative flex-1 overflow-hidden flex items-center justify-center select-none ${
+          isFullscreen ? "h-full w-full" : `${minHeightClass} p-3 sm:p-4`
+        } ${isPanning ? "cursor-grabbing" : quickCircleMode ? "cursor-crosshair" : "cursor-grab"}`}
+      >
+        {/* Pan-Only Transform Layer (NO scale() here -> native crisp Retina tile rendering!) */}
+        <div
+          style={{
+            transform: `translate3d(${pan.x}px, ${pan.y}px, 0)`,
+            width: `${visualCanvas.displayW}px`,
+            height: `${visualCanvas.displayH}px`,
+          }}
+          className="relative bg-white shadow-[0_24px_70px_rgba(0,0,0,0.55)] rounded-md overflow-hidden shrink-0"
+        >
+          {/* Rendered ULTRA-HD Native Wishabi TMS Tiles directly at true display pixels */}
+          {visualCanvas.tiles.map((tile) => (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              key={tile.key}
+              src={tile.url}
+              alt=""
+              loading="eager"
+              decoding="async"
+              draggable={false}
+              style={{
+                position: "absolute",
+                left: `${tile.x * visualCanvas.totalScale}px`,
+                top: `${tile.y * visualCanvas.totalScale}px`,
+                width: `${(TILE_SIZE + 0.9) * visualCanvas.totalScale}px`,
+                height: `${(TILE_SIZE + 0.9) * visualCanvas.totalScale}px`,
+                maxWidth: "none",
+                userSelect: "none",
+                display: "block",
+              }}
+            />
+          ))}
+
+          {/* Subtle dim veil when hovering or filtering for crisp visual contrast */}
+          {showHotspots &&
+            ((hoveredItemId !== null && !isPanning) || hasVisualFilter || hasSearchMatches) && (
+              <div
+                className={`pointer-events-none absolute inset-0 transition-opacity duration-200 ${
+                  hasVisualFilter || hasSearchMatches ? "bg-black/[0.16]" : "bg-black/[0.08]"
+                }`}
+              />
+            )}
+
+          {/* Premium Tactile Interactive Product Hotspots (Crisp Real Screen Pixels!) */}
+          {showHotspots &&
+            visualCanvas.pageItems.map((it) => {
+              const s = visualCanvas.totalScale;
+              const leftPx = (it.left / visualCanvas.res - visualCanvas.pageLeftPx) * s;
+              const topPx = (-it.top / visualCanvas.res - visualCanvas.pageTopPx) * s;
+              const wPx = ((it.right - it.left) / visualCanvas.res) * s;
+              const hPx = ((it.top - it.bottom) / visualCanvas.res) * s;
+              if (wPx < 18 || hPx < 18) return null;
+
+              const hovered = hoveredItemId === it.id && !isPanning;
+              const added = isInList(it.id);
+              const justCircled = recentlyCircledId === it.id;
+              const nearBottom = topPx + hPx > visualCanvas.displayH - 56;
+
+              const score10 = itemScores.get(it.id) ?? 5.5;
+              const isHalal = (it.dietaryTags ?? []).includes("halal");
+              const matchesDealFilter = visualFilter === "deals8" && score10 >= 8.0;
+              const matchesHalalFilter = visualFilter === "halal" && isHalal;
+              const matchesActiveVisualFilter = matchesDealFilter || matchesHalalFilter;
+
+              const isSearchMatch = Boolean(matchedItemIds?.has(it.id));
+              const isFocusedMatch = focusedMatchItemId === it.id;
+
+              const handlePrimaryClick = (e: React.MouseEvent | React.KeyboardEvent) => {
+                e.stopPropagation();
+                if (dragRef.current.moved) {
+                  dragRef.current.moved = false;
+                  return;
+                }
+                if (quickCircleMode) {
+                  handleToggleListForItem(it);
+                } else {
+                  onSelectItem(it);
+                }
+              };
+
+              let ringClasses = "hover:ring-2 hover:ring-white/90";
+              if (hovered) {
+                ringClasses = quickCircleMode
+                  ? "scale-[1.02] bg-[#114B3C]/12 ring-[3px] ring-[#114B3C] shadow-[0_0_0_5px_rgba(255,255,255,0.9),0_14px_34px_rgba(0,0,0,0.42)]"
+                  : "scale-[1.022] bg-white/[0.06] ring-[3px] ring-white shadow-[0_0_0_5px_rgba(17,75,60,0.85),0_14px_34px_rgba(0,0,0,0.42)]";
+              } else if (isFocusedMatch) {
+                ringClasses =
+                  "ring-[4px] ring-[#F59E0B] bg-[#FEF3C7]/25 shadow-[0_0_28px_rgba(245,158,11,0.85)] animate-pulse";
+              } else if (isSearchMatch) {
+                ringClasses =
+                  "ring-[3px] ring-[#F59E0B] bg-[#FEF3C7]/20 shadow-[0_0_18px_rgba(245,158,11,0.6)]";
+              } else if (added) {
+                ringClasses = justCircled
+                  ? "ring-[4px] ring-[#114B3C] bg-[#114B3C]/20 shadow-[0_0_22px_rgba(17,75,60,0.65)] scale-[1.03]"
+                  : "ring-[3px] ring-[#114B3C] bg-[#114B3C]/12 shadow-md";
+              } else if (matchesDealFilter) {
+                ringClasses =
+                  "ring-[3px] ring-[#F59E0B] bg-[#FFFBEB]/18 shadow-[0_0_20px_rgba(245,158,11,0.55)]";
+              } else if (matchesHalalFilter) {
+                ringClasses =
+                  "ring-[3px] ring-[#10B981] bg-[#ECFDF5]/18 shadow-[0_0_20px_rgba(16,185,129,0.55)]";
+              } else if (hasVisualFilter || hasSearchMatches) {
+                ringClasses = "opacity-40 hover:opacity-100 hover:ring-2 hover:ring-white/80";
+              }
+
+              return (
+                <div
+                  key={it.id}
+                  role="button"
+                  tabIndex={0}
+                  onMouseEnter={() => setHoveredItemId(it.id)}
+                  onMouseLeave={() => setHoveredItemId((cur) => (cur === it.id ? null : cur))}
+                  onClick={handlePrimaryClick}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      handlePrimaryClick(e);
+                    }
+                  }}
+                  style={{
+                    position: "absolute",
+                    left: `${leftPx}px`,
+                    top: `${topPx}px`,
+                    width: `${wPx}px`,
+                    height: `${hPx}px`,
+                    zIndex: hovered
+                      ? 30
+                      : isFocusedMatch
+                        ? 24
+                        : isSearchMatch
+                          ? 20
+                          : matchesActiveVisualFilter
+                            ? 16
+                            : added
+                              ? 14
+                              : 5,
+                  }}
+                  className={`group rounded-xl transition-all duration-200 ease-out ${
+                    quickCircleMode ? "cursor-crosshair" : "cursor-pointer"
+                  } ${ringClasses}`}
+                >
+                  {/* Top-left badge for Deal 8/10+, Halal filter, or Search Match */}
+                  {!hovered && (isFocusedMatch || matchesDealFilter || matchesHalalFilter) && (
+                    <span
+                      className={`absolute top-1.5 left-1.5 inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-[10px] font-extrabold shadow-md ${
+                        isFocusedMatch
+                          ? "bg-[#F59E0B] text-[#181C1A]"
+                          : matchesDealFilter
+                            ? "bg-[#B87A14] text-white"
+                            : "bg-[#114B3C] text-white"
+                      }`}
+                    >
+                      {isFocusedMatch
+                        ? "🔍 Résultat"
+                        : matchesDealFilter
+                          ? `🔥 ${score10.toFixed(1).replace(".", ",")}/10`
+                          : "🌙 Halal"}
+                    </span>
+                  )}
+
+                  {/* Corner crisp tick badge when already in list */}
+                  {added && !hovered && (
+                    <span className="absolute top-1.5 right-1.5 inline-flex items-center gap-0.5 rounded-full bg-[#114B3C] px-2 py-0.5 text-[10px] font-extrabold text-white shadow-md">
+                      <Check className="h-3 w-3" />
+                      {quickCircleMode ? "Dans ma liste" : "Liste"}
+                    </span>
+                  )}
+
+                  {/* Sleek Floating Product Preview & Quick-Add / Fiche Pill on Hover */}
+                  {hovered && (
+                    <div
+                      className={`absolute left-1/2 -translate-x-1/2 flex items-center gap-1.5 rounded-full bg-[#111513]/94 backdrop-blur-md border border-white/20 pl-2.5 pr-1.5 py-1 text-white shadow-2xl whitespace-nowrap max-w-[330px] transition-all duration-150 ${
+                        nearBottom ? "-top-10" : "-bottom-10"
+                      }`}
+                    >
+                      <span className="text-xs shrink-0">{getFoodEmoji(it.name, it.aisle)}</span>
+                      <span className="text-[11px] font-bold truncate max-w-[130px]">
+                        {it.name}
+                      </span>
+                      {it.price !== null && (
+                        <span className="font-mono text-xs font-black text-[#FFD100] shrink-0">
+                          {formatCAD(it.price)}
+                        </span>
+                      )}
+                      {score10 >= 8.0 && (
+                        <span className="rounded-full bg-[#B87A14]/90 px-1.5 py-0.5 font-mono text-[9px] font-extrabold text-white shrink-0">
+                          {score10.toFixed(1).replace(".", ",")}/10
+                        </span>
+                      )}
+
+                      {quickCircleMode ? (
+                        <>
+                          <span
+                            className={`inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-[10px] font-extrabold shrink-0 ${
+                              added
+                                ? "bg-[#114B3C] text-white"
+                                : "bg-[#D94E28] text-white"
+                            }`}
+                          >
+                            {added ? <Check className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
+                            {added ? "Retirer" : "Encercler"}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onSelectItem(it);
+                            }}
+                            className="inline-flex items-center gap-0.5 rounded-full bg-white/15 hover:bg-white/30 px-2 py-0.5 text-[10px] font-bold text-white transition cursor-pointer shrink-0"
+                            title="Ouvrir la fiche complète et l'historique de prix"
+                          >
+                            <BarChart3 className="h-3 w-3" />
+                            Fiche
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleToggleListForItem(it);
+                          }}
+                          className={`inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-[10px] font-extrabold transition cursor-pointer shrink-0 ${
+                            added
+                              ? "bg-[#114B3C] text-white"
+                              : "bg-[#D94E28] text-white hover:bg-[#114B3C]"
+                          }`}
+                        >
+                          {added ? <Check className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
+                          {added ? "Ajouté" : "Liste"}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+        </div>
+      </div>
+    );
+  }
+);

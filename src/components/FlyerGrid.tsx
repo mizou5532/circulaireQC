@@ -5,6 +5,7 @@ import {
   ArrowRight,
   Calendar,
   Clock,
+  Columns2,
   Heart,
   Layers,
   RefreshCw,
@@ -24,6 +25,7 @@ interface FlyerGridProps {
   onToggleFavoriteMerchant: (flyer: FlyerSummary) => void;
   onRefresh: () => void;
   onQuickSearch: (query: string) => void;
+  onOpenSplitView?: () => void;
 }
 
 type CategoryTab = "epicerie" | "halal_special" | "avant_premiere" | "favoris" | "pharmacie" | "tous";
@@ -125,6 +127,7 @@ export function FlyerGrid({
   onToggleFavoriteMerchant,
   onRefresh,
   onQuickSearch,
+  onOpenSplitView,
 }: FlyerGridProps) {
   const [category, setCategory] = useState<CategoryTab>("epicerie");
   const [filterText, setFilterText] = useState("");
@@ -304,6 +307,17 @@ export function FlyerGrid({
           </div>
 
           <div className="flex items-center gap-2">
+            {onOpenSplitView && flyers.length >= 2 && (
+              <button
+                type="button"
+                onClick={onOpenSplitView}
+                className="hidden lg:inline-flex items-center gap-1.5 rounded-xl border border-[#114B3C]/30 bg-[#F3FAF7] px-3 py-1.5 text-xs font-extrabold text-[#114B3C] hover:bg-[#114B3C] hover:text-white transition cursor-pointer"
+                title="Comparer 2 circulaires côte à côte sur grand écran"
+              >
+                <Columns2 className="h-3.5 w-3.5" />
+                Comparer 2 circulaires
+              </button>
+            )}
             <input
               type="text"
               value={filterText}

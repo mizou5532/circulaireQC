@@ -37,6 +37,7 @@ import { PlannerView } from "./PlannerView";
 import { PriceMatchSheet, type PriceMatchProofData } from "./PriceMatchSheet";
 import { ProductModal } from "./ProductModal";
 import { ShoppingListView } from "./ShoppingListView";
+import { SplitFlyerView } from "./SplitFlyerView";
 import { SyncModal } from "./SyncModal";
 import { TopDealsStrip } from "./TopDealsStrip";
 
@@ -147,6 +148,8 @@ export function AppShell() {
   });
 
   const [selectedFlyer, setSelectedFlyer] = useState<FlyerSummary | null>(null);
+  const [splitViewActive, setSplitViewActive] = useState(false);
+  const [splitLeftFlyer, setSplitLeftFlyer] = useState<FlyerSummary | null>(null);
   const [selectedItem, setSelectedItem] = useState<FlyerItem | null>(null);
   const [priceMatchProof, setPriceMatchProof] = useState<PriceMatchProofData | null>(null);
   const [compareQuery, setCompareQuery] = useState<string>("");
@@ -617,6 +620,14 @@ export function AppShell() {
     [updateActiveListItems, activeList.name, showToast]
   );
 
+  const handleRemoveFromListByFlyerItemId = useCallback(
+    (flyerItemId: number) => {
+      updateActiveListItems((items) => items.filter((i) => i.flyerItemId !== flyerItemId));
+      showToast(`Retiré de « ${activeList.name} »`);
+    },
+    [updateActiveListItems, activeList.name, showToast]
+  );
+
   const handleAddComparableToList = useCallback(
     (offer: ComparableOffer, options?: { isPriceMatch?: boolean }) => {
       const asFlyerItem: FlyerItem = {
@@ -739,6 +750,7 @@ export function AppShell() {
 
   const showSidePanel =
     showDesktopDrawer &&
+    !splitViewActive &&
     (activeTab === "circulaires" || activeTab === "comparer" || activeTab === "planificateur");
 
   const listHandlers = {
@@ -811,6 +823,7 @@ export function AppShell() {
             type="button"
             onClick={() => {
               setSelectedFlyer(null);
+              setSplitViewActive(false);
               setActiveTab("circulaires");
             }}
             className="flex items-center gap-2.5 cursor-pointer shrink-0"
@@ -849,7 +862,10 @@ export function AppShell() {
                 <button
                   key={tab.id}
                   onClick={() => {
-                    if (tab.id !== "circulaires") setSelectedFlyer(null);
+                    if (tab.id !== "circulaires") {
+                      setSelectedFlyer(null);
+                      setSplitViewActive(false);
+                    }
                     setActiveTab(tab.id);
                   }}
                   className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
@@ -934,7 +950,19 @@ export function AppShell() {
         <div className="flex items-start gap-5">
           <div className="flex-1 min-w-0">
             {activeTab === "circulaires" &&
-              (selectedFlyer ? (
+              (splitViewActive ? (
+                <SplitFlyerView
+                  flyers={flyers}
+                  initialLeftFlyer={splitLeftFlyer ?? selectedFlyer ?? flyers[0] ?? null}
+                  favoriteMerchants={profile.favoriteMerchants}
+                  postalCode={profile.postalCode}
+                  isInList={isInList}
+                  onClose={() => setSplitViewActive(false)}
+                  onSelectItem={(it) => setSelectedItem(it)}
+                  onAddToList={(it) => handleAddToList(it)}
+                  onRemoveFromListByFlyerItemId={handleRemoveFromListByFlyerItemId}
+                />
+              ) : selectedFlyer ? (
                 <FlyerViewer
                   key={selectedFlyer.id}
                   flyer={selectedFlyer}
@@ -947,6 +975,19 @@ export function AppShell() {
                   onClose={() => setSelectedFlyer(null)}
                   onSelectItem={(it) => setSelectedItem(it)}
                   onAddToList={(it) => handleAddToList(it)}
+                  onRemoveFromListByFlyerItemId={handleRemoveFromListByFlyerItemId}
+                  onOpenSplitView={(f) => {
+                    setSplitLeftFlyer(f);
+                    setSplitViewActive(true);
+                  }}
+                  onOpenShoppingList={() => {
+                    if (typeof window !== "undefined" && window.innerWidth >= 1280) {
+                      setShowDesktopDrawer(true);
+                    } else {
+                      setSelectedFlyer(null);
+                      setActiveTab("liste");
+                    }
+                  }}
                 />
               ) : (
                 <div className="space-y-5">
@@ -961,6 +1002,10 @@ export function AppShell() {
                     onQuickSearch={(q) => {
                       setCompareQuery(q);
                       setActiveTab("comparer");
+                    }}
+                    onOpenSplitView={() => {
+                      setSplitLeftFlyer(flyers[0] ?? null);
+                      setSplitViewActive(true);
                     }}
                   />
                   <TopDealsStrip

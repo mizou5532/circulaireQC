@@ -16,19 +16,19 @@
 
 ## Vue d'ensemble des 11 chantiers V3 (ordre d'exécution recommandé)
 
-| # | Fonctionnalité | Inspiration | Priorité UX | Complexité |
+| # | Fonctionnalité | Inspiration | Priorité UX | Statut |
 |---|---|---|---|---|
-| **#1** | Mode « Encerclage rapide » sur le circulaire | Flipp / Reebee | Desktop & Mobile | Moyenne |
-| **#2** | Filtre « Vraies aubaines / Halal » sur le circulaire & tri par note `/10` | Glouton | Desktop | Moyenne |
-| **#3** | Recherche instantanée DANS le circulaire ouvert avec saut de page | Flipp | Desktop & Mobile | Moyenne |
-| **#4** | Comparaison côte à côte de 2 circulaires (écran large) | Exclusif Desktop | Desktop | Moyenne-Haute |
-| **#5** | Détecteur de « Pièges de circulaire » québécois | ECOON | Desktop & Mobile | Moyenne |
-| **#6** | Section « Raretés & Records de la semaine » (Supabase) | Glouton / Keepa | Desktop | Haute |
-| **#7** | Conseiller « Stockage & Congélation » sur grosses aubaines | ECOON | Desktop & Mobile | Faible-Moyenne |
-| **#8** | Calendrier saisonnier des meilleurs prix au Québec | Keepa / QC | Desktop | Faible-Moyenne |
-| **#9** | Portefeuille de cartes de fidélité (codes-barres plein écran caisse) | Flipp / Reebee | Mobile (Caisse) | Moyenne-Haute |
-| **#10** | Cumul de rabais (« Calculateur Couponing ») | Couponing r/Quebec | Desktop & Mobile | Moyenne |
-| **#11** | Ordre personnalisé des rayons selon TON magasin | Bring! / AnyList | Mobile (En magasin) | Moyenne |
+| **#1** | Mode « Encerclage rapide » sur le circulaire | Flipp / Reebee | Desktop & Mobile | ✅ Fait (Lot 1) |
+| **#2** | Filtre « Vraies aubaines / Halal » sur le circulaire & tri par note `/10` | Glouton | Desktop | ✅ Fait (Lot 1) |
+| **#3** | Recherche instantanée DANS le circulaire ouvert avec saut de page | Flipp | Desktop & Mobile | ✅ Fait (Lot 1) |
+| **#4** | Comparaison côte à côte de 2 circulaires (écran large) | Exclusif Desktop | Desktop | ✅ Fait (Lot 1) |
+| **#5** | Détecteur de « Pièges de circulaire » québécois | ECOON | Desktop & Mobile | ⏳ Lot 2 |
+| **#6** | Section « Raretés & Records de la semaine » (Supabase) | Glouton / Keepa | Desktop | ⏳ Lot 2 |
+| **#7** | Conseiller « Stockage & Congélation » sur grosses aubaines | ECOON | Desktop & Mobile | ⏳ Lot 3 |
+| **#8** | Calendrier saisonnier des meilleurs prix au Québec | Keepa / QC | Desktop | ⏳ Lot 3 |
+| **#9** | Portefeuille de cartes de fidélité (codes-barres plein écran caisse) | Flipp / Reebee | Mobile (Caisse) | ⏳ Lot 4 |
+| **#10** | Cumul de rabais (« Calculateur Couponing ») | Couponing r/Quebec | Desktop & Mobile | ⏳ Lot 4 |
+| **#11** | Ordre personnalisé des rayons selon TON magasin | Bring! / AnyList | Mobile (En magasin) | ⏳ Lot 4 |
 
 ---
 

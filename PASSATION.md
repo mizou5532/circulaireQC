@@ -121,10 +121,10 @@ circulaireQC/
 ### 📋 À faire — Feuille de route V3 validée par l'utilisateur (spécifications complètes + plan de tests dans [`ROADMAP_V3.md`](./ROADMAP_V3.md))
 > **Consigne utilisateur** : Réaliser ces 11 points de façon approfondie, soignée et **validée par des tests** (tests unitaires + lint/build + tests API/visuels).
 
-- [ ] **#1 — Mode « Encerclage rapide »** dans `FlyerViewer.tsx` (1 clic = encercle et ajoute à la liste sans ouvrir la fiche ; bouton `📊` pour fiche détaillée).
-- [ ] **#2 — Filtre « Vraies aubaines 8/10+ » & « 🌙 Halal » sur le circulaire visuel** + tri de la vue *Grille & Prix* par note `/10` (`estimateQuickDealScore10` dans `pricing.ts`).
-- [ ] **#3 — Recherche instantanée DANS le circulaire ouvert** avec saut de page, surbrillance pulsante et raccourci `/` (`FlyerViewer.tsx`).
-- [ ] **#4 — Comparaison côte à côte de 2 circulaires** en mode Desktop écran large (`FlyerPageCanvas.tsx` + `SplitFlyerView.tsx`).
+- [x] **#1 — Mode « Encerclage rapide »** dans `FlyerViewer.tsx` + `FlyerPageCanvas.tsx` (1 clic = encercle et ajoute/retire de la liste sans ouvrir la fiche ; bouton `📊 Fiche` au survol ; micro-vibration mobile ; compteur flottant).
+- [x] **#2 — Filtre « Vraies aubaines 8/10+ » & « 🌙 Halal » sur le circulaire visuel** + tri de la vue *Grille & Prix* par note `/10` (`estimateQuickDealScore10` dans `pricing.ts`).
+- [x] **#3 — Recherche instantanée DANS le circulaire ouvert** avec saut de page, surbrillance pulsante ambre/or, centrage caméra et raccourci `/` (`FlyerViewer.tsx` + `FlyerPageCanvas.tsx`).
+- [x] **#4 — Comparaison côte à côte de 2 circulaires** en mode Desktop écran large (`FlyerPageCanvas.tsx` + `SplitFlyerView.tsx` avec zoom synchronisé optionnel).
 - [ ] **#5 — Détecteur de « Pièges de circulaire » québécois** (`detectFlyerTraps` : achat multiple requis, carte membre obligatoire, limite de quantité, offre courte 1–3 j, piège `$/100g` vs `$/lb`).
 - [ ] **#6 — Section « Raretés & Records de la semaine »** (`/api/records` sur Supabase : plus bas prix historiques vérifiés & rabais rares ≥ 35 %, filtrables Halal / Mes favoris).
 - [ ] **#7 — Conseiller « Stockage & Congélation »** sur les grosses aubaines (`src/lib/storage-guide.ts` + carte dans `ProductModal.tsx`).
@@ -140,7 +140,7 @@ circulaireQC/
 1. **`node:sqlite` (Node 22+)** : Utilisé en local / fallback sans compilation native. Sur Vercel sans Supabase, la DB bascule dans `/tmp/circulaireqc.db`.
 2. **React 19 ESLint (`react-hooks/set-state-in-effect`)** : Ne jamais appeler `setState` de façon synchrone dans un `useEffect`. Pour les lectures cache client, lire `getClientCache()` pendant le rendu et incrémenter un compteur `tick` uniquement dans le `.then()` asynchrone.
 3. **Flipp `/flipp/items/{id}`** : Le champ prix s'appelle `current_price` (et non `price`), et le lien direct marchand s'appelle `ttm_url`.
-4. **Tuiles Wishabi (`FlyerViewer.tsx`)** : Le système de coordonnées est **OpenLayers TMS bottom-up** (`tileY = (flyer.height / res) - (r + 1) * 256 - pageTopPx`). **Ne jamais imbriquer deux CSS `scale()` sous `willChange: "transform"`** : le navigateur rasterise sinon un bitmap basse résolution et rend le zoom flou. Toujours calculer `displayW`/`displayH` directement aux pixels réels avec `res = 1.0` et utiliser uniquement `translate3d()` pour le pan.
+4. **Tuiles Wishabi (`FlyerPageCanvas.tsx` / `FlyerViewer.tsx`)** : Le système de coordonnées est **OpenLayers TMS bottom-up** (`tileY = (flyer.height / res) - (r + 1) * 256 - pageTopPx`). **Ne jamais imbriquer deux CSS `scale()` sous `willChange: "transform"`** : le navigateur rasterise sinon un bitmap basse résolution et rend le zoom flou. Toujours calculer `displayW`/`displayH` directement aux pixels réels avec `res = 1.0` et utiliser uniquement `translate3d()` pour le pan.
 5. **Modaux en mode plein écran** : Le Top Layer Fullscreen du navigateur masque tout élément hors de `document.fullscreenElement`. Toujours utiliser `createPortal(..., document.fullscreenElement ?? document.body)` dans `ProductModal`, `PriceMatchSheet` et tout futur modal (`LoyaltyWalletModal`).
 6. **URLs HTTP Wishabi** : Toujours normaliser via `normalizeHttpsUrl()`.
 7. **Supabase `42501 permission denied for table`** : Nécessite les `GRANT ALL ON TABLE ... TO service_role` + `GRANT USAGE, SELECT ON ALL SEQUENCES ... TO service_role` (inclus dans `supabase/schema.sql`).
@@ -171,10 +171,17 @@ circulaireQC/
 - Intégration live Costco Québec (`src/lib/costco.ts`), option `❤️ Mes favoris` + filtres personnalisés de magasins dans `CompareView` (synchronisés Supabase), zoom Ultra-HD sans flou (`res = 1.0` pixels natifs) + survol tactile. Commit `d79c50f`.
 
 ### 2026-11-29 — Antigravity (Session 7 — Logos HD Vectoriels + Cahier des charges V3 complet)
-- **Demandes utilisateur** : Remplacer les logos basse qualité (Walmart, Pharmaprix, Maxi, Adonis et grandes enseignes QC) par des versions haute définition nettes, et documenter en détail les 11 fonctionnalités V3 choisies (`#1` à `#11`) avec spécifications et plan de tests pour la passation à la prochaine IA.
-- **Réalisations** :
-  - Création de **15 logos vectoriels SVG haute définition** dans `public/icons/logos/` (`walmart.svg`, `pharmaprix.svg`, `maxi.svg`, `adonis.svg`, `super-c.svg`, `iga.svg`, `metro.svg`, `provigo.svg`, `jean-coutu.svg`, `tigre-geant.svg`, `avril.svg`, `canadian-tire.svg`, `club-entrepot.svg`, `brunet.svg`, `familiprix.svg`) + `resolveHighResBannerLogo()` branché dans `src/lib/flipp.ts` et `src/components/FavoritesView.tsx`.
-  - Création de [`ROADMAP_V3.md`](./ROADMAP_V3.md) (spécifications techniques exhaustives, types TypeScript, persistance Supabase, règles UX et plan de tests obligatoire pour les 11 chantiers `#1` à `#11`) et mise à jour complète de `PASSATION.md`.
+- Création de 15 logos vectoriels SVG HD (`public/icons/logos/*.svg`), `resolveHighResBannerLogo()` et `ROADMAP_V3.md`. Commit `d48f33d`.
+
+### 2026-11-29 — Antigravity (Session 8 — V3 Lot 1 : Visionneuse Pro `#1`–`#4` + Suite de tests `tsx --test`)
+- **Chantiers livrés** :
+  - **Tests automatisés** : Script `"test": "tsx --test src/lib/__tests__/*.test.ts"` + 20 tests unitaires (`pricing.test.ts`, `search-taxonomy.test.ts`, `analytics.test.ts`).
+  - **#1 Encerclage rapide** : Interrupteur normal & plein écran dans `FlyerViewer.tsx` + `FlyerPageCanvas.tsx` (1 clic ajoute/retire de la liste sans ouvrir la fiche, bouton secondaire `📊 Fiche`, vibration haptique mobile, compteur flottant cliquable, `handleRemoveFromListByFlyerItemId` dans `AppShell.tsx`).
+  - **#2 Filtre « Vraies aubaines 8/10+ » & « Halal » + tri `/10`** : `estimateQuickDealScore10()` dans `src/lib/pricing.ts`, halos visuels doré/vert sur le circulaire + filtres et tri `⭐ Meilleure note d'aubaine (/10)` en vue Grille & Prix.
+  - **#3 Recherche instantanée DANS le circulaire** : Champ normal + barre flottante plein écran + raccourci `/`, recherche accent-insensible (`normalizeSearchText`), pilules de pages, `◀`/`▶`, surbrillance pulsante ambre et centrage caméra.
+  - **#4 Comparaison côte à côte de 2 circulaires** : Factorisation du moteur Ultra-HD TMS dans `src/components/FlyerPageCanvas.tsx` + nouveau composant `src/components/SplitFlyerView.tsx` avec option `🔗 Zoom synchronisé`, accessible depuis `FlyerViewer.tsx` et `FlyerGrid.tsx`.
+- **Validation** : `npm test` (20/20 pass), `npm run lint` (0 erreur), `npm run build` (OK).
+
 
 
 

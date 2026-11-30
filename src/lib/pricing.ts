@@ -1,6 +1,17 @@
-import type { GroceryAisle, NormalizedUnitInfo } from "./types";
+import type { FlyerItem, GroceryAisle, NormalizedUnitInfo } from "./types";
 
 const GRAMS_PER_LB = 453.59237;
+
+export function normalizeSearchText(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/œ/g, "oe")
+    .replace(/æ/g, "ae")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
 
 export function formatCAD(value: number | null | undefined): string {
   if (value === null || value === undefined || Number.isNaN(value)) return "—";
@@ -559,4 +570,201 @@ export function detectShrinkflation(
   }
   return null;
 }
+
+/**
+ * Instant (0 ms, client/server-safe) Glouton-inspired deal score out of 10.
+ * Evaluates verified discount %, Quebec grocery staple price benchmarks (chicken, butter,
+ * cheddar, eggs, strawberries, ground beef, salmon, coffee, pasta, toilet paper, etc.),
+ * loyalty points net boost, and shrinkflation penalty.
+ */
+export function estimateQuickDealScore10(
+  item: Pick<
+    FlyerItem,
+    | "name"
+    | "price"
+    | "originalPrice"
+    | "discountPercent"
+    | "unitInfo"
+    | "description"
+    | "saleStory"
+    | "postPriceText"
+    | "loyaltyInfo"
+    | "shrinkflation"
+    | "aisle"
+  >
+): number {
+  const price = item.price;
+  if (price === null || !Number.isFinite(price) || price <= 0) {
+    return 5.0;
+  }
+
+  let score = 5.4;
+
+  // 1. Discount percentage vs regular price
+  const computedPct =
+    item.discountPercent !== null && item.discountPercent > 0
+      ? item.discountPercent
+      : item.originalPrice !== null && item.originalPrice > price
+        ? ((item.originalPrice - price) / item.originalPrice) * 100
+        : null;
+
+  if (computedPct !== null) {
+    if (computedPct >= 50) score += 3.6;
+    else if (computedPct >= 40) score += 3.1;
+    else if (computedPct >= 30) score += 2.5;
+    else if (computedPct >= 20) score += 1.7;
+    else if (computedPct >= 12) score += 0.9;
+    else if (computedPct > 0 && computedPct <= 8) score -= 0.9;
+  }
+
+  // 2. Quebec grocery staple benchmarks (detects great deals even without originalPrice)
+  const text = normalizeSearchText(
+    `${item.name} ${item.description ?? ""} ${item.saleStory ?? ""} ${item.postPriceText ?? ""}`
+  );
+  const unit = item.unitInfo;
+  const perLb = unit?.perLb ?? null;
+  const per100g = unit?.per100g ?? null;
+  const per100ml = unit?.per100ml ?? null;
+  const perUnit = unit?.perUnit ?? null;
+
+  let stapleFloor = 0;
+
+  // Poitrine de poulet désossée
+  if (/\bpoitrines?\b/.test(text) && /\b(poulet|chicken)\b/.test(text)) {
+    const isBoneless = /\b(desossee?s?|sans os|boneless)\b/.test(text);
+    const lbVal = perLb ?? (/\b(lb|lbs|livre|livres)\b/.test(text) ? price : null);
+    if (lbVal !== null) {
+      if (isBoneless) {
+        if (lbVal <= 4.49) stapleFloor = 9.5;
+        else if (lbVal <= 4.99) stapleFloor = 9.0;
+        else if (lbVal <= 5.99) stapleFloor = 8.2;
+        else if (lbVal <= 6.79) stapleFloor = 7.3;
+      } else {
+        if (lbVal <= 2.49) stapleFloor = 9.0;
+        else if (lbVal <= 2.99) stapleFloor = 8.2;
+      }
+    }
+  } else if (/\b(cuisses?|pilons?|poulet entier|poulet frais)\b/.test(text) && /\bpoulet\b/.test(text)) {
+    const lbVal = perLb ?? (/\b(lb|lbs|livre|livres)\b/.test(text) ? price : null);
+    if (lbVal !== null) {
+      if (lbVal <= 1.99) stapleFloor = 9.1;
+      else if (lbVal <= 2.49) stapleFloor = 8.3;
+    }
+  }
+
+  // Bœuf haché
+  if (/\bboeuf\b/.test(text) && /\bhachee?s?\b/.test(text)) {
+    const lbVal = perLb ?? (/\b(lb|lbs|livre|livres)\b/.test(text) ? price : null);
+    if (lbVal !== null) {
+      if (lbVal <= 3.99) stapleFloor = Math.max(stapleFloor, 9.1);
+      else if (lbVal <= 4.99) stapleFloor = Math.max(stapleFloor, 8.3);
+      else if (lbVal <= 5.79) stapleFloor = Math.max(stapleFloor, 7.5);
+    }
+  }
+
+  // Saumon / truite
+  if (/\b(saumon|truite)\b/.test(text) && !/\b(fume|boite|conserve|chat)\b/.test(text)) {
+    const lbVal = perLb ?? (/\b(lb|livre)\b/.test(text) ? price : null);
+    if (lbVal !== null) {
+      if (lbVal <= 7.99) stapleFloor = Math.max(stapleFloor, 9.2);
+      else if (lbVal <= 9.99) stapleFloor = Math.max(stapleFloor, 8.3);
+    }
+  }
+
+  // Beurre (454 g)
+  if (/\bbeurre\b/.test(text) && !/\b(arachide|amande|noisette|corps|karite|biscuit|croissant)\b/.test(text)) {
+    const isStandardPack = (unit?.rawUnit === "g" && unit.quantity >= 400) || /\b454\s*g\b/.test(text);
+    if (isStandardPack) {
+      if (price <= 4.49) stapleFloor = Math.max(stapleFloor, 9.6);
+      else if (price <= 4.99) stapleFloor = Math.max(stapleFloor, 9.2);
+      else if (price <= 5.49) stapleFloor = Math.max(stapleFloor, 8.3);
+      else if (price <= 5.99) stapleFloor = Math.max(stapleFloor, 7.4);
+    } else if (per100g !== null) {
+      if (per100g <= 1.1) stapleFloor = Math.max(stapleFloor, 9.1);
+      else if (per100g <= 1.25) stapleFloor = Math.max(stapleFloor, 8.2);
+    }
+  }
+
+  // Fromage cheddar / mozzarella en bloc
+  if (/\b(fromage|cheddar|mozzarella)\b/.test(text) && !/\b(pizza|croustille|craquelin|sauce|macaroni)\b/.test(text)) {
+    if (per100g !== null) {
+      if (per100g <= 1.1) stapleFloor = Math.max(stapleFloor, 9.2);
+      else if (per100g <= 1.25) stapleFloor = Math.max(stapleFloor, 8.6);
+      else if (per100g <= 1.45) stapleFloor = Math.max(stapleFloor, 7.9);
+    } else if (price <= 4.49 && /\b(400|450)\s*g\b/.test(text)) {
+      stapleFloor = Math.max(stapleFloor, 9.0);
+    }
+  }
+
+  // Œufs (douzaine)
+  if (/\boeufs?\b/.test(text) && !/\b(chocolat|nouilles|pates|salade)\b/.test(text)) {
+    if (perUnit !== null) {
+      if (perUnit <= 0.25) stapleFloor = Math.max(stapleFloor, 9.2);
+      else if (perUnit <= 0.29) stapleFloor = Math.max(stapleFloor, 8.6);
+      else if (perUnit <= 0.33) stapleFloor = Math.max(stapleFloor, 7.8);
+    } else if (/\b12\b/.test(text)) {
+      if (price <= 2.99) stapleFloor = Math.max(stapleFloor, 9.2);
+      else if (price <= 3.49) stapleFloor = Math.max(stapleFloor, 8.5);
+    }
+  }
+
+  // Petits fruits (fraises, bleuets, framboises)
+  if (/\b(fraises?|bleuets?|framboises?)\b/.test(text) && !/\b(yogourt|confiture|sirop|cereal|biscuit|gateau|boisson|jus)\b/.test(text)) {
+    if (price <= 1.99) stapleFloor = Math.max(stapleFloor, 9.4);
+    else if (price <= 2.49) stapleFloor = Math.max(stapleFloor, 8.9);
+    else if (price <= 2.99) stapleFloor = Math.max(stapleFloor, 8.2);
+  }
+
+  // Café moulu / grains
+  if (/\bcafe\b/.test(text) && !/\b(creme|biscuit|gateau|glace)\b/.test(text) && per100g !== null) {
+    if (per100g <= 1.75) stapleFloor = Math.max(stapleFloor, 9.0);
+    else if (per100g <= 2.15) stapleFloor = Math.max(stapleFloor, 8.2);
+  }
+
+  // Huile d'olive
+  if (/\bhuile d['’ ]?olive\b/.test(text) && per100ml !== null) {
+    if (per100ml <= 0.99) stapleFloor = Math.max(stapleFloor, 9.1);
+    else if (per100ml <= 1.25) stapleFloor = Math.max(stapleFloor, 8.3);
+  }
+
+  // Pâtes sèches
+  if (/\b(pates|spaghetti|penne|macaroni|fusilli)\b/.test(text) && !/\b(sauce|salade|repas|surgele)\b/.test(text)) {
+    if (price <= 1.19) stapleFloor = Math.max(stapleFloor, 9.1);
+    else if (price <= 1.49) stapleFloor = Math.max(stapleFloor, 8.4);
+  }
+
+  // Papier hygiénique
+  if (/\bpapier hygienique\b/.test(text) && perUnit !== null) {
+    if (perUnit <= 0.42) stapleFloor = Math.max(stapleFloor, 9.0);
+    else if (perUnit <= 0.55) stapleFloor = Math.max(stapleFloor, 8.2);
+  }
+
+  // General low-price produce highlight (under $1.49/lb for apples, potatoes, onions, carrots)
+  if (
+    item.aisle === "Fruits & légumes" &&
+    /\b(pommes?|patates?|pommes? de terre|carottes?|oignons?|bananes?|courges?)\b/.test(text) &&
+    perLb !== null &&
+    perLb <= 1.19
+  ) {
+    stapleFloor = Math.max(stapleFloor, 8.4);
+  }
+
+  if (stapleFloor > 0) {
+    score = Math.max(score, stapleFloor);
+  }
+
+  // 3. Loyalty reward boost
+  if (item.loyaltyInfo && item.loyaltyInfo.dollarValue >= 1) {
+    const loyaltyPct = item.loyaltyInfo.dollarValue / price;
+    score += Math.min(1.1, loyaltyPct * 3.2);
+  }
+
+  // 4. Shrinkflation penalty
+  if (item.shrinkflation?.detected) {
+    score -= 0.5;
+  }
+
+  return Math.round(Math.max(1.0, Math.min(9.9, score)) * 10) / 10;
+}
+
 

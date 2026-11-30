@@ -147,7 +147,7 @@ function detectBrand(text: string): string | null {
  * Computes semantic match confidence (0..1) between target product and a candidate row/offer.
  * Prevents generic single-word false matches (e.g. "poulet" matching soup or whole farm chicken).
  */
-function computeProductSimilarity(targetName: string, candidateName: string): {
+export function computeProductSimilarity(targetName: string, candidateName: string): {
   score: number;
   exactBrandMatch: boolean;
 } {
@@ -188,7 +188,7 @@ function computeProductSimilarity(targetName: string, candidateName: string): {
  * ONS-inspired Price-Relative Fence:
  * Eliminates impossible outliers (e.g. $2.59 soup or $59.99 wholesale box for an $8.98 wings pack).
  */
-function isWithinPriceFence(candidatePrice: number, anchorPrice: number): boolean {
+export function isWithinPriceFence(candidatePrice: number, anchorPrice: number): boolean {
   if (!Number.isFinite(candidatePrice) || candidatePrice <= 0) return false;
   if (!Number.isFinite(anchorPrice) || anchorPrice <= 0) return true;
   const ratio = candidatePrice / anchorPrice;
