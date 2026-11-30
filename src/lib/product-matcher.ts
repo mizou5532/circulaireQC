@@ -462,7 +462,7 @@ export function classifyProductIdentity(input: ProductMatchInput): ProductIdenti
   else if (
     /\bboeuf\b/.test(full) &&
     /\bhachee?s?\b/.test(full) &&
-    !/\b(burger|boulette|lasagne|sauce|pate|tourtiere|repas)\b/.test(full)
+    !/\b(burgers?|hamburgers?|boulettes?|lasagnes?|sauces?|pates?|tourtieres?|repas|galettes?)\b/.test(full)
   ) {
     family = "ground_beef";
   } else if (
@@ -534,7 +534,7 @@ export function classifyProductIdentity(input: ProductMatchInput): ProductIdenti
     family = "plant_milk";
   } else if (
     /\blait\b/.test(title) &&
-    !/\b(chocolat au lait|condense|evapore|poudre|coco|amande|avoine|soya|soja|creme|beurre|fromage|yogourt|pain|biscuit|savon|lotion|corps)\b/.test(
+    !/\b(chocolat au lait|chocolat|condense|evapore|poudre|coco|amande|avoine|soya|soja|creme|beurre|fromage|yogourt|pain|biscuit|savon|lotion|corps|frappe|frappes|aromatise|aromatises|fouette|milkshake|cafe|latte|fraise|vanille|bebe|maternise|preparation pour nourrissons)\b/.test(
       full
     )
   ) {
@@ -546,7 +546,7 @@ export function classifyProductIdentity(input: ProductMatchInput): ProductIdenti
     family = "olive_oil";
   } else if (/\bhuile\b/.test(full) && /\b(vegetale|canola|tournesol|mais)\b/.test(full) && !/\b(thon|sardine)\b/.test(full)) {
     family = "vegetable_oil";
-  } else if (/\bcafe\b/.test(full) && !/\b(creme|biscuit|gateau|glace|yogourt|filtre|tasse|cafetiere|liqueur)\b/.test(full)) {
+  } else if (/\bcafe\b/.test(full) && !/\b(creme|cremier|cremiers|colorant|coffee mate|biscuit|gateau|glace|glaces|yogourt|filtre|filtres|tasse|cafetiere|liqueur|gobelets?|lait|latte frappe)\b/.test(full)) {
     if (attrs.coffeeForm === "pods") family = "coffee_pods";
     else if (attrs.coffeeForm === "instant") family = "coffee_instant";
     else family = "coffee_ground_beans";

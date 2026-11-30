@@ -386,6 +386,10 @@ export interface PlannerStapleResult {
   timingAdvice: "buy_now" | "wait_next_week" | "neutral";
   timingMessage: string;
   alternativeOffers: FlyerItem[];
+  /** V3.5 : unité / format explicite utilisé pour le calcul (« prix au poids : 4,49 $/lb · estimé 1 lb »). */
+  unitNote?: string | null;
+  /** V3.5 : coût de la ligne (quantité × prix net, ou livres estimées × $/lb). */
+  bestLineCost?: number | null;
 }
 
 export interface TripSimulationOption {
@@ -405,4 +409,6 @@ export interface PlannerResponse {
   simulations: TripSimulationOption[];
   hasPreviewFlyers: boolean;
   estimatedOptimalTotal: number;
+  /** V3.5 : économies de points fidélité réellement déduites dans le total optimal. */
+  loyaltySavingsApplied?: number;
 }

@@ -431,7 +431,7 @@ export function PromosView({
     surprises: {
       title: "Sélection vérifiée de la semaine",
       subtitle:
-        "Classement stable combinant note /10 au 100 g, rabais confirmés et records historiques — max 3 offres par bannière.",
+        "Classé par note /10 (prix au 100 g, rabais confirmés), records historiques en départage — au plus 3 offres par bannière dans le Top.",
       icon: <Sparkles className="h-4 w-4" />,
     },
     proteines: {
@@ -516,23 +516,24 @@ export function PromosView({
             <div className="rounded-xl bg-white border border-[#EFEAE0] p-3 space-y-1">
               <div className="font-extrabold text-[#114B3C]">1. Vrai prix unitaire (/100g &amp; /lb)</div>
               <p className="text-[#535C57] leading-relaxed">
-                Les 7 grandes épiceries du Québec (Maxi, Super C, IGA, Metro, Provigo, Walmart,
-                Adonis) sont comparées équitablement selon le vrai prix au poids et les repères
-                québécois.
+                Les grandes épiceries du Québec (Maxi, Super C, IGA, Metro, Provigo, Walmart, Adonis)
+                et les autres bannières alimentaires détectées dans ton secteur (ex. Tigre Géant)
+                sont comparées selon le vrai prix au poids et les repères québécois.
               </p>
             </div>
             <div className="rounded-xl bg-white border border-[#EFEAE0] p-3 space-y-1">
-              <div className="font-extrabold text-[#D94E28]">2. Rabais vérifiés, zéro faux prix</div>
+              <div className="font-extrabold text-[#D94E28]">2. Rabais filtrés et vérifiables</div>
               <p className="text-[#535C57] leading-relaxed">
-                Seuls les prix fixes confirmés (rabais sur prix régulier ou records historiques)
-                entrent au classement. Les rabais « par paquet » au poids sans prix fixe sont exclus.
+                La note /10 est la même que dans la grille du circulaire et le comparateur. Les
+                rabais « par paquet » au poids sans prix fixe sont exclus ; une erreur de circulaire
+                reste possible : vérifie toujours le prix en magasin.
               </p>
             </div>
             <div className="rounded-xl bg-white border border-[#EFEAE0] p-3 space-y-1">
               <div className="font-extrabold text-[#B87A14]">3. Sélection stable toute la semaine</div>
               <p className="text-[#535C57] leading-relaxed">
-                Le tri est 100 % déterministe (max 3 offres par bannière dans le Top) : tu retrouves
-                les mêmes aubaines vedettes à chaque visite jusqu&apos;au jeudi suivant.
+                Le tri est 100 % déterministe (au plus 3 offres par bannière dans le Top) : tu
+                retrouves les mêmes aubaines vedettes à chaque visite jusqu&apos;au jeudi suivant.
               </p>
             </div>
           </div>
@@ -690,8 +691,8 @@ export function PromosView({
                   Duel des bannières cette semaine
                 </h2>
                 <p className="text-xs text-[#535C57]">
-                  Classement selon le nombre de vraies aubaines 8/10+ et la note moyenne. Clique
-                  sur une bannière pour voir ses meilleures offres.
+                  Classement selon le nombre de vraies aubaines 8/10+, puis la note moyenne de ces
+                  aubaines. Clique sur une bannière pour voir ses meilleures offres.
                 </p>
               </div>
             </div>
@@ -727,7 +728,8 @@ export function PromosView({
                       {b.greatDealCount} aubaine{b.greatDealCount > 1 ? "s" : ""} 8/10+
                     </div>
                     <div className="text-[10px] text-[#7F8782]">
-                      Moy. {b.avgScore10.toFixed(1).replace(".", ",")}/10 · {b.totalAnalyzed} analysées
+                      Moy. des aubaines {b.avgScore10.toFixed(1).replace(".", ",")}/10 ·{" "}
+                      {b.totalAnalyzed} analysées
                     </div>
                   </div>
                 </div>

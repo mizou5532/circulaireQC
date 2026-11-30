@@ -20,6 +20,10 @@ interface QueryIntent {
   id: string;
   test: RegExp;
   families: ProductFamily[];
+  /** Mot obligatoire dans le titre (ex. « cheddar » : exclut « bocconcini OU gouda »). */
+  requires?: RegExp;
+  /** Mots interdits dans le titre / la description (ex. « lait de beurre » pour « lait »). */
+  excludes?: RegExp;
   /** Accepte un article classé « other » s'il respecte ce garde-fou (ex. poulet BBQ rôti au rayon viandes). */
   allowOther?: (titleNorm: string, identity: ProductIdentity) => boolean;
 }
@@ -43,6 +47,7 @@ const QUERY_INTENTS: QueryIntent[] = [
     id: "milk",
     test: /^lait(?: (?:2 ?%?|1 ?%?|3[.,]25 ?%?|ecreme|entier|partiellement ecreme))?$/,
     families: ["milk_dairy"],
+    excludes: /\b(lait de beurre|babeurre|buttermilk|lait's go)\b/,
   },
   {
     id: "bread",
@@ -74,6 +79,8 @@ const QUERY_INTENTS: QueryIntent[] = [
     families: CHEESE_FAMILIES,
     allowOther: (t, id) => id.aisle === "Produits laitiers & œufs" && /\bfromages?\b/.test(t),
   },
+  // « fromage cheddar » vise le cheddar en bloc / râpé (pas les « produits de fromage fondu » tranchés)
+  { id: "cheddar", test: /^(?:fromage )?cheddar(?: fort| doux| mi-fort| marbre)?$/, families: ["block_cheese", "shredded_cheese"], requires: /\bcheddar\b/ },
   { id: "ground_beef", test: /^boeuf hache$/, families: ["ground_beef"] },
   { id: "bacon", test: /^bacon$/, families: ["bacon"] },
   { id: "salmon", test: /^saumons?$/, families: ["salmon_fresh", "salmon_smoked"] },
@@ -90,6 +97,29 @@ export function detectQueryIntent(query: string): QueryIntent | null {
   const q = normalizeSearchText(query).replace(/[’]/g, "'").replace(/\s+/g, " ").trim();
   if (!q) return null;
   return QUERY_INTENTS.find((intent) => intent.test.test(q)) ?? null;
+}
+
+/**
+ * Détection « souple » pour les incontournables du Planificateur et les alertes de prix :
+ * « poulet halal » → poulet, « Beurre 454 g » → beurre, « fromage cheddar » → fromage,
+ * « Lait 2 L / 4 L » → lait. Retire formats, quantités et qualificatifs avant de chercher l'intention.
+ */
+export function detectQueryIntentLoose(query: string): QueryIntent | null {
+  const exact = detectQueryIntent(query);
+  if (exact) return exact;
+  const stripped = normalizeSearchText(query)
+    .replace(/[’]/g, "'")
+    .replace(/\(.*?\)/g, " ")
+    .replace(/\b\d+(?:[.,]\d+)?\s*(?:%|kg|g|ml|l|lb|lbs|un\.?|oz)?(?=\s|$|\/)/g, " ")
+    .replace(/\b(halal|frais|fraiche|fraiches|bio|biologique|format|familial|paquet|sac|de la semaine|ou)\b/g, " ")
+    .replace(/[/,+]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!stripped) return null;
+  const byStripped = detectQueryIntent(stripped);
+  if (byStripped) return byStripped;
+  const firstWord = stripped.split(" ")[0];
+  return firstWord ? detectQueryIntent(firstWord) : null;
 }
 
 function identityOf(item: RelevanceItem): ProductIdentity {
@@ -121,9 +151,17 @@ export function passesFoodGuard(item: RelevanceItem, query: string): boolean {
 }
 
 /** Correspondance à l'intention alimentaire de la requête (famille stricte). */
-export function matchesQueryIntent(item: RelevanceItem, query: string): boolean {
-  const intent = detectQueryIntent(query);
+export function matchesQueryIntent(
+  item: RelevanceItem,
+  query: string,
+  options: { loose?: boolean } = {}
+): boolean {
+  const intent = options.loose ? detectQueryIntentLoose(query) : detectQueryIntent(query);
   if (!intent) return true;
+  if (intent.requires && !intent.requires.test(normalizeSearchText(item.name))) return false;
+  if (intent.excludes && intent.excludes.test(normalizeSearchText(`${item.name} ${item.description ?? ""}`))) {
+    return false;
+  }
   const identity = identityOf(item);
   if (intent.families.includes(identity.family)) return true;
   if (identity.family === "other" && intent.allowOther) {

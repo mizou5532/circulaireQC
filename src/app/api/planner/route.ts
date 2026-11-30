@@ -1,6 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
-import { sanitizePostalCode, searchFlyerItems } from "@/lib/flipp";
+import { enrichFlyerItemsWithDetails, sanitizePostalCode, searchFlyerItems } from "@/lib/flipp";
 import { formatCAD } from "@/lib/pricing";
+import {
+  describePlannerUnit,
+  effectivePlannerPrice,
+  filterPlannerOffers,
+  choosePlannerDimension,
+  plannerLineCost,
+  plannerRankValue,
+  sortPlannerOffers,
+} from "@/lib/planner-engine";
 import type {
   FlyerItem,
   LoyaltyProgram,
@@ -11,18 +20,6 @@ import type {
 } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
-
-function effectivePrice(item: FlyerItem, activeLoyalty: Set<LoyaltyProgram>): number | null {
-  if (item.price === null) return null;
-  if (
-    item.loyaltyInfo &&
-    item.loyaltyInfo.netPrice !== null &&
-    activeLoyalty.has(item.loyaltyInfo.program)
-  ) {
-    return item.loyaltyInfo.netPrice;
-  }
-  return item.price;
-}
 
 const MEAT_PATTERN = /\b(poulet|boeuf|bœuf|agneau|veau|dinde|viande|haché|hache|steak|saucisse|merguez|escalope|bifteck)\b/i;
 
@@ -71,14 +68,21 @@ export async function POST(request: NextRequest) {
           rawOffers = await searchFlyerItems(staple.query, postalCode).catch(() => []);
         }
 
-        const filtered = rawOffers.filter((it) => {
-          if (it.price === null || it.price <= 0) return false;
-          if (shouldPreferHalal || halalPreference) {
-            const low = it.name.toLowerCase();
-            if (/\b(porc|pork|bacon|jambon|ham|bière|biere|vin )\b/.test(low)) return false;
-          }
-          return true;
-        });
+        // V3.5 (P0-5) : garde alimentaire + intention de famille + bannières d'épicerie seulement
+        const halal = shouldPreferHalal || halalPreference;
+        const prefiltered = sortPlannerOffers(
+          filterPlannerOffers(staple.query, rawOffers, { halal }),
+          activeLoyalty
+        );
+        // Enrichissement Flipp /items/{id} des 5 meilleures candidates (formats 454 g, 4 L…) puis
+        // nouveau filtrage (la description peut révéler « aromatisé », « 125 g »…) — ~150 ms en parallèle.
+        const enrichedTop = await enrichFlyerItemsWithDetails(prefiltered.slice(0, 5), postalCode, 5).catch(
+          () => prefiltered.slice(0, 5)
+        );
+        const filtered = [
+          ...filterPlannerOffers(staple.query, enrichedTop, { halal }),
+          ...prefiltered.slice(5),
+        ];
 
         const activeOffers: FlyerItem[] = [];
         const previewOffers: FlyerItem[] = [];
@@ -93,12 +97,8 @@ export async function POST(request: NextRequest) {
           }
         }
 
-        const sortByBest = (arr: FlyerItem[]) =>
-          [...arr].sort((a, b) => {
-            const pa = effectivePrice(a, activeLoyalty) ?? 999;
-            const pb = effectivePrice(b, activeLoyalty) ?? 999;
-            return pa - pb;
-          });
+        // V3.5 (P0-5) : classement au vrai $/lb pour le vendu au poids, sinon au prix net
+        const sortByBest = (arr: FlyerItem[]) => sortPlannerOffers(arr, activeLoyalty);
 
         const sortedActive = sortByBest(activeOffers);
         const sortedPreview = sortByBest(previewOffers);
@@ -106,31 +106,43 @@ export async function POST(request: NextRequest) {
         const bestActive = sortedActive[0] ?? null;
         const bestPreview = sortedPreview[0] ?? null;
 
+        // V3.5 (P0-5) : comparaison semaine courante vs avant-première sur la MÊME base
+        // ($/lb pour le vendu au poids, prix net sinon) + prix toujours affiché avec son unité.
+        const dimension = choosePlannerDimension(filtered);
+        const weightMode = dimension === "weight";
+        const unitSuffix = dimension === "weight" ? "/lb" : dimension === "volume" ? "/100 ml" : "";
+        const shownPrice = (o: FlyerItem) => {
+          const eff = effectivePlannerPrice(o, activeLoyalty);
+          const base = eff !== null && eff !== o.price ? `${formatCAD(eff)} net` : o.priceDisplay;
+          if (weightMode && o.unitInfo?.perLb && o.unitInfo.rawUnit !== "lb") {
+            return `${base} = ${formatCAD(plannerRankValue(o, activeLoyalty, "weight"))}/lb`;
+          }
+          return base;
+        };
+
         let timingAdvice: PlannerStapleResult["timingAdvice"] = "neutral";
         let timingMessage = bestActive
-          ? `Meilleur prix actuel chez ${bestActive.merchant} (${formatCAD(
-              effectivePrice(bestActive, activeLoyalty)
-            )}).`
+          ? `Meilleur prix actuel chez ${bestActive.merchant} (${shownPrice(bestActive)}).`
           : "Aucun rabais en circulaire cette semaine.";
 
-        if (bestActive && bestPreview) {
-          const pAct = effectivePrice(bestActive, activeLoyalty) ?? 999;
-          const pPre = effectivePrice(bestPreview, activeLoyalty) ?? 999;
+        const pActRaw = bestActive ? plannerRankValue(bestActive, activeLoyalty, dimension) : null;
+        const pPreRaw = bestPreview ? plannerRankValue(bestPreview, activeLoyalty, dimension) : null;
+        if (bestActive && bestPreview && pActRaw !== null && pPreRaw !== null) {
+          const pAct = pActRaw;
+          const pPre = pPreRaw;
           const diff = Math.round((pAct - pPre) * 100) / 100;
           if (diff >= 0.35) {
             timingAdvice = "wait_next_week";
-            timingMessage = `Attends jeudi : baisse de ${formatCAD(diff)} prévue chez ${
+            timingMessage = `Attends jeudi : baisse de ${formatCAD(diff)}${unitSuffix} prévue chez ${
               bestPreview.merchant
-            } (${formatCAD(pPre)}) !`;
+            } (${shownPrice(bestPreview)}) !`;
           } else if (diff <= -0.35) {
             timingAdvice = "buy_now";
-            timingMessage = `Achète avant mercredi minuit : ${formatCAD(Math.abs(diff))} moins cher cette semaine (${bestActive.merchant}) !`;
+            timingMessage = `Achète avant mercredi minuit : ${formatCAD(Math.abs(diff))}${unitSuffix} moins cher cette semaine (${bestActive.merchant}) !`;
           }
         } else if (!bestActive && bestPreview) {
           timingAdvice = "wait_next_week";
-          timingMessage = `En spécial dès jeudi chez ${bestPreview.merchant} (${formatCAD(
-            effectivePrice(bestPreview, activeLoyalty)
-          )}).`;
+          timingMessage = `En spécial dès jeudi chez ${bestPreview.merchant} (${shownPrice(bestPreview)}).`;
         } else if (bestActive) {
           const vt = bestActive.validTo ? Date.parse(bestActive.validTo) : NaN;
           if (!Number.isNaN(vt) && vt - now <= 48 * 3600 * 1000 && vt > now) {
@@ -139,6 +151,7 @@ export async function POST(request: NextRequest) {
           }
         }
 
+        const unitSource = bestActive ?? bestPreview;
         return {
           staple,
           bestActive,
@@ -146,6 +159,8 @@ export async function POST(request: NextRequest) {
           timingAdvice,
           timingMessage,
           alternativeOffers: sortedActive.slice(0, 6),
+          unitNote: unitSource ? describePlannerUnit(unitSource, staple.quantity) : null,
+          bestLineCost: bestActive ? plannerLineCost(bestActive, staple.quantity, activeLoyalty) : null,
         };
       })
     );
@@ -175,10 +190,10 @@ export async function POST(request: NextRequest) {
       const exact = r.alternativeOffers.find(
         (o) => o.merchant.toLowerCase() === store.toLowerCase()
       );
-      if (exact) return (effectivePrice(exact, activeLoyalty) ?? 0) * r.staple.quantity;
+      if (exact) return plannerLineCost(exact, r.staple.quantity, activeLoyalty);
       // Fallback estimate if store doesn't have it on flyer this week (~18% above cheapest flyer)
-      const cheapest = effectivePrice(r.alternativeOffers[0], activeLoyalty) ?? 0;
-      return Math.round(cheapest * 1.18 * r.staple.quantity * 100) / 100;
+      const cheapest = plannerLineCost(r.alternativeOffers[0], r.staple.quantity, activeLoyalty);
+      return Math.round(cheapest * 1.18 * 100) / 100;
     };
 
     // Single-store simulations
@@ -224,10 +239,14 @@ export async function POST(request: NextRequest) {
     // 1-stop Imbattable at preferred priceMatchStore (gets best flyer price across all stores!)
     let optimalTotal = 0;
     let priceMatchCount = 0;
+    let loyaltySavingsApplied = 0;
     for (const r of pricedStaples) {
       const best = r.bestActive ?? r.alternativeOffers[0];
       if (!best) continue;
-      optimalTotal += (effectivePrice(best, activeLoyalty) ?? 0) * r.staple.quantity;
+      optimalTotal += plannerLineCost(best, r.staple.quantity, activeLoyalty);
+      loyaltySavingsApplied +=
+        plannerLineCost(best, r.staple.quantity, new Set()) -
+        plannerLineCost(best, r.staple.quantity, activeLoyalty);
       if (best.merchant.toLowerCase() !== priceMatchStore.toLowerCase()) {
         priceMatchCount += 1;
       }
@@ -281,6 +300,7 @@ export async function POST(request: NextRequest) {
       simulations,
       hasPreviewFlyers,
       estimatedOptimalTotal: optimalTotal,
+      loyaltySavingsApplied: Math.max(0, Math.round(loyaltySavingsApplied * 100) / 100),
     };
 
     return NextResponse.json(response);

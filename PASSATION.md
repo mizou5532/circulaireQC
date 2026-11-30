@@ -84,6 +84,8 @@ circulaireQC/
     │   ├── query-relevance.ts         # ★ V3.5 : pertinence par intention (« beurre » → dairy_butter…) + Précision stricte, partagée Comparer/Planif/Favoris/IA
     │   ├── compare-sort.ts            # ★ V3.5 : tri comparateur sans mélange d'unités ($/lb vendu au poids, groupes poids/volume/unité, note /10)
     │   ├── barcode-lookup.ts          # ★ V3.5 : normalisation défensive de /api/barcode (offers toujours un tableau)
+    │   ├── planner-engine.ts          # ★ V3.5 : moteur pur du Planificateur (filtre intention, dimension $/lb|$/100ml, coût de ligne, libellé d'unité)
+    │   ├── deal-score.ts              # ★ V3.5 : note d'aubaine unifiée fiche ↔ grille ↔ Aubaines (computeUnifiedDealScore)
     │   ├── flyer-gestures.ts          # ★ NOUVEAU V3.4 : Logique pure pavé tactile MacBook (pincement-seulement zoom, pan 2 doigts, pinch tactile, clamp)
     │   ├── ai-key.ts                  # ★ NOUVEAU V3.4 : Génération/parsing/masquage clé API client+serveur (cqc_<SYNC>_<32hex>)
     │   ├── ai-auth.ts                 # ★ NOUVEAU V3.4 : Authentification serveur timingSafeEqual (Bearer / X-API-Key / ?apiKey) + lecture/écriture
@@ -203,7 +205,7 @@ circulaireQC/
 ### 🟡 En cours / Planifié (V3.5 — Plan QA complet en attente d'accord utilisateur)
 - [ ] **Plan complet documenté dans [`QA_PLAN_V35.md`](./QA_PLAN_V35.md)** suite au compte rendu QA exhaustif Bureau (Critique `#1`–`#6`, Majeur `#7`–`#18`, Moyen/Mineur `#19`–`#22`) + Mobile (`A1`–`A13`, `B14`–`B25`).
 - [x] **Lot 1 (P0)** ✅ : Crash scanneur « Nutella 725g » (`BarcodeScannerModal.tsx` + `/api/barcode/[code]` + `ErrorBoundary.tsx` + `error.tsx` / `global-error.tsx`), bug `$/lb` vs `/kg` facteur `2,2×` (`pricing.ts`), tri comparateur multi-unités + tri note `/10` (`compare-sort.ts`), garde non alimentaire (`food-guard.ts`) & intention de recherche (`query-relevance.ts`).
-- [ ] **Lot 2 (P0)** : Fiabilité Planificateur (anti-faux-appariements + unités explicites + signe positif) & harmonisation des scores (`analytics.ts` vs grille vs Podium `PromosView`).
+- [x] **Lot 2 (P0)** ✅ : Fiabilité Planificateur (`planner-engine.ts` : intention souple, dimension `$/lb`/`$/100 ml`, enrichissement top 5, unités explicites, `Économie : +X $`, aperçu avant envoi) & note unifiée (`deal-score.ts` dans `analytics.ts`, Podium trié par note `/10`, Duel sur aubaines qualifiées).
 - [ ] **Lot 3 (P1)** : Déduplication (Maxi, Shoppers/Pharmaprix, double Costco Favoris, `SplitFlyerView`), refonte rayons `classifyAisle` (dont `œ → oe` pour `Œufs`, non-food prioritaire, suppression « Avec os » sur beurre), prix unitaires multipacks bière & exclusion `$/100ml` non-food.
 - [ ] **Lot 4 (P1)** : Articles sans prix (« Voir circulaire »), cohérence compteurs/signe économies (`+4,02 $` vert)/Budget multi-listes, bascule Halal ON/OFF + reset + alertes pertinentes + fallback vignettes.
 - [ ] **Lot 5 (P1)** : Lecteur circulaire responsive bureau (`ResizeObserver`) + préchargement P+1 + recherche mobile (`A1`), Imbattable non autoréférentiel, StatCan fenêtre/cycle honnête/Ritz vs Triscuit, navigation mobile `Favoris` + renommage `Panier → Tournée`, `TopDealsStrip` & `SplitFlyerView` alimentaires, gestionnaire listes de magasins dans `FavoritesView`.
@@ -242,6 +244,8 @@ circulaireQC/
 19. **Flush immédiat sur modification `aiAccess`** : Dans `AppShell.tsx`, `onUpdateAiAccess` annule le timer debounce de 600 ms et envoie immédiatement `PUT /api/profile` afin que le bouton *« Tester la connexion IA »* ou un collage immédiat dans Claude/ChatGPT trouve la clé à jour dans Supabase sans délai.
 21. **Cycles d'import (V3.5)** : `food-guard.ts` ne doit importer QUE `pricing.ts` ; `query-relevance.ts` est le seul module qui combine `product-matcher` + `search-taxonomy` + `food-guard`. Ne jamais importer `product-matcher` depuis `search-taxonomy.ts` ou `food-guard.ts` (cycle). `pricing.ts` garde sa propre regex `NON_FOOD_INFERENCE_GUARD` pour la même raison.
 22. **Prix au poids (V3.5)** : `parseNormalizedUnit` arbitre `/lb` vs `/kg` PAR LA VALEUR quand le texte contient l'équivalent légal (`6,28 $/kg` ≈ `2,85 × 2,2046`) et traite un jeton `lb`/`lbs` isolé (non précédé d'un nombre) comme un prix à la livre. « 2 lb » précédé d'un nombre reste un poids. Garder le test d'invariant `perLb / per100g ≈ 4,5359`.
+24. **Note d'aubaine (V3.5)** : ne jamais réintroduire une formule de score parallèle dans `analytics.ts` — toujours partir de `estimateQuickDealScore10` via `computeUnifiedDealScore()` (`deal-score.ts`). Le Podium et le Top sont triés par `quickScore10` (note AFFICHÉE) en clé primaire.
+25. **Planificateur (V3.5)** : filtrer avec `filterPlannerOffers()` (garde + intention souple) et trier avec `sortPlannerOffers()` ; les intentions acceptent `requires` / `excludes` (ex. lait ≠ « lait de beurre », cheddar requis). Les descriptions Flipp peuvent contenir de vraies coquilles (« Beurre Compliments 545 g » chez Bonichoix) : ce n'est pas un bug de parsing.
 23. **Tri comparateur (V3.5)** : ne jamais trier sur `a.price - b.price` brut ni sur `per100g ?? per100ml ?? perUnit` mélangés — toujours passer par `sortCompareItems()` (`compare-sort.ts`).
 20. **Pièges découverts par l'audit QA du 30 nov. 2026 (à corriger en V3.5 — voir `QA_PLAN_V35.md`)** :
     - `pricing.ts` (`parseNormalizedUnit`) : Flipp envoie `postPriceText = "LB"` sans `/`, ce qui faisait rater la branche `/lb` et tomber sur `/kg` dans `description` (erreur facteur `2,20462×`).
@@ -304,4 +308,9 @@ circulaireQC/
 - **Anti-faux-appariements** : `food-guard.ts`, `query-relevance.ts`, famille `non_food` + `bread_sliced` + craquelins dans `product-matcher.ts`, branchement `analytics.ts`, `ai-tools.ts`, `CompareView.tsx`.
 - **Tri** : `compare-sort.ts` + sélecteur « Meilleure note (/10) » + bandeau formats mélangés dans `CompareView.tsx`.
 - **Tests** : `src/lib/__tests__/v35-lot1.test.ts` (25 tests) → `npm test` 110/110, `npm run lint` 0 erreur / 0 warning, `npm run build` OK.
+
+### 2026-11-30 — Claude (Session 14 — V3.5 Lot 2 : Planificateur fiable & note unifiée)
+- `src/lib/planner-engine.ts` (nouveau), `src/app/api/planner/route.ts` (filtre intention + enrichissement top 5 + dimension + `unitNote`/`bestLineCost`/`loyaltySavingsApplied`), `src/components/PlannerView.tsx` (`Économie : +X $`, bandeau avant-premières, aperçu à cocher avant envoi, transparence fidélité), `src/lib/types.ts`.
+- `src/lib/deal-score.ts` (nouveau) + `analytics.ts` (score unifié), `promos-engine.ts` (tri `quickScore10` primaire, moyenne Duel sur aubaines qualifiées), `PromosView.tsx` (textes honnêtes), `query-relevance.ts` (`detectQueryIntentLoose`, `requires`/`excludes`, intention cheddar), `product-matcher.ts` (burgers pluriels, lait frappé/aromatisé, crémier à café).
+- Tests `v35-lot2.test.ts` → 121/121, lint 0/0, build OK, rejeu live Pack Classique validé.
 

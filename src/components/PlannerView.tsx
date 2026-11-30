@@ -88,6 +88,9 @@ export function PlannerView({
   const [plan, setPlan] = useState<PlannerResponse | null>(null);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // V3.5 (P0-5) : aperçu avant « Tout envoyer dans Ma Liste » (décocher un article possible)
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [excludedFromSend, setExcludedFromSend] = useState<Set<string>>(() => new Set());
 
   const runPlanner = async (overrideStaples?: StapleItem[]) => {
     const list = overrideStaples ?? staples;
@@ -109,6 +112,8 @@ export function PlannerView({
       if (!res.ok) throw new Error("Erreur");
       const data = (await res.json()) as PlannerResponse;
       setPlan(data);
+      setReviewOpen(false);
+      setExcludedFromSend(new Set());
     } catch {
       setError("Impossible de calculer la tournée optimale pour le moment.");
     } finally {
@@ -141,7 +146,8 @@ export function PlannerView({
             </h1>
             <p className="text-xs sm:text-sm text-[#535C57] mt-1">
               Simule en dollars <strong>1 arrêt vs 2 arrêts vs Imbattable ({priceMatchStore})</strong>,
-              compare <strong>cette semaine vs semaine prochaine</strong> et intègre tes cartes fidélité QC.
+              compare <strong>cette semaine vs semaine prochaine</strong> (dès que les avant-premières
+              sont publiées) et intègre tes cartes fidélité QC.
             </p>
           </div>
 
@@ -315,23 +321,82 @@ export function PlannerView({
           {plan && plan.results.some((r) => r.bestActive) && (
             <button
               type="button"
-              onClick={() => {
-                const picks = plan.results
-                  .filter((r): r is typeof r & { bestActive: FlyerItem } => Boolean(r.bestActive))
-                  .map((r) => ({
-                    item: r.bestActive,
-                    isPriceMatch:
-                      r.bestActive.merchant.toLowerCase() !== priceMatchStore.toLowerCase(),
-                  }));
-                onAddAllBestToList(picks);
-              }}
+              onClick={() => setReviewOpen((v) => !v)}
+              aria-expanded={reviewOpen}
               className="inline-flex items-center gap-1.5 rounded-xl bg-[#D94E28] px-4 py-2.5 text-xs font-extrabold text-white hover:bg-[#B83B19] transition cursor-pointer"
             >
               <ShoppingBasket className="h-4 w-4" />
-              Tout envoyer dans Ma Liste ({plan.results.filter((r) => r.bestActive).length} articles)
+              Envoyer dans Ma Liste… ({plan.results.filter((r) => r.bestActive).length} articles)
             </button>
           )}
         </div>
+
+        {/* V3.5 (P0-5) : aperçu + confirmation avant l'envoi groupé */}
+        {plan && reviewOpen && (
+          <div className="rounded-2xl border border-[#E5DFD3] bg-[#FAF8F4] p-3 space-y-2">
+            <div className="text-xs font-extrabold text-[#181C1A]">
+              Vérifie les articles avant de les ajouter (décoche ceux que tu ne veux pas) :
+            </div>
+            <ul className="space-y-1">
+              {plan.results
+                .filter((r): r is typeof r & { bestActive: FlyerItem } => Boolean(r.bestActive))
+                .map((r) => {
+                  const checked = !excludedFromSend.has(r.staple.id);
+                  return (
+                    <li key={r.staple.id}>
+                      <label className="flex items-center gap-2 text-xs cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() =>
+                            setExcludedFromSend((prev) => {
+                              const next = new Set(prev);
+                              if (next.has(r.staple.id)) next.delete(r.staple.id);
+                              else next.add(r.staple.id);
+                              return next;
+                            })
+                          }
+                          className="accent-[#114B3C]"
+                        />
+                        <span className="font-semibold text-[#181C1A]">{r.staple.label}</span>
+                        <span className="text-[#535C57] truncate">
+                          → {r.bestActive.merchant} : {r.bestActive.name} ({r.bestActive.priceDisplay})
+                        </span>
+                      </label>
+                    </li>
+                  );
+                })}
+            </ul>
+            <div className="flex flex-wrap gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  const picks = plan.results
+                    .filter((r): r is typeof r & { bestActive: FlyerItem } => Boolean(r.bestActive))
+                    .filter((r) => !excludedFromSend.has(r.staple.id))
+                    .map((r) => ({
+                      item: r.bestActive,
+                      isPriceMatch:
+                        r.bestActive.merchant.toLowerCase() !== priceMatchStore.toLowerCase(),
+                    }));
+                  if (picks.length > 0) onAddAllBestToList(picks);
+                  setReviewOpen(false);
+                }}
+                className="rounded-xl bg-[#114B3C] px-4 py-2 text-xs font-extrabold text-white hover:bg-[#0C392D] cursor-pointer"
+              >
+                Confirmer l&apos;ajout (
+                {plan.results.filter((r) => r.bestActive && !excludedFromSend.has(r.staple.id)).length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setReviewOpen(false)}
+                className="rounded-xl border border-[#E5DFD3] bg-white px-4 py-2 text-xs font-bold text-[#181C1A] hover:bg-[#EFEAE0] cursor-pointer"
+              >
+                Annuler
+              </button>
+            </div>
+          </div>
+        )}
 
         {error && <p className="text-xs font-semibold text-[#D94E28]">{error}</p>}
       </div>
@@ -343,6 +408,14 @@ export function PlannerView({
             <Award className="h-5 w-5 text-[#114B3C]" />
             Simulateur chiffré : 1 arrêt vs 2 arrêts vs Imbattable
           </h2>
+          <p className="px-1 text-[11px] text-[#535C57]">
+            {loyaltyCards.length === 0
+              ? "Aucune carte fidélité cochée : totaux au prix affiché en circulaire."
+              : (plan.loyaltySavingsApplied ?? 0) > 0
+                ? `Points fidélité déduits dans le total 1 arrêt : ${formatCAD(plan.loyaltySavingsApplied ?? 0)} (cartes cochées seulement).`
+                : "0,00 $ de points fidélité applicables cette semaine sur ces articles (cartes cochées)."}
+            {" "}Viandes et vrac : estimés à 1 lb par incontournable.
+          </p>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
             {plan.simulations.map((sim, idx) => {
               const isWinner = idx === 0;
@@ -369,8 +442,11 @@ export function PlannerView({
                             : "Sans Imbattable"}
                       </span>
                       {sim.savingsVsWorst > 0 && (
-                        <span className="font-mono text-xs font-extrabold text-[#114B3C]">
-                          -{formatCAD(sim.savingsVsWorst)}
+                        <span
+                          className="font-mono text-xs font-extrabold text-[#114B3C] whitespace-nowrap"
+                          title="Économie par rapport au magasin le plus cher de la simulation"
+                        >
+                          Économie : +{formatCAD(sim.savingsVsWorst)}
                         </span>
                       )}
                     </div>
@@ -412,6 +488,12 @@ export function PlannerView({
                 : "Circulaires actifs de la semaine"}
             </span>
           </div>
+          {!plan.hasPreviewFlyers && (
+            <div className="border-b border-[#EFEAE0] bg-[#FBF5E6] px-4 py-2 text-[11px] text-[#6B4E12]">
+              🗓️ Les circulaires de la semaine prochaine ne sont pas encore publiés : la comparaison
+              « semaine prochaine » apparaîtra dès les avant-premières (mardi soir / mercredi).
+            </div>
+          )}
 
           <div className="divide-y divide-[#EFEAE0]">
             {plan.results.map((r) => {
@@ -481,6 +563,9 @@ export function PlannerView({
                           <div className="font-mono text-[10px] text-[#114B3C]">
                             {best.unitInfo.displayBadge}
                           </div>
+                        )}
+                        {r.unitNote && (
+                          <div className="text-[10px] text-[#7F8782] max-w-[200px]">{r.unitNote}</div>
                         )}
                       </div>
                       <button

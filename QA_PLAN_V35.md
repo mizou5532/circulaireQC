@@ -21,8 +21,9 @@
 - [x] Tests : `src/lib/__tests__/v35-lot1.test.ts` (25 tests) — `npm test` 110/110, lint 0/0, build OK.
 
 ### Lot 2 — Fiabilité Planificateur & Harmonisation des Scores
-- [ ] `[P0-5]` Planificateur fiable (garde alimentaire + intention, prix unitaire au poids, unités explicites, `Économie : +X $`, bandeau avant-premières, aperçu avant envoi dans la liste).
-- [ ] `[P0-6]` Scores cohérents (fiche vs grille vs Podium), Duel bannières sur aubaines qualifiées, encadré « Comment c'est classé » honnête.
+- [x] `[P0-5]` Planificateur fiable — nouveau moteur pur `src/lib/planner-engine.ts` : garde alimentaire + intention « souple » (`detectQueryIntentLoose` : « poulet halal » → poulet, « Lait 2 L / 4 L » → lait, « fromage cheddar » → cheddar requis), exclusions vérifiées en direct (lait de coco, lait frappé/aromatisé, babeurre, pain de suif Home Hardware, gobelets & crémier à café, burgers, beurre à l'ail 125 g), classement par dimension (`$/lb` ou `$/100 ml` dès que ≥ 2 offres l'exposent, sinon prix net), enrichissement Flipp des 5 meilleures candidates, coût de ligne au `$/lb × livres estimées`, libellé d'unité explicite (`unitNote`), messages « semaine prochaine » sur la même base (`/lb`), `Économie : +X $`, bandeau « avant-premières mardi soir / mercredi », aperçu à cocher + confirmation avant l'envoi groupé, total de points fidélité réellement déduits (`loyaltySavingsApplied`).
+- [x] `[P0-6]` Note unifiée `src/lib/deal-score.ts` (`computeUnifiedDealScore`) branchée dans `analytics.ts` : part de la note `/10` de la grille, bonus prix régulier / médiane / StatCan, pénalité proportionnelle au surcoût (Lactantia 4,97 $ vs IGA 4,77 $ → « Très bon prix » 8,4 + « 0,20 $ moins cher chez IGA — idéal Imbattable »). Podium/Top trié par `quickScore10` affiché (départage `surpriseScore`), Duel = moyenne des aubaines qualifiées, encadré « Comment c'est classé » reformulé (plus de « zéro faux prix », « au plus 3 offres », bannières alimentaires détectées).
+- [x] Tests : `src/lib/__tests__/v35-lot2.test.ts` (11 tests) — `npm test` 121/121, lint 0/0, build OK ; rejeu live du Pack Classique (`/api/planner`) : poulet 3,99 $/lb Adonis, bœuf haché 4,97 $/lb, plus aucun non-alimentaire.
 
 ### Lot 3 — Rayons, Prix Unitaires Multipacks & Déduplication
 - [ ] `[P1-7]` Déduplication (Flipp `searchFlyerItems`, `SplitFlyerView`, double Costco Favoris).

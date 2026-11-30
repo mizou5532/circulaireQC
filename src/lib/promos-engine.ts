@@ -387,9 +387,11 @@ export function buildWeeklyPromosReport(params: {
   }
 
   // Strictly deterministic total-order sort (identical output regardless of input row order!)
+  // V3.5 (P0-6) : la note /10 AFFICHÉE est la clé primaire (le Podium #1 ≥ #2 ≥ #3 toujours),
+  // `surpriseScore` (records, saison, fidélité) ne sert plus qu'à départager les égalités.
   const ranked = [...deduped].sort((a, b) => {
-    if (b.surpriseScore !== a.surpriseScore) return b.surpriseScore - a.surpriseScore;
     if (b.quickScore10 !== a.quickScore10) return b.quickScore10 - a.quickScore10;
+    if (b.surpriseScore !== a.surpriseScore) return b.surpriseScore - a.surpriseScore;
     if ((b.discountPercent ?? 0) !== (a.discountPercent ?? 0)) {
       return (b.discountPercent ?? 0) - (a.discountPercent ?? 0);
     }
@@ -467,10 +469,13 @@ export function buildWeeklyPromosReport(params: {
         (i) => i.quickScore10 >= 8.0 || i.isHistoricalLow || (i.discountPercent ?? 0) >= 35
       );
       const top = group.items[0];
+      // V3.5 (P0-6) : moyenne calculée sur les AUBAINES QUALIFIÉES (ou, à défaut, sur les 5 meilleures
+      // offres) au lieu d'une moyenne plate tirée vers 5,4/10 par les articles sans prix barré.
+      const scorePool = (greatDeals.length > 0 ? greatDeals : group.items.slice(0, 5)).map(
+        (i) => i.quickScore10
+      );
       const avgScore10 =
-        Math.round(
-          (group.items.reduce((sum, i) => sum + i.quickScore10, 0) / group.items.length) * 10
-        ) / 10;
+        Math.round((scorePool.reduce((sum, v) => sum + v, 0) / scorePool.length) * 10) / 10;
       const discounts = group.items
         .map((i) => i.discountPercent)
         .filter((d): d is number => d !== null);
