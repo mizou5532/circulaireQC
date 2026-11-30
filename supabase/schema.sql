@@ -47,6 +47,13 @@ CREATE TABLE IF NOT EXISTS public.user_profiles (
 ALTER TABLE public.price_snapshots ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.user_profiles ENABLE ROW LEVEL SECURITY;
 
+-- Permissions explicites (requis sur les projets Supabase récents pour éviter l'erreur 42501 permission denied)
+GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
+GRANT ALL ON TABLE public.price_snapshots TO service_role;
+GRANT ALL ON TABLE public.user_profiles TO service_role;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO service_role;
+GRANT SELECT ON TABLE public.price_snapshots TO anon, authenticated;
+
 -- Lecture publique en lecture seule des relevés de prix (optionnel si accès client direct un jour)
 DO $$
 BEGIN

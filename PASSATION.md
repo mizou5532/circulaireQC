@@ -119,6 +119,7 @@ circulaireQC/
 2. **React 19 ESLint (`react-hooks/set-state-in-effect`)** : Ne jamais appeler `setState` de façon synchrone dans un `useEffect`.
 3. **Flipp `/flipp/items/{id}`** : Le champ prix s'appelle `current_price` (et non `price`). Géré via `it.current_price ?? it.price` dans `flipp.ts`.
 4. **URLs HTTP Wishabi** : Toujours normaliser via `normalizeHttpsUrl()`.
+5. **Supabase `42501 permission denied for table`** : Sur les projets Supabase récents, les tables créées via SQL Editor nécessitent des `GRANT ALL ON TABLE ... TO service_role` + `GRANT USAGE, SELECT ON ALL SEQUENCES ... TO service_role` explicites (inclus dans `supabase/schema.sql`).
 
 ---
 
