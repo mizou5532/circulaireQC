@@ -168,4 +168,79 @@ describe("promos-engine.ts — Grandes Promos & Surprises de la semaine", () => 
     assert.equal(halalReport.biggestSurprises[0].id, 12);
     assert.equal(halalReport.biggestSurprises[0].merchantLogo, "/icons/logos/adonis.png");
   });
+
+  it("produces 100% deterministic ordering regardless of input row arrival order and rejects legacy fake Costco $5 meat rebates", () => {
+    const fixedDate = new Date("2026-11-28T12:00:00Z");
+    const rows: SnapshotDealRow[] = [
+      makeRow({
+        flyer_item_id: 201,
+        merchant_name: "Costco",
+        product_name: "Poitrine de poulet désossée sans peau",
+        normalized_key: "poulet_costco_bogus",
+        aisle: "Viandes & poissons",
+        price: 5.0,
+        original_price: 10.0,
+        sale_story: "Rabais instantané Costco de 5,00 $ en entrepôt",
+      }),
+      makeRow({
+        flyer_item_id: 202,
+        merchant_name: "Maxi",
+        product_name: "Beurre Lactantia 454 g",
+        normalized_key: "beurre_lactantia",
+        price: 4.88,
+        original_price: 7.49,
+        sale_story: "Économisez 35 %",
+      }),
+      makeRow({
+        flyer_item_id: 203,
+        merchant_name: "Super C",
+        product_name: "Fromage cheddar P'tit Québec 400 g",
+        normalized_key: "cheddar_ptit_quebec",
+        price: 4.44,
+        original_price: 7.99,
+        sale_story: "Rabais 44 %",
+      }),
+      makeRow({
+        flyer_item_id: 204,
+        merchant_name: "IGA",
+        product_name: "Saumon frais de l'Atlantique",
+        normalized_key: "saumon_frais",
+        aisle: "Viandes & poissons",
+        price: 8.99,
+        original_price: 14.99,
+        unit_badge: "8,99 $/lb",
+        sale_story: "Rabais 40 %",
+      }),
+    ];
+
+    const reportA = buildWeeklyPromosReport({
+      postalCode: "H2X1Y4",
+      halalOnly: false,
+      backend: "supabase",
+      activeRows: rows,
+      historyByKey: new Map(),
+      nowDate: fixedDate,
+    });
+    const reportB = buildWeeklyPromosReport({
+      postalCode: "H2X1Y4",
+      halalOnly: false,
+      backend: "supabase",
+      activeRows: [...rows].reverse(),
+      historyByKey: new Map(),
+      nowDate: fixedDate,
+    });
+
+    // Legacy bogus Costco $5 meat rebate must be completely excluded
+    assert.equal(
+      reportA.biggestSurprises.some((i) => i.id === 201),
+      false,
+      "Bogus Costco $5/-50% chicken rebate row must be excluded"
+    );
+    assert.deepEqual(
+      reportA.biggestSurprises.map((i) => i.id),
+      reportB.biggestSurprises.map((i) => i.id),
+      "Ordering must be 100% deterministic regardless of DB row order"
+    );
+    assert.ok(reportA.weekLabel && reportA.weekLabel.startsWith("Semaine du"));
+  });
 });

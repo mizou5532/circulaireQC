@@ -21,6 +21,7 @@ describe("appearance settings & theming", () => {
 
   it("preserves valid custom theme, color, layout, and viewer preferences", () => {
     const custom: UserAppearanceSettings = {
+      uiMode: "complet",
       surface: "oled",
       accent: "laurent",
       containerWidth: "wide",
@@ -39,10 +40,13 @@ describe("appearance settings & theming", () => {
       defaultFullscreenBackdrop: "black",
     };
     assert.deepEqual(normalizeAppearance(custom), custom);
+    assert.equal(normalizeAppearance({ surface: "mist" }).surface, "mist");
+    assert.equal(DEFAULT_APPEARANCE.uiMode, "epure");
   });
 
   it("sanitizes invalid enum values back to safe defaults", () => {
     const malformed = {
+      uiMode: "mega_clutter",
       surface: "neon_invalid",
       accent: "rainbow",
       containerWidth: "huge",
@@ -56,6 +60,7 @@ describe("appearance settings & theming", () => {
     } as unknown as Partial<UserAppearanceSettings>;
 
     const result = normalizeAppearance(malformed);
+    assert.equal(result.uiMode, DEFAULT_APPEARANCE.uiMode);
     assert.equal(result.surface, DEFAULT_APPEARANCE.surface);
     assert.equal(result.accent, DEFAULT_APPEARANCE.accent);
     assert.equal(result.containerWidth, DEFAULT_APPEARANCE.containerWidth);

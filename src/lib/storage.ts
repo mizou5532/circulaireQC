@@ -335,9 +335,10 @@ export async function getWeeklyRecordCandidatesStore(params: {
   if (!sb) return sqlite.getWeeklyRecordCandidates(params);
 
   const cleanPostal = params.postalCode.toUpperCase().replace(/\s+/g, "");
-  const limit = Math.min(Math.max(params.limit ?? 650, 100), 1000);
+  const limit = Math.min(Math.max(params.limit ?? 900, 100), 1400);
   const nowIso = new Date().toISOString();
 
+  // Fetch deterministically (NO volatile observed_at DESC that shifts every time a user views a flyer!)
   const { data: activeData, error: activeError } = await sb
     .from("price_snapshots")
     .select(
@@ -349,21 +350,49 @@ export async function getWeeklyRecordCandidatesStore(params: {
     .not("cutout_image_url", "is", null)
     .or(`valid_to.is.null,valid_to.gte.${nowIso}`)
     .order("original_price", { ascending: false, nullsFirst: false })
-    .order("observed_at", { ascending: false })
-    .limit(limit);
+    .order("price", { ascending: true })
+    .order("flyer_item_id", { ascending: true })
+    .limit(1800);
 
   if (activeError || !activeData) {
     console.error("[Supabase getWeeklyRecordCandidates]", activeError?.message);
     return sqlite.getWeeklyRecordCandidates(params);
   }
 
-  let activeRows = activeData as sqlite.SnapshotDealRow[];
+  let rawRows = activeData as sqlite.SnapshotDealRow[];
   if (params.merchants && params.merchants.length > 0) {
     const allowed = new Set(params.merchants.map((m) => m.toLowerCase().trim()));
-    activeRows = activeRows.filter((r) => allowed.has(r.merchant_name.toLowerCase().trim()));
+    rawRows = rawRows.filter((r) => allowed.has(r.merchant_name.toLowerCase().trim()));
   }
 
-  const uniqueKeys = Array.from(new Set(activeRows.map((r) => r.normalized_key))).slice(0, 180);
+  // Fair round-robin balancing across banners so NO single 400-item banner pushes out Maxi/Super C/IGA/Metro
+  const byBanner = new Map<string, sqlite.SnapshotDealRow[]>();
+  for (const r of rawRows) {
+    const mk = r.merchant_name.toLowerCase().trim();
+    const arr = byBanner.get(mk) ?? [];
+    arr.push(r);
+    byBanner.set(mk, arr);
+  }
+  const bannerNames = Array.from(byBanner.keys()).sort();
+  const activeRows: sqlite.SnapshotDealRow[] = [];
+  let cursor = 0;
+  let addedAny = true;
+  while (activeRows.length < limit && addedAny) {
+    addedAny = false;
+    for (const bk of bannerNames) {
+      const list = byBanner.get(bk)!;
+      if (cursor < list.length) {
+        activeRows.push(list[cursor]);
+        addedAny = true;
+        if (activeRows.length >= limit) break;
+      }
+    }
+    cursor += 1;
+  }
+
+  const uniqueKeys = Array.from(new Set(activeRows.map((r) => r.normalized_key)))
+    .sort()
+    .slice(0, 220);
   const historyByKey = new Map<string, sqlite.RecordHistoryPoint[]>();
 
   if (uniqueKeys.length > 0) {
@@ -372,6 +401,8 @@ export async function getWeeklyRecordCandidatesStore(params: {
       .select("normalized_key, product_name, merchant_name, price, observed_week")
       .in("normalized_key", uniqueKeys)
       .gt("price", 0)
+      .order("observed_week", { ascending: true })
+      .order("price", { ascending: true })
       .limit(2500);
 
     if (!histError && histData) {

@@ -5,9 +5,12 @@ import {
   AlertTriangle,
   Award,
   Check,
+  ChevronDown,
+  ChevronUp,
   Flame,
   Gift,
   Heart,
+  HelpCircle,
   Leaf,
   Plus,
   RefreshCw,
@@ -28,12 +31,12 @@ import { getFoodEmoji } from "@/lib/search-taxonomy";
 import type { FavoriteMerchant, FlyerItem } from "@/lib/types";
 
 type AspectTab =
-  | "all"
   | "surprises"
   | "proteines"
   | "fruits_legumes"
   | "essentiels"
-  | "fidelite_eclair";
+  | "fidelite_eclair"
+  | "duel";
 
 interface PromosViewProps {
   postalCode: string;
@@ -45,13 +48,126 @@ interface PromosViewProps {
 }
 
 const ASPECT_TABS: Array<{ id: AspectTab; label: string; emoji: string }> = [
-  { id: "all", label: "Vue complète", emoji: "✨" },
   { id: "surprises", label: "Top surprises", emoji: "🔥" },
   { id: "proteines", label: "Viandes & protéines", emoji: "🥩" },
   { id: "fruits_legumes", label: "Fruits & légumes", emoji: "🥬" },
-  { id: "essentiels", label: "Essentiels & garde-manger", emoji: "🧈" },
-  { id: "fidelite_eclair", label: "Points & offres éclair", emoji: "🎁" },
+  { id: "essentiels", label: "Essentiels & laitiers", emoji: "🧈" },
+  { id: "fidelite_eclair", label: "Points & éclair", emoji: "🎁" },
+  { id: "duel", label: "Duel bannières", emoji: "🏆" },
 ];
+
+function PodiumDealCard({
+  item,
+  rank,
+  inList,
+  onSelect,
+  onAdd,
+}: {
+  item: PromoDealItem;
+  rank: 1 | 2 | 3;
+  inList: boolean;
+  onSelect: () => void;
+  onAdd: () => void;
+}) {
+  const medalStyle =
+    rank === 1
+      ? "bg-[#B87A14] text-white"
+      : rank === 2
+        ? "bg-[#114B3C] text-white"
+        : "bg-[#D94E28] text-white";
+
+  return (
+    <div
+      onClick={onSelect}
+      className="qc-card qc-card-interactive group flex gap-3.5 p-3.5 bg-white cursor-pointer"
+    >
+      <div className="qc-keep-light relative flex h-24 w-24 shrink-0 items-center justify-center rounded-xl bg-[#FAF8F4] border border-[#EFEAE0] p-2">
+        {item.cutoutImageUrl ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={item.cutoutImageUrl}
+            alt={item.name}
+            loading="lazy"
+            className="max-h-full max-w-full object-contain transition duration-200 group-hover:scale-105"
+          />
+        ) : (
+          <span className="text-3xl">{getFoodEmoji(item.name, item.aisle)}</span>
+        )}
+        <span
+          className={`absolute -top-2 -left-2 flex h-6 min-w-6 items-center justify-center rounded-full px-1.5 font-mono text-[11px] font-black shadow ${medalStyle}`}
+        >
+          #{rank}
+        </span>
+      </div>
+
+      <div className="flex-1 min-w-0 flex flex-col justify-between gap-1.5">
+        <div>
+          <div className="flex items-center justify-between gap-1.5">
+            <div className="flex items-center gap-1.5 min-w-0">
+              {item.merchantLogo && (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={item.merchantLogo}
+                  alt={item.merchant}
+                  className="h-4 max-w-[54px] object-contain shrink-0"
+                />
+              )}
+              <span className="text-[11px] font-bold text-[#535C57] truncate">
+                {item.merchant}
+              </span>
+            </div>
+            <span className="rounded-md bg-[#114B3C] px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-white shrink-0">
+              {item.quickScore10.toFixed(1).replace(".", ",")}/10
+            </span>
+          </div>
+
+          <h3 className="font-extrabold text-sm text-[#181C1A] line-clamp-2 leading-snug mt-1">
+            {item.name}
+          </h3>
+          <p className="text-[11px] text-[#114B3C] font-semibold mt-0.5 line-clamp-1">
+            {item.surpriseReason}
+          </p>
+        </div>
+
+        <div className="flex items-end justify-between gap-2 pt-1">
+          <div className="min-w-0">
+            <div className="flex items-baseline gap-1.5">
+              <span className="font-mono text-lg font-black text-[#D94E28] tabular-nums leading-none">
+                {item.priceDisplay}
+              </span>
+              {item.originalPrice && item.price && item.originalPrice > item.price && (
+                <span className="font-mono text-[11px] text-[#7F8782] line-through tabular-nums">
+                  {item.originalPrice.toFixed(2).replace(".", ",")} $
+                </span>
+              )}
+            </div>
+            {(item.unitInfo?.displayBadge || item.formatLabel) && (
+              <div className="text-[10px] font-mono font-semibold text-[#535C57] mt-0.5 truncate">
+                {[item.formatLabel, item.unitInfo?.displayBadge].filter(Boolean).join(" · ")}
+              </div>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onAdd();
+            }}
+            className={`shrink-0 inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-bold transition cursor-pointer ${
+              inList
+                ? "bg-[#E6F2EE] text-[#114B3C] border border-[#B6DDD0]"
+                : "bg-[#114B3C] text-white hover:bg-[#0C392D]"
+            }`}
+          >
+            {inList ? <Check className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
+            {inList ? "Ajouté" : "Liste"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 function PromoDealCard({
   item,
@@ -72,7 +188,7 @@ function PromoDealCard({
       className="qc-card qc-card-interactive group flex flex-col overflow-hidden cursor-pointer bg-white"
     >
       {/* Image Stage */}
-      <div className="qc-keep-light relative flex h-36 w-full items-center justify-center bg-[#FAF8F4] border-b border-[#EFEAE0] p-3">
+      <div className="qc-keep-light relative flex h-34 w-full items-center justify-center bg-[#FAF8F4] border-b border-[#EFEAE0] p-3">
         {item.cutoutImageUrl ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
@@ -99,13 +215,13 @@ function PromoDealCard({
         </span>
 
         {/* Top-right Official Banner Badge */}
-        <div className="absolute top-2 right-2 flex items-center gap-1 rounded-lg border border-[#E5DFD3] bg-white/95 px-1.5 py-1 shadow-xs max-w-[100px]">
+        <div className="absolute top-2 right-2 flex items-center gap-1 rounded-lg border border-[#E5DFD3] bg-white/95 px-1.5 py-1 shadow-xs max-w-[96px]">
           {item.merchantLogo ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
               src={item.merchantLogo}
               alt={item.merchant}
-              className="h-4 max-w-[68px] object-contain"
+              className="h-4 max-w-[64px] object-contain"
             />
           ) : (
             <span className="text-[10px] font-extrabold text-[#181C1A] truncate">
@@ -127,7 +243,7 @@ function PromoDealCard({
       </div>
 
       {/* Card Body */}
-      <div className="p-3 flex flex-col gap-2 flex-1">
+      <div className="p-3.5 flex flex-col gap-2 flex-1">
         <div>
           <div className="text-[10px] font-bold uppercase tracking-wide text-[#7F8782] truncate">
             {item.merchant} · {item.aisle}
@@ -137,21 +253,19 @@ function PromoDealCard({
           </h4>
         </div>
 
-        {/* Intelligent "Why it's a surprise" callout */}
-        <div className="rounded-lg bg-[#F3FAF7] border border-[#B6DDD0] px-2.5 py-1.5 text-[11px] font-semibold text-[#114B3C] leading-snug">
+        <p className="text-[11px] font-medium text-[#114B3C] leading-snug line-clamp-2">
           {item.surpriseReason}
-        </div>
+        </p>
 
-        {/* Optional Trap Notice */}
         {topTrap && (
-          <div className="inline-flex items-center gap-1 text-[10px] font-bold text-[#8F5D0B] bg-[#FDF4E3] border border-[#ECD5A6] rounded-md px-2 py-0.5">
+          <div className="inline-flex items-center gap-1 text-[10px] font-bold text-[#8F5D0B] bg-[#FDF4E3] border border-[#ECD5A6] rounded-md px-2 py-0.5 w-fit max-w-full">
             <AlertTriangle className="h-3 w-3 shrink-0" />
             <span className="truncate">{topTrap.badge}</span>
           </div>
         )}
 
-        {/* Price + Quick Add */}
-        <div className="mt-auto pt-1.5 flex items-end justify-between gap-2 border-t border-[#EFEAE0]">
+        {/* Price + $/100g + Quick Add */}
+        <div className="mt-auto pt-2 flex items-end justify-between gap-2 border-t border-[#EFEAE0]">
           <div className="min-w-0">
             <div className="flex items-baseline gap-1.5">
               <span className="font-mono text-lg font-black text-[#D94E28] tabular-nums leading-none">
@@ -163,9 +277,16 @@ function PromoDealCard({
                 </span>
               )}
             </div>
-            {item.unitInfo?.displayBadge && (
+            {(item.unitInfo?.displayBadge || item.formatLabel) && (
               <div className="text-[10px] font-mono font-semibold text-[#535C57] mt-0.5 truncate">
-                {item.unitInfo.displayBadge}
+                {[
+                  item.formatLabel,
+                  item.unitInfo?.displayBadge
+                    ? `${item.unitInfo.isEstimated ? "~" : ""}${item.unitInfo.displayBadge}`
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
               </div>
             )}
           </div>
@@ -192,57 +313,6 @@ function PromoDealCard({
   );
 }
 
-function PromoSection({
-  title,
-  subtitle,
-  icon,
-  items,
-  isInList,
-  onSelectItem,
-  onAddToList,
-}: {
-  title: string;
-  subtitle: string;
-  icon: React.ReactNode;
-  items: PromoDealItem[];
-  isInList: (id: number) => boolean;
-  onSelectItem: (item: FlyerItem) => void;
-  onAddToList: (item: FlyerItem) => void;
-}) {
-  if (items.length === 0) return null;
-
-  return (
-    <section className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#E6F2EE] text-[#114B3C]">
-            {icon}
-          </div>
-          <div>
-            <h3 className="font-extrabold text-sm sm:text-base text-[#181C1A]">{title}</h3>
-            <p className="text-xs text-[#535C57]">{subtitle}</p>
-          </div>
-        </div>
-        <span className="rounded-full bg-[#EFEAE0] px-2.5 py-0.5 text-[11px] font-bold text-[#535C57]">
-          {items.length} offre{items.length > 1 ? "s" : ""}
-        </span>
-      </div>
-
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
-        {items.map((item) => (
-          <PromoDealCard
-            key={`${item.merchant}-${item.id}`}
-            item={item}
-            inList={isInList(item.id)}
-            onSelect={() => onSelectItem(item)}
-            onAdd={() => onAddToList(item)}
-          />
-        ))}
-      </div>
-    </section>
-  );
-}
-
 export function PromosView({
   postalCode,
   defaultHalal,
@@ -251,11 +321,12 @@ export function PromosView({
   onSelectItem,
   onAddToList,
 }: PromosViewProps) {
-  const [aspect, setAspect] = useState<AspectTab>("all");
+  const [aspect, setAspect] = useState<AspectTab>("surprises");
   const [halalOnly, setHalalOnly] = useState(defaultHalal);
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [noTrapsOnly, setNoTrapsOnly] = useState(false);
   const [selectedBanner, setSelectedBanner] = useState<string | null>(null);
+  const [showHowItWorks, setShowHowItWorks] = useState(false);
   const [refreshNonce, setRefreshNonce] = useState(0);
   const [cacheTick, setCacheTick] = useState(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -268,7 +339,7 @@ export function PromosView({
     [favoritesOnly, favoriteMerchants]
   );
 
-  const cacheKey = `promos:${postalCode}:${halalOnly ? "1" : "0"}:${noTrapsOnly ? "1" : "0"}:${favNamesParam}`;
+  const cacheKey = `promos:v2:${postalCode}:${halalOnly ? "1" : "0"}:${noTrapsOnly ? "1" : "0"}:${favNamesParam}`;
   void cacheTick;
   const data = getClientCache<WeeklyPromosResponse>(cacheKey) ?? null;
   const loading = !data && !errorMsg;
@@ -283,6 +354,7 @@ export function PromosView({
       ...(halalOnly ? { halal: "1" } : {}),
       ...(noTrapsOnly ? { noTraps: "1" } : {}),
       ...(favNamesParam ? { merchants: favNamesParam } : {}),
+      ...(refreshNonce > 0 ? { refresh: "1" } : {}),
     });
 
     fetch(`/api/promos?${qs.toString()}`)
@@ -336,85 +408,148 @@ export function PromosView({
     [data?.loyaltyAndFlash, selectedBanner]
   );
 
+  const activeItems =
+    aspect === "surprises"
+      ? surprises
+      : aspect === "proteines"
+        ? proteins
+        : aspect === "fruits_legumes"
+          ? produce
+          : aspect === "essentiels"
+            ? essentials
+            : aspect === "fidelite_eclair"
+              ? loyaltyFlash
+              : [];
+
+  const showPodium = aspect === "surprises" && !selectedBanner && surprises.length >= 3;
+  const gridItems = showPodium ? surprises.slice(3) : activeItems;
+
+  const activeCategoryMeta: Record<
+    Exclude<AspectTab, "duel">,
+    { title: string; subtitle: string; icon: React.ReactNode }
+  > = {
+    surprises: {
+      title: "Sélection vérifiée de la semaine",
+      subtitle:
+        "Classement stable combinant note /10 au 100 g, rabais confirmés et records historiques — max 3 offres par bannière.",
+      icon: <Sparkles className="h-4 w-4" />,
+    },
+    proteines: {
+      title: "Viandes, volailles & protéines",
+      subtitle: "Meilleurs prix vérifiés au /lb et au /100g pour cuisiner ou congeler.",
+      icon: <Utensils className="h-4 w-4" />,
+    },
+    fruits_legumes: {
+      title: "Fruits & légumes frais",
+      subtitle: "Repères saisonniers Québec inclus (pics de saison et rares aubaines hors-saison).",
+      icon: <Leaf className="h-4 w-4" />,
+    },
+    essentiels: {
+      title: "Essentiels, produits laitiers & garde-manger",
+      subtitle: "Beurre, fromages, café, pâtes, huiles et incontournables sous leur prix habituel.",
+      icon: <ShoppingBag className="h-4 w-4" />,
+    },
+    fidelite_eclair: {
+      title: "Points fidélité & offres éclair",
+      subtitle: "Retours PC Optimum / Scène+ / Moi qui abaissent le vrai prix net + promos 1–3 jours.",
+      icon: <Gift className="h-4 w-4" />,
+    },
+  };
+
   return (
     <div className="space-y-5">
-      {/* Hero Weekly Surprises Digest */}
+      {/* Calm, Clear Digest Header */}
       <div className="qc-card p-4 sm:p-5 bg-white space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1">
-            <div className="inline-flex items-center gap-1.5 rounded-full bg-[#FCECE7] border border-[#F2C3B5] px-2.5 py-0.5 text-[11px] font-extrabold text-[#D94E28]">
-              <Flame className="h-3.5 w-3.5" />
-              Radar intelligent de la semaine · {postalCode}
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-[#FCECE7] border border-[#F2C3B5] px-2.5 py-0.5 text-[11px] font-extrabold text-[#D94E28]">
+                <Flame className="h-3.5 w-3.5" />
+                {data?.weekLabel ?? `Aubaines de la semaine · ${postalCode}`}
+              </span>
+              {data && (
+                <span className="text-[11px] font-semibold text-[#535C57]">
+                  {data.stats.greatDealsCount} aubaines vérifiées · {data.stats.bannersCount}{" "}
+                  bannières ({postalCode})
+                </span>
+              )}
             </div>
             <h1 className="text-lg sm:text-xl font-black text-[#181C1A] tracking-tight">
-              Les grandes promotions &amp; surprises de la semaine
+              Meilleures aubaines de la semaine
             </h1>
             <p className="text-xs sm:text-sm text-[#535C57]">
               {data?.headline ??
-                "Analyse en direct des circulaires du Québec pour repérer les vrais chocs de prix, records historiques et offres rares…"}
+                "Analyse stable des circulaires du Québec pour repérer les vrais rabais vérifiés…"}
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setRefreshNonce((n) => n + 1)}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] px-3 py-1.5 text-xs font-bold text-[#114B3C] hover:border-[#114B3C] cursor-pointer"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-            Actualiser
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowHowItWorks((v) => !v)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] px-3 py-1.5 text-xs font-semibold text-[#535C57] hover:border-[#114B3C] hover:text-[#114B3C] cursor-pointer"
+            >
+              <HelpCircle className="h-3.5 w-3.5" />
+              Comment c&apos;est classé
+              {showHowItWorks ? (
+                <ChevronUp className="h-3.5 w-3.5" />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setRefreshNonce((n) => n + 1)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] px-3 py-1.5 text-xs font-bold text-[#114B3C] hover:border-[#114B3C] cursor-pointer"
+              title="Recalculer à partir des circulaires en cours"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+              <span className="hidden sm:inline">Actualiser</span>
+            </button>
+          </div>
         </div>
 
-        {/* 4 Live KPI Cards */}
-        {data && (
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-            <div className="rounded-xl border border-[#EFEAE0] bg-[#FAF8F4] p-3">
-              <div className="text-[10px] font-bold uppercase tracking-wider text-[#7F8782]">
-                Vraies surprises 8/10+
-              </div>
-              <div className="mt-0.5 font-mono text-xl font-black text-[#114B3C]">
-                {data.stats.greatDealsCount}
-              </div>
+        {/* Collapsible Transparent Methodology Explainer */}
+        {showHowItWorks && (
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 rounded-2xl bg-[#FAF8F4] border border-[#E5DFD3] p-3.5 text-xs">
+            <div className="rounded-xl bg-white border border-[#EFEAE0] p-3 space-y-1">
+              <div className="font-extrabold text-[#114B3C]">1. Vrai prix unitaire (/100g &amp; /lb)</div>
+              <p className="text-[#535C57] leading-relaxed">
+                Les 7 grandes épiceries du Québec (Maxi, Super C, IGA, Metro, Provigo, Walmart,
+                Adonis) sont comparées équitablement selon le vrai prix au poids et les repères
+                québécois.
+              </p>
             </div>
-            <div className="rounded-xl border border-[#EFEAE0] bg-[#FAF8F4] p-3">
-              <div className="text-[10px] font-bold uppercase tracking-wider text-[#7F8782]">
-                Records historiques
-              </div>
-              <div className="mt-0.5 font-mono text-xl font-black text-[#D94E28]">
-                {data.stats.historicalLowsCount}
-              </div>
+            <div className="rounded-xl bg-white border border-[#EFEAE0] p-3 space-y-1">
+              <div className="font-extrabold text-[#D94E28]">2. Rabais vérifiés, zéro faux prix</div>
+              <p className="text-[#535C57] leading-relaxed">
+                Seuls les prix fixes confirmés (rabais sur prix régulier ou records historiques)
+                entrent au classement. Les rabais « par paquet » au poids sans prix fixe sont exclus.
+              </p>
             </div>
-            <div className="rounded-xl border border-[#EFEAE0] bg-[#FAF8F4] p-3">
-              <div className="text-[10px] font-bold uppercase tracking-wider text-[#7F8782]">
-                Plus gros rabais
-              </div>
-              <div className="mt-0.5 font-mono text-xl font-black text-[#B87A14]">
-                {data.stats.maxDiscountPercent ? `-${data.stats.maxDiscountPercent} %` : "—"}
-              </div>
-            </div>
-            <div className="rounded-xl border border-[#EFEAE0] bg-[#FAF8F4] p-3">
-              <div className="text-[10px] font-bold uppercase tracking-wider text-[#7F8782]">
-                Bannières comparées
-              </div>
-              <div className="mt-0.5 font-mono text-xl font-black text-[#181C1A]">
-                {data.stats.bannersCount}
-              </div>
+            <div className="rounded-xl bg-white border border-[#EFEAE0] p-3 space-y-1">
+              <div className="font-extrabold text-[#B87A14]">3. Sélection stable toute la semaine</div>
+              <p className="text-[#535C57] leading-relaxed">
+                Le tri est 100 % déterministe (max 3 offres par bannière dans le Top) : tu retrouves
+                les mêmes aubaines vedettes à chaque visite jusqu&apos;au jeudi suivant.
+              </p>
             </div>
           </div>
         )}
 
-        {/* Smart Filters + Aspect Switcher */}
-        <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1 border-t border-[#EFEAE0]">
+        {/* Primary Category Tabs + Clean Filters */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-[#EFEAE0]">
           <div className="flex flex-wrap items-center gap-1.5">
             {ASPECT_TABS.map((t) => (
               <button
                 key={t.id}
                 type="button"
                 onClick={() => setAspect(t.id)}
-                className={`inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
                   aspect === t.id
                     ? "bg-[#114B3C] text-white shadow-xs"
-                    : "bg-[#EFEAE0] text-[#535C57] hover:bg-[#E5DFD3]"
+                    : "bg-[#F4F1EA] text-[#535C57] hover:bg-[#EAE5DA]"
                 }`}
               >
                 <span>{t.emoji}</span>
@@ -427,7 +562,7 @@ export function PromosView({
             <button
               type="button"
               onClick={() => setHalalOnly((v) => !v)}
-              className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 text-xs font-bold transition cursor-pointer ${
+              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-bold transition cursor-pointer ${
                 halalOnly
                   ? "border-[#114B3C] bg-[#114B3C] text-white"
                   : "border-[#E5DFD3] bg-white text-[#535C57] hover:border-[#114B3C]"
@@ -440,7 +575,7 @@ export function PromosView({
               type="button"
               disabled={favoriteMerchants.length === 0}
               onClick={() => setFavoritesOnly((v) => !v)}
-              className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 text-xs font-bold transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-bold transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
                 favoritesOnly
                   ? "border-[#D94E28] bg-[#D94E28] text-white"
                   : "border-[#E5DFD3] bg-white text-[#535C57] hover:border-[#D94E28]"
@@ -458,7 +593,7 @@ export function PromosView({
             <button
               type="button"
               onClick={() => setNoTrapsOnly((v) => !v)}
-              className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 text-xs font-bold transition cursor-pointer ${
+              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-bold transition cursor-pointer ${
                 noTrapsOnly
                   ? "border-[#114B3C] bg-[#E6F2EE] text-[#114B3C]"
                   : "border-[#E5DFD3] bg-white text-[#535C57] hover:border-[#114B3C]"
@@ -470,35 +605,25 @@ export function PromosView({
             </button>
           </div>
         </div>
-      </div>
 
-      {/* Duel des bannières cette semaine (Official HD Logos) */}
-      {data && data.bannerLeaderboard.length > 0 && (
-        <div className="qc-card p-4 bg-white space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Trophy className="h-4 w-4 text-[#B87A14]" />
-              <h2 className="font-extrabold text-sm sm:text-base text-[#181C1A]">
-                Duel des bannières cette semaine
-              </h2>
-              <span className="text-[11px] text-[#535C57] hidden sm:inline">
-                — clique sur une bannière pour filtrer ses meilleures surprises
-              </span>
-            </div>
-            {selectedBanner && (
-              <button
-                type="button"
-                onClick={() => setSelectedBanner(null)}
-                className="inline-flex items-center gap-1 rounded-full bg-[#FCECE7] px-2.5 py-1 text-[11px] font-bold text-[#D94E28] cursor-pointer"
-              >
-                <X className="h-3 w-3" />
-                Filtre : {selectedBanner}
-              </button>
-            )}
-          </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
-            {data.bannerLeaderboard.slice(0, 5).map((b: BannerPromoRank, idx) => {
+        {/* Compact Quick Banner Filter Chips */}
+        {data && data.bannerLeaderboard.length > 0 && aspect !== "duel" && (
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+            <span className="text-[11px] font-semibold text-[#7F8782] shrink-0 mr-0.5">
+              Bannière :
+            </span>
+            <button
+              type="button"
+              onClick={() => setSelectedBanner(null)}
+              className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
+                selectedBanner === null
+                  ? "bg-[#181C1A] text-white"
+                  : "bg-[#F4F1EA] text-[#535C57] hover:bg-[#EAE5DA]"
+              }`}
+            >
+              Toutes ({data.stats.bannersCount})
+            </button>
+            {data.bannerLeaderboard.slice(0, 8).map((b) => {
               const active = selectedBanner?.toLowerCase() === b.merchant.toLowerCase();
               return (
                 <button
@@ -509,60 +634,33 @@ export function PromosView({
                       curr?.toLowerCase() === b.merchant.toLowerCase() ? null : b.merchant
                     )
                   }
-                  className={`rounded-xl border p-3 text-left transition cursor-pointer flex flex-col gap-2 ${
+                  className={`shrink-0 inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
                     active
-                      ? "border-[#114B3C] bg-[#F3FAF7] ring-1 ring-[#114B3C]/25"
-                      : "border-[#E5DFD3] bg-[#FAF8F4] hover:border-[#D5CEC0]"
+                      ? "border-[#114B3C] bg-[#E6F2EE] text-[#114B3C]"
+                      : "border-[#E5DFD3] bg-white text-[#535C57] hover:border-[#CFC6B5]"
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span
-                      className={`inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 font-mono text-[10px] font-black ${
-                        idx === 0
-                          ? "bg-[#B87A14] text-white"
-                          : idx === 1
-                            ? "bg-[#114B3C] text-white"
-                            : "bg-[#EFEAE0] text-[#535C57]"
-                      }`}
-                    >
-                      #{idx + 1}
-                    </span>
-                    <span className="font-mono text-[11px] font-extrabold text-[#114B3C]">
-                      {b.greatDealCount} aubaine{b.greatDealCount > 1 ? "s" : ""}
-                    </span>
-                  </div>
-
-                  <div className="qc-keep-light h-10 w-full rounded-lg border border-[#EFEAE0] bg-white px-2 py-1 flex items-center justify-center">
-                    {b.merchantLogo ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={b.merchantLogo}
-                        alt={b.merchant}
-                        className="max-h-7 max-w-[110px] object-contain"
-                      />
-                    ) : (
-                      <span className="text-xs font-extrabold text-[#181C1A] truncate">
-                        {b.merchant}
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="text-[10px] text-[#535C57] truncate">
-                    Vedette : <strong className="text-[#181C1A]">{b.topDealPriceDisplay}</strong>{" "}
-                    {b.topDealName}
-                  </div>
+                  {b.merchantLogo && (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={b.merchantLogo}
+                      alt={b.merchant}
+                      className="h-3.5 max-w-[36px] object-contain"
+                    />
+                  )}
+                  <span>{b.merchant}</span>
                 </button>
               );
             })}
           </div>
-        </div>
-      )}
+        )}
+      </div>
 
       {/* Loading State */}
       {loading && (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
           {Array.from({ length: 8 }).map((_, i) => (
-            <div key={i} className="qc-card h-64 animate-pulse bg-white p-3" />
+            <div key={i} className="qc-card h-60 animate-pulse bg-white p-3" />
           ))}
         </div>
       )}
@@ -581,99 +679,186 @@ export function PromosView({
         </div>
       )}
 
-      {/* Multi-Aspect Sections */}
-      {data && (
-        <div className="space-y-7">
-          {(aspect === "all" || aspect === "surprises") && (
-            <PromoSection
-              title="🔥 Les plus grosses surprises de la semaine"
-              subtitle="Records historiques vérifiés, chutes de prix rares (35 %+) et notes 8/10+ toutes bannières confondues."
-              icon={<Sparkles className="h-4 w-4" />}
-              items={surprises}
-              isInList={isInList}
-              onSelectItem={onSelectItem}
-              onAddToList={onAddToList}
-            />
-          )}
-
-          {(aspect === "all" || aspect === "proteines") && (
-            <PromoSection
-              title="🥩 Chocs Viandes, Volailles & Protéines"
-              subtitle="Les meilleurs prix au kilo / à la livre sur les protéines pour faire le plein et congeler."
-              icon={<Utensils className="h-4 w-4" />}
-              items={proteins}
-              isInList={isInList}
-              onSelectItem={onSelectItem}
-              onAddToList={onAddToList}
-            />
-          )}
-
-          {(aspect === "all" || aspect === "fruits_legumes") && (
-            <PromoSection
-              title="🥬 Surprises Fruits & Légumes frais"
-              subtitle="Couplé au calendrier saisonnier du Québec : pics de saison et aubaines rares hors-saison."
-              icon={<Leaf className="h-4 w-4" />}
-              items={produce}
-              isInList={isInList}
-              onSelectItem={onSelectItem}
-              onAddToList={onAddToList}
-            />
-          )}
-
-          {(aspect === "all" || aspect === "essentiels") && (
-            <PromoSection
-              title="🧈 Essentiels, Produits laitiers & Garde-manger"
-              subtitle="Beurre, fromages, café, pâtes, huiles et produits du quotidien sous leur prix habituel."
-              icon={<ShoppingBag className="h-4 w-4" />}
-              items={essentials}
-              isInList={isInList}
-              onSelectItem={onSelectItem}
-              onAddToList={onAddToList}
-            />
-          )}
-
-          {(aspect === "all" || aspect === "fidelite_eclair") && (
-            <PromoSection
-              title="🎁 Surprises Points Fidélité & Offres éclair"
-              subtitle="Gros retours PC Optimum / Scène+ / Moi qui abaissent le prix net + promos courtes 1–3 jours."
-              icon={<Gift className="h-4 w-4" />}
-              items={loyaltyFlash}
-              isInList={isInList}
-              onSelectItem={onSelectItem}
-              onAddToList={onAddToList}
-            />
-          )}
-
-          {/* Empty state when filters narrow to 0 */}
-          {surprises.length === 0 &&
-            proteins.length === 0 &&
-            produce.length === 0 &&
-            essentials.length === 0 &&
-            loyaltyFlash.length === 0 && (
-              <div className="qc-card p-8 text-center space-y-2 bg-white">
-                <Award className="h-8 w-8 mx-auto text-[#7F8782]" />
-                <p className="font-bold text-[#181C1A]">
-                  Aucune promotion ne correspond à cette combinaison de filtres
-                </p>
+      {/* TAB: DUEL DES BANNIÈRES */}
+      {data && aspect === "duel" && (
+        <div className="qc-card p-4 sm:p-5 bg-white space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Trophy className="h-5 w-5 text-[#B87A14]" />
+              <div>
+                <h2 className="font-extrabold text-base text-[#181C1A]">
+                  Duel des bannières cette semaine
+                </h2>
                 <p className="text-xs text-[#535C57]">
-                  Essaie de retirer le filtre bannière ou « Sans pièges » pour voir toutes les
-                  surprises de la semaine.
+                  Classement selon le nombre de vraies aubaines 8/10+ et la note moyenne. Clique
+                  sur une bannière pour voir ses meilleures offres.
                 </p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedBanner(null);
-                    setHalalOnly(false);
-                    setFavoritesOnly(false);
-                    setNoTrapsOnly(false);
-                    setAspect("all");
-                  }}
-                  className="mt-2 rounded-xl bg-[#114B3C] px-4 py-2 text-xs font-bold text-white cursor-pointer"
-                >
-                  Réinitialiser les filtres
-                </button>
               </div>
-            )}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {data.bannerLeaderboard.map((b: BannerPromoRank, idx) => (
+              <button
+                key={b.merchant}
+                type="button"
+                onClick={() => {
+                  setSelectedBanner(b.merchant);
+                  setAspect("surprises");
+                }}
+                className="rounded-2xl border border-[#E5DFD3] bg-[#FAF8F4] hover:border-[#114B3C] hover:bg-[#F3FAF7] p-4 text-left transition cursor-pointer flex flex-col gap-3"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span
+                    className={`inline-flex h-6 min-w-6 items-center justify-center rounded-full px-2 font-mono text-xs font-black ${
+                      idx === 0
+                        ? "bg-[#B87A14] text-white"
+                        : idx === 1
+                          ? "bg-[#114B3C] text-white"
+                          : idx === 2
+                            ? "bg-[#D94E28] text-white"
+                            : "bg-[#EFEAE0] text-[#535C57]"
+                    }`}
+                  >
+                    #{idx + 1}
+                  </span>
+                  <div className="text-right">
+                    <div className="font-mono text-xs font-extrabold text-[#114B3C]">
+                      {b.greatDealCount} aubaine{b.greatDealCount > 1 ? "s" : ""} 8/10+
+                    </div>
+                    <div className="text-[10px] text-[#7F8782]">
+                      Moy. {b.avgScore10.toFixed(1).replace(".", ",")}/10 · {b.totalAnalyzed} analysées
+                    </div>
+                  </div>
+                </div>
+
+                <div className="qc-keep-light h-12 w-full rounded-xl border border-[#EFEAE0] bg-white px-3 py-1.5 flex items-center justify-center">
+                  {b.merchantLogo ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={b.merchantLogo}
+                      alt={b.merchant}
+                      className="max-h-8 max-w-[130px] object-contain"
+                    />
+                  ) : (
+                    <span className="text-sm font-extrabold text-[#181C1A] truncate">
+                      {b.merchant}
+                    </span>
+                  )}
+                </div>
+
+                <div className="text-xs text-[#535C57] truncate">
+                  Vedette : <strong className="text-[#D94E28] font-mono">{b.topDealPriceDisplay}</strong>{" "}
+                  <span className="text-[#181C1A] font-semibold">{b.topDealName}</span>
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* FOCUSED SINGLE-CATEGORY VIEW */}
+      {data && aspect !== "duel" && (
+        <div className="space-y-5">
+          {/* Podium Top 3 (on default Top surprises view) */}
+          {showPodium && (
+            <section className="space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Trophy className="h-4 w-4 text-[#B87A14]" />
+                  <h2 className="font-extrabold text-sm sm:text-base text-[#181C1A]">
+                    Podium de la semaine
+                  </h2>
+                </div>
+                <span className="text-[11px] text-[#7F8782]">
+                  Top 3 toutes bannières confondues
+                </span>
+              </div>
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-3.5">
+                {surprises.slice(0, 3).map((item, idx) => (
+                  <PodiumDealCard
+                    key={`${item.merchant}-${item.id}`}
+                    item={item}
+                    rank={(idx + 1) as 1 | 2 | 3}
+                    inList={isInList(item.id)}
+                    onSelect={() => onSelectItem(item)}
+                    onAdd={() => onAddToList(item)}
+                  />
+                ))}
+              </div>
+            </section>
+          )}
+
+          {/* Main Grid */}
+          {gridItems.length > 0 ? (
+            <section className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#E6F2EE] text-[#114B3C]">
+                    {activeCategoryMeta[aspect].icon}
+                  </div>
+                  <div>
+                    <h3 className="font-extrabold text-sm sm:text-base text-[#181C1A]">
+                      {showPodium ? "Autres aubaines remarquables" : activeCategoryMeta[aspect].title}
+                    </h3>
+                    <p className="text-xs text-[#535C57]">
+                      {activeCategoryMeta[aspect].subtitle}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  {selectedBanner && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedBanner(null)}
+                      className="inline-flex items-center gap-1 rounded-full bg-[#FCECE7] px-2.5 py-1 text-[11px] font-bold text-[#D94E28] cursor-pointer"
+                    >
+                      <X className="h-3 w-3" />
+                      {selectedBanner}
+                    </button>
+                  )}
+                  <span className="rounded-full bg-[#EFEAE0] px-2.5 py-0.5 text-[11px] font-bold text-[#535C57]">
+                    {activeItems.length} offre{activeItems.length > 1 ? "s" : ""}
+                  </span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
+                {gridItems.map((item) => (
+                  <PromoDealCard
+                    key={`${item.merchant}-${item.id}`}
+                    item={item}
+                    inList={isInList(item.id)}
+                    onSelect={() => onSelectItem(item)}
+                    onAdd={() => onAddToList(item)}
+                  />
+                ))}
+              </div>
+            </section>
+          ) : (
+            <div className="qc-card p-8 text-center space-y-2 bg-white">
+              <Award className="h-8 w-8 mx-auto text-[#7F8782]" />
+              <p className="font-bold text-[#181C1A]">
+                Aucune promotion dans cette catégorie avec ces filtres
+              </p>
+              <p className="text-xs text-[#535C57]">
+                Essaie de retirer le filtre bannière ou « Sans pièges » pour élargir la sélection.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedBanner(null);
+                  setHalalOnly(false);
+                  setFavoritesOnly(false);
+                  setNoTrapsOnly(false);
+                  setAspect("surprises");
+                }}
+                className="mt-2 rounded-xl bg-[#114B3C] px-4 py-2 text-xs font-bold text-white cursor-pointer"
+              >
+                Réinitialiser les filtres
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>

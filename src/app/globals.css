@@ -1,15 +1,15 @@
 @import "tailwindcss";
 
 :root {
-  /* Surface defaults: Papier chaud QC */
-  --bg-paper: #f7f5f0;
+  /* Surface defaults: Papier chaud QC (calme & épuré) */
+  --bg-paper: #f8f7f3;
   --bg-card: #ffffff;
-  --bg-card-glass: rgba(255, 255, 255, 0.94);
-  --bg-subtle: #efeae0;
-  --bg-input: #faf8f4;
-  --border-warm: #e5dfd3;
-  --border-subtle: #efeae0;
-  --border-strong: #d5cec0;
+  --bg-card-glass: rgba(255, 255, 255, 0.95);
+  --bg-subtle: #f1ede4;
+  --bg-input: #faf9f6;
+  --border-warm: #eae5da;
+  --border-subtle: #f1ede4;
+  --border-strong: #d8d1c4;
   --border-hover: #cfc6b5;
   --ink-primary: #181c1a;
   --ink-secondary: #535c57;
@@ -35,8 +35,8 @@
   /* Shape & layout tokens */
   --qc-radius-card: 14px;
   --qc-radius-control: 12px;
-  --qc-shadow-card: 0 1px 2px rgba(24, 28, 26, 0.04);
-  --qc-shadow-hover: 0 8px 24px rgba(17, 75, 60, 0.08);
+  --qc-shadow-card: 0 1px 2px rgba(24, 28, 26, 0.035);
+  --qc-shadow-hover: 0 8px 22px rgba(17, 75, 60, 0.07);
   --qc-scrollbar: #d5cec0;
   --qc-scrollbar-hover: #b9b09e;
 }
@@ -44,6 +44,23 @@
 /* ============================================================
    SURFACE THEMES
    ============================================================ */
+
+:root[data-surface="mist"] {
+  --bg-paper: #f3f6f5;
+  --bg-card: #ffffff;
+  --bg-card-glass: rgba(255, 255, 255, 0.95);
+  --bg-subtle: #e7efec;
+  --bg-input: #f7faf9;
+  --border-warm: #dce6e2;
+  --border-subtle: #e7efec;
+  --border-strong: #c5d6cf;
+  --border-hover: #b2c8bf;
+  --ink-primary: #14221e;
+  --ink-secondary: #4a5e58;
+  --ink-muted: #718780;
+  --qc-scrollbar: #c5d6cf;
+  --qc-scrollbar-hover: #9ab5aa;
+}
 
 :root[data-surface="crisp"] {
   --bg-paper: #f4f6f8;

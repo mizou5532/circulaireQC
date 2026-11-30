@@ -45,6 +45,7 @@ import {
   type FullscreenBackdropId,
   type SidebarPositionId,
   type StartTabId,
+  type UiModeId,
   type UserAppearanceSettings,
 } from "@/lib/appearance";
 import { formatCAD } from "@/lib/pricing";
@@ -644,6 +645,57 @@ export function SettingsModal({
                ===================================================== */}
             {section === "layout" && (
               <>
+                {/* Interface Navigation Mode: Épuré (light) vs Complet (all exposed) */}
+                <div className="qc-card p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 font-extrabold text-sm text-[#181C1A]">
+                      <Sparkles className="h-4 w-4 text-[#114B3C]" />
+                      Style de navigation &amp; allègement
+                    </div>
+                    <span className="rounded-full bg-[#E6F2EE] px-2 py-0.5 text-[10px] font-bold text-[#114B3C]">
+                      {appearance.uiMode === "epure" ? "Mode Épuré actif" : "Mode Complet actif"}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {(
+                      [
+                        {
+                          id: "epure",
+                          title: "✨ Épuré (recommandé)",
+                          desc: "Barre allégée (4 onglets + menu Plus ▾), page d'accueil aérée sans surcharge visuelle.",
+                        },
+                        {
+                          id: "complet",
+                          title: "🧩 Complet (tout visible)",
+                          desc: "Affiche les 7 onglets, Cartes, Scanner et bandeaux d'aubaines directement à l'écran.",
+                        },
+                      ] as Array<{ id: UiModeId; title: string; desc: string }>
+                    ).map((opt) => {
+                      const active = appearance.uiMode === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => onUpdateAppearance({ uiMode: opt.id })}
+                          className={`rounded-xl border p-3.5 text-left transition cursor-pointer ${
+                            active
+                              ? "border-[#114B3C] bg-[#F3FAF7] ring-1 ring-[#114B3C]/20"
+                              : "border-[#E5DFD3] bg-white hover:border-[#D5CEC0]"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs sm:text-sm font-extrabold text-[#181C1A]">
+                              {opt.title}
+                            </span>
+                            {active && <Check className="h-4 w-4 text-[#114B3C] shrink-0" />}
+                          </div>
+                          <p className="text-[11px] text-[#535C57] mt-1 leading-snug">{opt.desc}</p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
                 {/* Flyer Grid Layout Style */}
                 <div className="qc-card p-4 space-y-3">
                   <div className="flex items-center gap-2 font-extrabold text-sm text-[#181C1A]">

@@ -1,4 +1,6 @@
-export type SurfaceThemeId = "warm" | "crisp" | "sand" | "dark" | "oled" | "auto";
+export type SurfaceThemeId = "warm" | "mist" | "crisp" | "sand" | "dark" | "oled" | "auto";
+
+export type UiModeId = "epure" | "complet";
 
 export type AccentPaletteId =
   | "foret"
@@ -28,6 +30,7 @@ export type DefaultFlyerViewId = "visual" | "grid";
 export type FullscreenBackdropId = "matched" | "black" | "white";
 
 export interface UserAppearanceSettings {
+  uiMode: UiModeId;
   surface: SurfaceThemeId;
   accent: AccentPaletteId;
   containerWidth: ContainerWidthId;
@@ -49,6 +52,7 @@ export interface UserAppearanceSettings {
 export const APPEARANCE_STORAGE_KEY = "circulaireqc_appearance_v1";
 
 export const DEFAULT_APPEARANCE: UserAppearanceSettings = {
+  uiMode: "epure",
   surface: "warm",
   accent: "foret",
   containerWidth: "standard",
@@ -82,11 +86,20 @@ export const SURFACE_OPTIONS: SurfaceOption[] = [
   {
     id: "warm",
     label: "Papier chaud",
-    desc: "Éditorial chaleureux (défaut)",
-    previewBg: "#F7F5F0",
+    desc: "Éditorial apaisant (défaut)",
+    previewBg: "#F8F7F3",
     previewCard: "#FFFFFF",
-    previewBorder: "#E5DFD3",
+    previewBorder: "#EAE5DA",
     previewInk: "#181C1A",
+  },
+  {
+    id: "mist",
+    label: "Brume nordique",
+    desc: "Sauge pâle ultra-calme",
+    previewBg: "#F3F6F5",
+    previewCard: "#FFFFFF",
+    previewBorder: "#DCE6E2",
+    previewInk: "#14221E",
   },
   {
     id: "crisp",
@@ -130,7 +143,7 @@ export const SURFACE_OPTIONS: SurfaceOption[] = [
     id: "auto",
     label: "Auto (Système)",
     desc: "Suit l'appareil jour/nuit",
-    previewBg: "linear-gradient(135deg, #F7F5F0 50%, #111615 50%)",
+    previewBg: "linear-gradient(135deg, #F8F7F3 50%, #111615 50%)",
     previewCard: "#FFFFFF",
     previewBorder: "#B7B3A8",
     previewInk: "#181C1A",
@@ -213,7 +226,16 @@ export const ACCENT_OPTIONS: AccentOption[] = [
   },
 ];
 
-const VALID_SURFACES = new Set<SurfaceThemeId>(["warm", "crisp", "sand", "dark", "oled", "auto"]);
+const VALID_UI_MODES = new Set<UiModeId>(["epure", "complet"]);
+const VALID_SURFACES = new Set<SurfaceThemeId>([
+  "warm",
+  "mist",
+  "crisp",
+  "sand",
+  "dark",
+  "oled",
+  "auto",
+]);
 const VALID_ACCENTS = new Set<AccentPaletteId>([
   "foret",
   "laurent",
@@ -245,6 +267,8 @@ export function normalizeAppearance(
   if (!raw || typeof raw !== "object") return { ...DEFAULT_APPEARANCE };
 
   return {
+    uiMode:
+      raw.uiMode && VALID_UI_MODES.has(raw.uiMode) ? raw.uiMode : DEFAULT_APPEARANCE.uiMode,
     surface:
       raw.surface && VALID_SURFACES.has(raw.surface) ? raw.surface : DEFAULT_APPEARANCE.surface,
     accent: raw.accent && VALID_ACCENTS.has(raw.accent) ? raw.accent : DEFAULT_APPEARANCE.accent,

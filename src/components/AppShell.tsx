@@ -2,12 +2,15 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowRight,
   BookOpen,
+  ChevronDown,
   Cloud,
   CreditCard,
   Flame,
   Heart,
   MapPin,
+  MoreHorizontal,
   PanelRightClose,
   PanelRightOpen,
   PiggyBank,
@@ -16,6 +19,7 @@ import {
   Settings,
   ShoppingBasket,
   Sparkles,
+  X,
 } from "lucide-react";
 import {
   APPEARANCE_STORAGE_KEY,
@@ -212,12 +216,38 @@ export function AppShell() {
     [profile.appearance]
   );
 
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
+        setMoreMenuOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMoreMenuOpen(false);
+    };
+    window.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [moreMenuOpen]);
+
   const openSettings = useCallback((section: SettingsSectionId = "theme") => {
+    setMoreMenuOpen(false);
+    setMobileMoreOpen(false);
     setSettingsSection(section);
     setSettingsOpen(true);
   }, []);
 
   const navigateToTab = useCallback((tab: NavTab) => {
+    setMoreMenuOpen(false);
+    setMobileMoreOpen(false);
     if (tab !== "circulaires") {
       setSelectedFlyer(null);
       setPendingFlyerId(null);
@@ -1052,58 +1082,251 @@ export function AppShell() {
             </div>
           </button>
 
-          {/* Desktop Primary Nav Tabs */}
-          <nav className="hidden lg:flex items-center gap-0.5 xl:gap-1 rounded-xl bg-[#F7F5F0] p-1 border border-[#E5DFD3] shrink-0">
-            {(
-              [
-                { id: "circulaires", label: "Circulaires", icon: BookOpen },
-                { id: "promos", label: "Grandes Promos", icon: Flame },
-                { id: "comparer", label: "Comparer", icon: Scale },
-                { id: "planificateur", label: "Planificateur", icon: Sparkles },
-                { id: "liste", label: "Mes Listes", icon: ShoppingBasket },
-                { id: "favoris", label: "Favoris", icon: Heart },
-                { id: "budget", label: "Budget", icon: PiggyBank },
-              ] as Array<{ id: NavTab; label: string; icon: typeof BookOpen }>
-            ).map((tab) => {
-              const Icon = tab.icon;
-              const active = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => navigateToTab(tab.id)}
-                  className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2 xl:px-2.5 2xl:px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
-                    active
-                      ? "bg-[#114B3C] text-white shadow-xs"
-                      : "text-[#535C57] hover:text-[#181C1A] hover:bg-white/70"
-                  }`}
-                >
-                  <Icon
-                    className={`h-3.5 w-3.5 shrink-0 ${
-                      tab.id === "promos" && !active ? "text-[#D94E28]" : ""
-                    }`}
-                  />
-                  <span>{tab.label}</span>
-                  {tab.id === "liste" && listMetrics.unchecked > 0 && (
-                    <span
-                      className={`ml-0.5 rounded-full px-1.5 py-0.2 text-[10px] font-mono ${
-                        active ? "bg-[#D94E28] text-white" : "bg-[#114B3C] text-white"
+          {/* Desktop Primary Nav Tabs (Épuré = 4 tabs + Plus ▾ dropdown | Complet = all 7 tabs) */}
+          {(() => {
+            const isEpure = appearance.uiMode === "epure";
+            const primaryTabs: Array<{ id: NavTab; label: string; icon: typeof BookOpen }> = isEpure
+              ? [
+                  { id: "circulaires", label: "Circulaires", icon: BookOpen },
+                  { id: "promos", label: "Aubaines", icon: Flame },
+                  { id: "comparer", label: "Comparer", icon: Scale },
+                  { id: "liste", label: "Ma liste", icon: ShoppingBasket },
+                ]
+              : [
+                  { id: "circulaires", label: "Circulaires", icon: BookOpen },
+                  { id: "promos", label: "Grandes Promos", icon: Flame },
+                  { id: "comparer", label: "Comparer", icon: Scale },
+                  { id: "planificateur", label: "Planificateur", icon: Sparkles },
+                  { id: "liste", label: "Mes Listes", icon: ShoppingBasket },
+                  { id: "favoris", label: "Favoris", icon: Heart },
+                  { id: "budget", label: "Budget", icon: PiggyBank },
+                ];
+
+            const secondaryTabMeta: Partial<
+              Record<NavTab, { label: string; icon: typeof BookOpen }>
+            > = {
+              planificateur: { label: "Planificateur", icon: Sparkles },
+              favoris: { label: "Favoris", icon: Heart },
+              budget: { label: "Budget", icon: PiggyBank },
+            };
+            const activeSecondary = isEpure ? secondaryTabMeta[activeTab] : undefined;
+            const ActiveSecondaryIcon = activeSecondary?.icon ?? MoreHorizontal;
+
+            return (
+              <nav className="hidden lg:flex items-center gap-1 rounded-xl bg-[#F4F1EA] p-1 border border-[#E5DFD3] shrink-0">
+                {primaryTabs.map((tab) => {
+                  const Icon = tab.icon;
+                  const active = activeTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => navigateToTab(tab.id)}
+                      className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                        active
+                          ? "bg-[#114B3C] text-white shadow-xs"
+                          : "text-[#535C57] hover:text-[#181C1A] hover:bg-white/80"
                       }`}
                     >
-                      {listMetrics.unchecked}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </nav>
+                      <Icon
+                        className={`h-3.5 w-3.5 shrink-0 ${
+                          tab.id === "promos" && !active ? "text-[#D94E28]" : ""
+                        }`}
+                      />
+                      <span>{tab.label}</span>
+                      {tab.id === "liste" && listMetrics.unchecked > 0 && (
+                        <span
+                          className={`ml-0.5 rounded-full px-1.5 py-0.2 text-[10px] font-mono ${
+                            active ? "bg-[#D94E28] text-white" : "bg-[#114B3C] text-white"
+                          }`}
+                        >
+                          {listMetrics.unchecked}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
 
-          {/* Right Controls: Loyalty Wallet + Barcode Scanner + Postal Code / Sync + Desktop Drawer Toggle + Settings Icon */}
+                {isEpure && (
+                  <div className="relative" ref={moreMenuRef}>
+                    <button
+                      type="button"
+                      onClick={() => setMoreMenuOpen((v) => !v)}
+                      aria-expanded={moreMenuOpen}
+                      aria-haspopup="menu"
+                      className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                        activeSecondary || moreMenuOpen
+                          ? "bg-[#114B3C] text-white shadow-xs"
+                          : "text-[#535C57] hover:text-[#181C1A] hover:bg-white/80"
+                      }`}
+                    >
+                      <ActiveSecondaryIcon className="h-3.5 w-3.5 shrink-0" />
+                      <span>{activeSecondary ? activeSecondary.label : "Plus"}</span>
+                      <ChevronDown
+                        className={`h-3.5 w-3.5 transition-transform ${
+                          moreMenuOpen ? "rotate-180" : ""
+                        }`}
+                      />
+                    </button>
+
+                    {moreMenuOpen && (
+                      <div
+                        role="menu"
+                        className="absolute right-0 mt-2 w-64 rounded-2xl border border-[#E5DFD3] bg-white p-2 shadow-xl z-50 space-y-1.5"
+                      >
+                        <div className="px-2.5 pt-1 text-[10px] font-bold uppercase tracking-wider text-[#7F8782]">
+                          Planifier &amp; suivre
+                        </div>
+                        {(
+                          [
+                            {
+                              id: "planificateur",
+                              label: "Planificateur panier",
+                              desc: "Simule le meilleur itinéraire d'épicerie",
+                              icon: Sparkles,
+                            },
+                            {
+                              id: "favoris",
+                              label: "Favoris & alertes",
+                              desc: "Bannières épinglées et prix cibles",
+                              icon: Heart,
+                            },
+                            {
+                              id: "budget",
+                              label: "Budget & économies",
+                              desc: "Suivi des paniers et rabais cumulés",
+                              icon: PiggyBank,
+                            },
+                          ] as Array<{
+                            id: NavTab;
+                            label: string;
+                            desc: string;
+                            icon: typeof Sparkles;
+                          }>
+                        ).map((item) => {
+                          const Icon = item.icon;
+                          const isCurrent = activeTab === item.id;
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              role="menuitem"
+                              onClick={() => navigateToTab(item.id)}
+                              className={`w-full flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition cursor-pointer ${
+                                isCurrent
+                                  ? "bg-[#E6F2EE] text-[#114B3C]"
+                                  : "hover:bg-[#FAF8F4] text-[#181C1A]"
+                              }`}
+                            >
+                              <div
+                                className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
+                                  isCurrent
+                                    ? "bg-[#114B3C] text-white"
+                                    : "bg-[#F4F1EA] text-[#114B3C]"
+                                }`}
+                              >
+                                <Icon className="h-4 w-4" />
+                              </div>
+                              <div className="min-w-0">
+                                <div className="text-xs font-extrabold truncate">{item.label}</div>
+                                <div className="text-[10px] text-[#535C57] truncate">
+                                  {item.desc}
+                                </div>
+                              </div>
+                            </button>
+                          );
+                        })}
+
+                        <div className="border-t border-[#EFEAE0] pt-1.5 px-2.5 text-[10px] font-bold uppercase tracking-wider text-[#7F8782]">
+                          Outils en magasin
+                        </div>
+
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setMoreMenuOpen(false);
+                            setWalletOpen(true);
+                          }}
+                          className="w-full flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left hover:bg-[#FAF8F4] transition cursor-pointer"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#F4F1EA] text-[#114B3C]">
+                              <CreditCard className="h-4 w-4" />
+                            </div>
+                            <div className="min-w-0">
+                              <div className="text-xs font-extrabold text-[#181C1A]">
+                                Cartes de fidélité
+                              </div>
+                              <div className="text-[10px] text-[#535C57]">
+                                PC Optimum, Scène+, Moi…
+                              </div>
+                            </div>
+                          </div>
+                          {(profile.loyaltyWallet ?? []).length > 0 && (
+                            <span className="rounded-full bg-[#114B3C] px-1.5 py-0.5 text-[10px] font-mono font-bold text-white">
+                              {(profile.loyaltyWallet ?? []).length}
+                            </span>
+                          )}
+                        </button>
+
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setMoreMenuOpen(false);
+                            setScannerOpen(true);
+                          }}
+                          className="w-full flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-left hover:bg-[#FAF8F4] transition cursor-pointer"
+                        >
+                          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#F4F1EA] text-[#114B3C]">
+                            <ScanBarcode className="h-4 w-4" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-xs font-extrabold text-[#181C1A]">
+                              Scanner code-barres
+                            </div>
+                            <div className="text-[10px] text-[#535C57]">
+                              Comparer un article en rayon
+                            </div>
+                          </div>
+                        </button>
+
+                        <div className="border-t border-[#EFEAE0] pt-1.5 px-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMoreMenuOpen(false);
+                              updateProfile((prev) => ({
+                                ...prev,
+                                appearance: normalizeAppearance({
+                                  ...normalizeAppearance(prev.appearance),
+                                  uiMode: "complet",
+                                }),
+                              }));
+                              showToast("Mode Complet activé (tous les onglets visibles)");
+                            }}
+                            className="w-full rounded-lg px-2 py-1.5 text-center text-[11px] font-semibold text-[#535C57] hover:bg-[#F4F1EA] hover:text-[#114B3C] cursor-pointer"
+                          >
+                            Passer à la barre complète (7 onglets)
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </nav>
+            );
+          })()}
+
+          {/* Right Controls (Ultra-clean in Épuré; exposes Cartes + Scanner directly in Complet or on mobile) */}
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
               onClick={() => setWalletOpen(true)}
-              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] px-2.5 py-1.5 text-xs font-bold text-[#181C1A] hover:border-[#114B3C] hover:text-[#114B3C] cursor-pointer"
+              className={`${
+                appearance.uiMode === "epure" ? "inline-flex lg:hidden" : "inline-flex"
+              } items-center gap-1.5 whitespace-nowrap rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] px-2.5 py-1.5 text-xs font-bold text-[#181C1A] hover:border-[#114B3C] hover:text-[#114B3C] cursor-pointer`}
               title="Portefeuille de cartes de fidélité (code-barres plein écran à la caisse)"
             >
               <CreditCard className="h-4 w-4 text-[#114B3C] shrink-0" />
@@ -1118,7 +1341,9 @@ export function AppShell() {
             <button
               type="button"
               onClick={() => setScannerOpen(true)}
-              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] px-2.5 py-1.5 text-xs font-bold text-[#114B3C] hover:border-[#114B3C] cursor-pointer"
+              className={`${
+                appearance.uiMode === "epure" ? "inline-flex lg:hidden" : "inline-flex"
+              } items-center gap-1.5 whitespace-nowrap rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] px-2.5 py-1.5 text-xs font-bold text-[#114B3C] hover:border-[#114B3C] cursor-pointer`}
               title="Scanner un code-barres (mode En magasin)"
             >
               <ScanBarcode className="h-4 w-4 shrink-0" />
@@ -1275,25 +1500,54 @@ export function AppShell() {
                       setSplitViewActive(true);
                     }}
                   />
-                  {appearance.showRecordsStrip && (
-                    <RecordsStrip
-                      postalCode={profile.postalCode}
-                      defaultHalal={profile.halalPreference}
-                      favoriteMerchants={profile.favoriteMerchants}
-                      isInList={isInList}
-                      onSelectItem={(it) => setSelectedItem(it)}
-                      onAddToList={(it) => handleAddToList(it)}
-                    />
-                  )}
-                  {appearance.showTopDealsStrip && (
-                    <TopDealsStrip
-                      postalCode={profile.postalCode}
-                      defaultHalal={profile.halalPreference}
-                      isInList={isInList}
-                      onSelectItem={(it) => setSelectedItem(it)}
-                      onAddToList={(it) => handleAddToList(it)}
-                      onStatsUpdated={setDbStats}
-                    />
+                  {appearance.uiMode === "epure" ? (
+                    <div className="qc-card p-4 sm:p-5 bg-white flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#FCECE7] text-[#D94E28]">
+                          <Flame className="h-5 w-5" />
+                        </div>
+                        <div className="min-w-0">
+                          <h2 className="font-extrabold text-sm sm:text-base text-[#181C1A]">
+                            Les meilleures aubaines &amp; records de la semaine
+                          </h2>
+                          <p className="text-xs text-[#535C57]">
+                            Classement stable et vérifié au /100g sur les grandes épiceries du
+                            Québec ({profile.postalCode}).
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => navigateToTab("promos")}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-[#114B3C] px-4 py-2 text-xs font-bold text-white hover:bg-[#0C392D] transition cursor-pointer shrink-0"
+                      >
+                        Explorer les Aubaines
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      {appearance.showRecordsStrip && (
+                        <RecordsStrip
+                          postalCode={profile.postalCode}
+                          defaultHalal={profile.halalPreference}
+                          favoriteMerchants={profile.favoriteMerchants}
+                          isInList={isInList}
+                          onSelectItem={(it) => setSelectedItem(it)}
+                          onAddToList={(it) => handleAddToList(it)}
+                        />
+                      )}
+                      {appearance.showTopDealsStrip && (
+                        <TopDealsStrip
+                          postalCode={profile.postalCode}
+                          defaultHalal={profile.halalPreference}
+                          isInList={isInList}
+                          onSelectItem={(it) => setSelectedItem(it)}
+                          onAddToList={(it) => handleAddToList(it)}
+                          onStatsUpdated={setDbStats}
+                        />
+                      )}
+                    </>
                   )}
                 </div>
               ))}
@@ -1544,46 +1798,183 @@ export function AppShell() {
 
       {/* Mobile Bottom Navigation Bar */}
       <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 border-t border-[#E5DFD3] bg-white/95 backdrop-blur-sm pb-safe">
-        <div className="grid grid-cols-6 px-0.5 pt-1.5">
-          {(
-            [
-              { id: "liste", label: "Listes", icon: ShoppingBasket },
-              { id: "circulaires", label: "Circul.", icon: BookOpen },
-              { id: "promos", label: "Promos", icon: Flame },
-              { id: "comparer", label: "Comparer", icon: Scale },
-              { id: "planificateur", label: "Panier", icon: Sparkles },
-              { id: "budget", label: "Budget", icon: PiggyBank },
-            ] as Array<{ id: NavTab; label: string; icon: typeof BookOpen }>
-          ).map((tab) => {
-            const Icon = tab.icon;
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => navigateToTab(tab.id)}
-                className={`relative flex flex-col items-center justify-center gap-0.5 py-1.5 text-[10px] font-bold transition cursor-pointer ${
-                  active ? "text-[#114B3C]" : "text-[#7F8782]"
-                }`}
-              >
-                <div className="relative">
-                  <Icon
-                    className={`h-5 w-5 ${active ? "stroke-[2.5]" : ""} ${
-                      tab.id === "promos" && !active ? "text-[#D94E28]" : ""
-                    }`}
-                  />
-                  {tab.id === "liste" && listMetrics.unchecked > 0 && (
-                    <span className="absolute -top-1.5 -right-2.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#D94E28] px-1 font-mono text-[10px] font-extrabold text-white">
-                      {listMetrics.unchecked}
-                    </span>
-                  )}
-                </div>
-                <span className="truncate max-w-full px-0.5">{tab.label}</span>
-              </button>
-            );
-          })}
-        </div>
+        {appearance.uiMode === "epure" ? (
+          <div className="grid grid-cols-5 px-1 pt-1.5">
+            {(
+              [
+                { id: "liste", label: "Ma liste", icon: ShoppingBasket },
+                { id: "circulaires", label: "Circulaires", icon: BookOpen },
+                { id: "promos", label: "Aubaines", icon: Flame },
+                { id: "comparer", label: "Comparer", icon: Scale },
+              ] as Array<{ id: NavTab; label: string; icon: typeof BookOpen }>
+            ).map((tab) => {
+              const Icon = tab.icon;
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => navigateToTab(tab.id)}
+                  className={`relative flex flex-col items-center justify-center gap-0.5 py-1.5 text-[10px] font-bold transition cursor-pointer ${
+                    active ? "text-[#114B3C]" : "text-[#7F8782]"
+                  }`}
+                >
+                  <div className="relative">
+                    <Icon
+                      className={`h-5 w-5 ${active ? "stroke-[2.5]" : ""} ${
+                        tab.id === "promos" && !active ? "text-[#D94E28]" : ""
+                      }`}
+                    />
+                    {tab.id === "liste" && listMetrics.unchecked > 0 && (
+                      <span className="absolute -top-1.5 -right-2.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#D94E28] px-1 font-mono text-[10px] font-extrabold text-white">
+                        {listMetrics.unchecked}
+                      </span>
+                    )}
+                  </div>
+                  <span className="truncate max-w-full px-0.5">{tab.label}</span>
+                </button>
+              );
+            })}
+
+            <button
+              type="button"
+              onClick={() => setMobileMoreOpen((v) => !v)}
+              className={`relative flex flex-col items-center justify-center gap-0.5 py-1.5 text-[10px] font-bold transition cursor-pointer ${
+                mobileMoreOpen ||
+                activeTab === "planificateur" ||
+                activeTab === "favoris" ||
+                activeTab === "budget"
+                  ? "text-[#114B3C]"
+                  : "text-[#7F8782]"
+              }`}
+            >
+              <MoreHorizontal className="h-5 w-5" />
+              <span>Plus</span>
+            </button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-6 px-0.5 pt-1.5">
+            {(
+              [
+                { id: "liste", label: "Listes", icon: ShoppingBasket },
+                { id: "circulaires", label: "Circul.", icon: BookOpen },
+                { id: "promos", label: "Promos", icon: Flame },
+                { id: "comparer", label: "Comparer", icon: Scale },
+                { id: "planificateur", label: "Panier", icon: Sparkles },
+                { id: "budget", label: "Budget", icon: PiggyBank },
+              ] as Array<{ id: NavTab; label: string; icon: typeof BookOpen }>
+            ).map((tab) => {
+              const Icon = tab.icon;
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => navigateToTab(tab.id)}
+                  className={`relative flex flex-col items-center justify-center gap-0.5 py-1.5 text-[10px] font-bold transition cursor-pointer ${
+                    active ? "text-[#114B3C]" : "text-[#7F8782]"
+                  }`}
+                >
+                  <div className="relative">
+                    <Icon
+                      className={`h-5 w-5 ${active ? "stroke-[2.5]" : ""} ${
+                        tab.id === "promos" && !active ? "text-[#D94E28]" : ""
+                      }`}
+                    />
+                    {tab.id === "liste" && listMetrics.unchecked > 0 && (
+                      <span className="absolute -top-1.5 -right-2.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#D94E28] px-1 font-mono text-[10px] font-extrabold text-white">
+                        {listMetrics.unchecked}
+                      </span>
+                    )}
+                  </div>
+                  <span className="truncate max-w-full px-0.5">{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </nav>
+
+      {/* Mobile Plus Menu Sheet (Épuré mode) */}
+      {mobileMoreOpen && (
+        <div
+          className="lg:hidden fixed inset-0 z-40 flex items-end bg-black/40 backdrop-blur-[1px]"
+          onClick={() => setMobileMoreOpen(false)}
+        >
+          <div
+            className="w-full rounded-t-2xl bg-white border-t border-[#E5DFD3] p-4 pb-8 space-y-3 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-sm font-extrabold text-[#181C1A]">Plus d&apos;outils</span>
+              <button
+                type="button"
+                onClick={() => setMobileMoreOpen(false)}
+                className="rounded-lg p-1 text-[#535C57] hover:bg-[#EFEAE0]"
+                aria-label="Fermer le menu"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => navigateToTab("planificateur")}
+                className="flex items-center gap-2.5 rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] p-3 text-left"
+              >
+                <Sparkles className="h-4 w-4 text-[#114B3C]" />
+                <span className="text-xs font-bold text-[#181C1A]">Planificateur</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => navigateToTab("favoris")}
+                className="flex items-center gap-2.5 rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] p-3 text-left"
+              >
+                <Heart className="h-4 w-4 text-[#D94E28]" />
+                <span className="text-xs font-bold text-[#181C1A]">Favoris</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => navigateToTab("budget")}
+                className="flex items-center gap-2.5 rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] p-3 text-left"
+              >
+                <PiggyBank className="h-4 w-4 text-[#114B3C]" />
+                <span className="text-xs font-bold text-[#181C1A]">Budget</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMoreOpen(false);
+                  setWalletOpen(true);
+                }}
+                className="flex items-center gap-2.5 rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] p-3 text-left"
+              >
+                <CreditCard className="h-4 w-4 text-[#114B3C]" />
+                <span className="text-xs font-bold text-[#181C1A]">Cartes fidélité</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMoreOpen(false);
+                  setScannerOpen(true);
+                }}
+                className="flex items-center gap-2.5 rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] p-3 text-left"
+              >
+                <ScanBarcode className="h-4 w-4 text-[#114B3C]" />
+                <span className="text-xs font-bold text-[#181C1A]">Scanner</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => openSettings("theme")}
+                className="flex items-center gap-2.5 rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] p-3 text-left"
+              >
+                <Settings className="h-4 w-4 text-[#114B3C]" />
+                <span className="text-xs font-bold text-[#181C1A]">Réglages</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Product Analytics Modal */}
       <ProductModal

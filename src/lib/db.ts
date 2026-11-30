@@ -323,7 +323,7 @@ export function getWeeklyRecordCandidates(params: {
 } {
   const db = getDb();
   const cleanPostal = params.postalCode.toUpperCase().replace(/\s+/g, "");
-  const limit = Math.min(Math.max(params.limit ?? 600, 100), 1000);
+  const limit = Math.min(Math.max(params.limit ?? 900, 100), 1400);
   const nowIso = new Date().toISOString();
 
   const activeSql = `
@@ -343,18 +343,46 @@ export function getWeeklyRecordCandidates(params: {
            ELSE 0 END DESC,
       CASE WHEN aisle IN ('Viandes & poissons', 'Fruits & légumes', 'Produits laitiers & œufs', 'Garde-manger', 'Boulangerie')
            THEN 1 ELSE 0 END DESC,
-      observed_at DESC
-    LIMIT ?
+      price ASC,
+      flyer_item_id ASC
+    LIMIT 1800
   `;
 
-  let activeRows = db.prepare(activeSql).all(cleanPostal, nowIso, limit) as unknown as SnapshotDealRow[];
+  let rawRows = db.prepare(activeSql).all(cleanPostal, nowIso) as unknown as SnapshotDealRow[];
 
   if (params.merchants && params.merchants.length > 0) {
     const allowed = new Set(params.merchants.map((m) => m.toLowerCase().trim()));
-    activeRows = activeRows.filter((r) => allowed.has(r.merchant_name.toLowerCase().trim()));
+    rawRows = rawRows.filter((r) => allowed.has(r.merchant_name.toLowerCase().trim()));
   }
 
-  const uniqueKeys = Array.from(new Set(activeRows.map((r) => r.normalized_key))).slice(0, 220);
+  // Fair round-robin balancing across banners
+  const byBanner = new Map<string, SnapshotDealRow[]>();
+  for (const r of rawRows) {
+    const mk = r.merchant_name.toLowerCase().trim();
+    const arr = byBanner.get(mk) ?? [];
+    arr.push(r);
+    byBanner.set(mk, arr);
+  }
+  const bannerNames = Array.from(byBanner.keys()).sort();
+  const activeRows: SnapshotDealRow[] = [];
+  let cursor = 0;
+  let addedAny = true;
+  while (activeRows.length < limit && addedAny) {
+    addedAny = false;
+    for (const bk of bannerNames) {
+      const list = byBanner.get(bk)!;
+      if (cursor < list.length) {
+        activeRows.push(list[cursor]);
+        addedAny = true;
+        if (activeRows.length >= limit) break;
+      }
+    }
+    cursor += 1;
+  }
+
+  const uniqueKeys = Array.from(new Set(activeRows.map((r) => r.normalized_key)))
+    .sort()
+    .slice(0, 220);
   const historyByKey = new Map<string, RecordHistoryPoint[]>();
 
   if (uniqueKeys.length > 0) {
@@ -365,7 +393,7 @@ export function getWeeklyRecordCandidates(params: {
          FROM price_snapshots
          WHERE normalized_key IN (${placeholders})
            AND price > 0
-         ORDER BY observed_week ASC
+         ORDER BY observed_week ASC, price ASC
          LIMIT 2500`
       )
       .all(...uniqueKeys) as unknown as RecordHistoryPoint[];
