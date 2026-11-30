@@ -25,12 +25,14 @@ import {
   X,
 } from "lucide-react";
 import { getClientCache, setClientCache } from "@/lib/client-cache";
-import { detectFlyerTraps, formatCAD } from "@/lib/pricing";
+import { detectFlyerTraps, estimateQuickDealScore10, formatCAD } from "@/lib/pricing";
 import {
   getAisleEmoji,
   getFoodEmoji,
   resolveStoreProductUrl,
 } from "@/lib/search-taxonomy";
+import { getProductSeasonality } from "@/lib/seasonality-qc";
+import { getStorageAdvice } from "@/lib/storage-guide";
 import type {
   AnalyticsViewStyle,
   ComparableOffer,
@@ -1342,7 +1344,119 @@ export function ProductModal({
                 </div>
               </>
             ) : null}
+
+            {/* V3 #8 — Quebec Seasonality Badge & Price Cycle Tip */}
+            {(() => {
+              const seasonality = getProductSeasonality(item.name);
+              if (!seasonality) return null;
+              const badgeCls =
+                seasonality.status === "peak_season"
+                  ? "bg-[#E6F2EE] border-[#B6DDD0] text-[#114B3C]"
+                  : seasonality.status === "good_season"
+                    ? "bg-[#FDF4E3] border-[#ECD5A6] text-[#8F5D0B]"
+                    : "bg-[#F3F1EC] border-[#D5CEC0] text-[#535C57]";
+              return (
+                <div className={`rounded-xl border p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${badgeCls}`}>
+                  <div className="space-y-0.5 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2 text-xs font-extrabold">
+                      <span>
+                        {seasonality.emoji} Calendrier QC · {seasonality.statusLabel}
+                      </span>
+                      <span className="rounded-full bg-white/80 px-2 py-0.5 text-[10px] font-bold">
+                        Meilleurs mois : {seasonality.bestMonths.join(", ")}
+                      </span>
+                    </div>
+                    <p className="text-xs leading-snug opacity-90">{seasonality.message}</p>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
+
+          {/* V3 #7 — Conseiller Stockage & Congélation sur les grosses aubaines */}
+          {(() => {
+            const advice = getStorageAdvice(item.name, item.aisle);
+            if (!advice) return null;
+            const effectiveScore =
+              analytics?.dealScore ?? Math.round(estimateQuickDealScore10(item) * 10);
+            const isGreatStockUp = effectiveScore >= 75 && (advice.freezable || Boolean(advice.pantryMonths));
+            return (
+              <div
+                className={`qc-card p-4 sm:p-5 space-y-3 ${
+                  isGreatStockUp
+                    ? "bg-[#F3FAF7] border-[#9FD0BE]"
+                    : "bg-white border-[#E5DFD3]"
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xl">{advice.emoji}</span>
+                    <div>
+                      <h3 className="text-sm sm:text-base font-extrabold text-[#181C1A]">
+                        ❄️ Conseiller Réserve &amp; Congélation · {advice.category}
+                      </h3>
+                      {isGreatStockUp && (
+                        <p className="text-xs font-bold text-[#114B3C]">
+                          ✨ Excellente aubaine pour faire des réserves !{" "}
+                          {advice.freezerMonths
+                            ? `Se congèle ${advice.freezerMonths}.`
+                            : advice.pantryMonths
+                              ? `Se conserve ${advice.pantryMonths} au garde-manger.`
+                              : ""}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                  <span
+                    className={`rounded-full px-2.5 py-1 text-[11px] font-extrabold ${
+                      advice.freezable
+                        ? "bg-[#114B3C] text-white"
+                        : "bg-[#EFEAE0] text-[#535C57]"
+                    }`}
+                  >
+                    {advice.freezable ? "❄️ Congélation OK" : "🚫 Éviter congélation"}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {advice.fridgeDays && (
+                    <div className="rounded-xl bg-white/90 border border-[#E5DFD3] px-3 py-2">
+                      <div className="text-[10px] font-bold uppercase tracking-wide text-[#7F8782]">
+                        🧊 Réfrigérateur
+                      </div>
+                      <div className="text-xs font-extrabold text-[#181C1A] mt-0.5">
+                        {advice.fridgeDays}
+                      </div>
+                    </div>
+                  )}
+                  {advice.freezerMonths && (
+                    <div className="rounded-xl bg-white/90 border border-[#B6DDD0] px-3 py-2">
+                      <div className="text-[10px] font-bold uppercase tracking-wide text-[#114B3C]">
+                        ❄️ Congélateur
+                      </div>
+                      <div className="text-xs font-extrabold text-[#114B3C] mt-0.5">
+                        {advice.freezerMonths}
+                      </div>
+                    </div>
+                  )}
+                  {advice.pantryMonths && (
+                    <div className="rounded-xl bg-white/90 border border-[#E5DFD3] px-3 py-2">
+                      <div className="text-[10px] font-bold uppercase tracking-wide text-[#7F8782]">
+                        🥫 Garde-manger / Comptoir
+                      </div>
+                      <div className="text-xs font-extrabold text-[#181C1A] mt-0.5">
+                        {advice.pantryMonths}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <p className="text-xs text-[#2D4F44] bg-white/75 rounded-xl border border-[#EFEAE0] px-3 py-2 leading-relaxed">
+                  <strong>💡 Astuce QC :</strong> {advice.stockUpTip}
+                </p>
+              </div>
+            );
+          })()}
         </div>
       </div>
     </div>,

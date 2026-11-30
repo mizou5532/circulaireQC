@@ -127,8 +127,8 @@ circulaireQC/
 - [x] **#4 — Comparaison côte à côte de 2 circulaires** en mode Desktop écran large (`FlyerPageCanvas.tsx` + `SplitFlyerView.tsx` avec zoom synchronisé optionnel).
 - [x] **#5 — Détecteur de « Pièges de circulaire » québécois** (`detectFlyerTraps` dans `pricing.ts`, branché dans `flipp.ts`, badges `CompareView.tsx` et encadré détaillé `ProductModal.tsx` : achat multiple requis, carte membre obligatoire, limite de quantité, offre courte 1–3 j, piège `$/100g` vs `$/lb`).
 - [x] **#6 — Section « Raretés & Records de la semaine »** (`/api/records` sur Supabase + SQLite avec clôture ONS anti-aberrations + composant `RecordsStrip.tsx` : plus bas prix historiques vérifiés & rabais rares ≥ 35 %, filtrables Halal / Mes favoris).
-- [ ] **#7 — Conseiller « Stockage & Congélation »** sur les grosses aubaines (`src/lib/storage-guide.ts` + carte dans `ProductModal.tsx`).
-- [ ] **#8 — Calendrier saisonnier des meilleurs prix au Québec** (`src/lib/seasonality-qc.ts` + badge dans `ProductModal.tsx` + widget *En saison ce mois-ci* dans `CompareView.tsx`).
+- [x] **#7 — Conseiller « Stockage & Congélation »** sur les grosses aubaines (`src/lib/storage-guide.ts` couvrant 35+ familles alimentaires + exclusion non-alimentaire + carte dans `ProductModal.tsx`).
+- [x] **#8 — Calendrier saisonnier des meilleurs prix au Québec** (`src/lib/seasonality-qc.ts` couvrant les 12 mois + badge dans `ProductModal.tsx` + widget cliquable *En saison ce mois-ci au Québec* dans `CompareView.tsx`).
 - [ ] **#9 — Portefeuille de cartes de fidélité** (codes-barres Code128/QR plein écran à la caisse pour PC Optimum, Scène+, Moi, Costco, Jean Coutu, Adonis — `LoyaltyWalletModal.tsx` + `barcode-svg.ts`, synchronisé Supabase).
 - [ ] **#10 — Cumul de rabais (« Calculateur Couponing »)** sur chaque article de la liste (coupon papier, remise Checkout 51/Caddle/Eclipsa, bonus points perso → prix net réel & total économisé dans `BudgetView`).
 - [ ] **#11 — Ordre personnalisé des rayons selon TON magasin** (réorganisation tactile `↑`/`↓` + glisser-déposer + profils de parcours dans `ShoppingListView.tsx`, synchronisé Supabase).
@@ -177,10 +177,14 @@ circulaireQC/
 - Livrés `#1`–`#4` (`FlyerPageCanvas.tsx`, `SplitFlyerView.tsx`, `FlyerViewer.tsx`, `pricing.ts`, 20 tests unitaires). Commit `48bcb83`.
 
 ### 2026-11-29 — Antigravity (Session 8 — V3 Lot 2 : Détecteur de pièges QC `#5` + Raretés & Records `#6`)
+- Livrés `#5`–`#6` (`detectFlyerTraps`, `GET /api/records`, `RecordsStrip.tsx`, 27 tests unitaires). Commit `43e5b8a`.
+
+### 2026-11-29 — Antigravity (Session 8 — V3 Lot 3 : Conseiller Stockage & Congélation `#7` + Calendrier Saisonnier QC `#8`)
 - **Chantiers livrés** :
-  - **#5 Détecteur de pièges de circulaire QC** : `detectFlyerTraps()` dans `src/lib/pricing.ts` couvrant les 5 catégories (`multi_buy_required`, `member_only`, `quantity_limit`, `short_duration`, `per_100g_illusion`), branché dans `src/lib/flipp.ts`, badges sur cartes/listes `CompareView.tsx` et encadré explicatif détaillé dans `ProductModal.tsx`.
-  - **#6 Raretés & Records de la semaine** : Requêtes batchées `getWeeklyRecordCandidates` / `getWeeklyRecordCandidatesStore` (`src/lib/db.ts`, `src/lib/storage.ts`), endpoint `GET /api/records` (clôture ONS anti-aberrations + filtrage strict Halal sans porc/alcool + filtre `merchants`), et section dédiée `src/components/RecordsStrip.tsx` sur la page d'accueil.
-- **Validation** : `npm test` (27/27 pass), `npm run lint` (0 erreur), `npm run build` (OK).
+  - **#7 Conseiller Stockage & Congélation** : `src/lib/storage-guide.ts` (35+ familles alimentaires QC + exclusion non-alimentaire) + carte `❄️ Conseiller Réserve & Congélation` dans `ProductModal.tsx` (mise en valeur spéciale sur les aubaines ≥ 75/100).
+  - **#8 Calendrier saisonnier QC** : `src/lib/seasonality-qc.ts` (12 mois québécois + 20 cycles produits) + badge saisonnier dans `ProductModal.tsx` + widget interactif cliquable *En saison ce mois-ci au Québec* dans `CompareView.tsx`.
+- **Validation** : `npm test` (32/32 pass), `npm run lint` (0 erreur), `npm run build` (OK).
+
 
 
 

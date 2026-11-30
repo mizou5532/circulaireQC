@@ -34,6 +34,7 @@ import {
   type RefinementSelections,
   type RefinementStep,
 } from "@/lib/search-taxonomy";
+import { getMonthlyQcHighlights } from "@/lib/seasonality-qc";
 import type {
   CustomStoreFilter,
   DietaryTag,
@@ -449,6 +450,53 @@ export function CompareView({
             </button>
           ))}
         </div>
+
+        {/* V3 #8 — Widget « En saison ce mois-ci au Québec » */}
+        {(() => {
+          const seasonal = getMonthlyQcHighlights();
+          return (
+            <div className="rounded-2xl border border-[#D4E6DF] bg-[#F4FAF7] px-3.5 py-2.5 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs font-extrabold text-[#114B3C]">
+                  📅 En saison ce mois-ci au Québec ({seasonal.monthName}) — clique pour comparer
+                </div>
+                <span className="text-[10px] font-semibold text-[#535C57]">
+                  Meilleurs prix saisonniers QC
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {seasonal.highlights.map((h) => {
+                  const isActive = activeQuery.toLowerCase() === h.query.toLowerCase();
+                  return (
+                    <button
+                      key={`${seasonal.month}-${h.query}`}
+                      type="button"
+                      onClick={() => handleRunQuery(h.query)}
+                      title={`${h.reason} (${h.tag})`}
+                      className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1 text-xs font-bold transition cursor-pointer ${
+                        isActive
+                          ? "border-[#114B3C] bg-[#114B3C] text-white shadow-xs"
+                          : "border-[#C8E4D9] bg-white text-[#181C1A] hover:border-[#114B3C] hover:bg-[#E6F2EE]"
+                      }`}
+                    >
+                      <span>{h.emoji}</span>
+                      <span>{h.label}</span>
+                      <span
+                        className={`hidden sm:inline rounded-md px-1.5 py-0.2 text-[10px] font-semibold ${
+                          isActive
+                            ? "bg-white/20 text-white"
+                            : "bg-[#F3FAF7] text-[#114B3C]"
+                        }`}
+                      >
+                        {h.tag}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })()}
 
         {/* STORE FILTER BAR: All / Mes favoris / Custom Saved Store Filters + "+ Créer un filtre" */}
         <div className="rounded-2xl border border-[#EFEAE0] bg-[#FAF8F4] p-3 space-y-2.5">

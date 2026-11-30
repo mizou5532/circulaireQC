@@ -24,8 +24,8 @@
 | **#4** | Comparaison côte à côte de 2 circulaires (écran large) | Exclusif Desktop | Desktop | ✅ Fait (Lot 1) |
 | **#5** | Détecteur de « Pièges de circulaire » québécois | ECOON | Desktop & Mobile | ✅ Fait (Lot 2) |
 | **#6** | Section « Raretés & Records de la semaine » (Supabase) | Glouton / Keepa | Desktop | ✅ Fait (Lot 2) |
-| **#7** | Conseiller « Stockage & Congélation » sur grosses aubaines | ECOON | Desktop & Mobile | ⏳ Lot 3 |
-| **#8** | Calendrier saisonnier des meilleurs prix au Québec | Keepa / QC | Desktop | ⏳ Lot 3 |
+| **#7** | Conseiller « Stockage & Congélation » sur grosses aubaines | ECOON | Desktop & Mobile | ✅ Fait (Lot 3) |
+| **#8** | Calendrier saisonnier des meilleurs prix au Québec | Keepa / QC | Desktop | ✅ Fait (Lot 3) |
 | **#9** | Portefeuille de cartes de fidélité (codes-barres plein écran caisse) | Flipp / Reebee | Mobile (Caisse) | ⏳ Lot 4 |
 | **#10** | Cumul de rabais (« Calculateur Couponing ») | Couponing r/Quebec | Desktop & Mobile | ⏳ Lot 4 |
 | **#11** | Ordre personnalisé des rayons selon TON magasin | Bring! / AnyList | Mobile (En magasin) | ⏳ Lot 4 |
