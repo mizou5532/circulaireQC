@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 120" role="img" aria-label="Familiprix">
+  <rect width="360" height="120" fill="#FFFFFF" rx="12" />
+  <rect x="20" y="20" width="320" height="80" rx="14" fill="#00843D" />
+  <text x="180" y="74" text-anchor="middle" font-family="Arial Black, Helvetica, sans-serif" font-weight="900" font-size="42" letter-spacing="-0.5" fill="#FFFFFF">Familiprix</text>
+</svg>

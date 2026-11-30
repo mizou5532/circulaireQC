@@ -173,6 +173,51 @@ export function getBannerTheme(merchantName: string): BannerTheme {
   return found ? found.theme : DEFAULT_THEME;
 }
 
+const HD_BANNER_LOGOS: Array<{ match: string[]; src: string }> = [
+  { match: ["walmart"], src: "/icons/logos/walmart.svg" },
+  { match: ["maxi"], src: "/icons/logos/maxi.svg" },
+  { match: ["pharmaprix", "shoppers drug mart"], src: "/icons/logos/pharmaprix.svg" },
+  { match: ["adonis"], src: "/icons/logos/adonis.svg" },
+  { match: ["super c"], src: "/icons/logos/super-c.svg" },
+  { match: ["iga"], src: "/icons/logos/iga.svg" },
+  { match: ["metro"], src: "/icons/logos/metro.svg" },
+  { match: ["provigo"], src: "/icons/logos/provigo.svg" },
+  { match: ["costco"], src: "/icons/costco-logo.svg" },
+  { match: ["jean coutu"], src: "/icons/logos/jean-coutu.svg" },
+  { match: ["tigre geant", "tigre géant", "giant tiger"], src: "/icons/logos/tigre-geant.svg" },
+  { match: ["avril"], src: "/icons/logos/avril.svg" },
+  { match: ["canadian tire"], src: "/icons/logos/canadian-tire.svg" },
+  { match: ["club entrepot", "club entrepôt", "wholesale club"], src: "/icons/logos/club-entrepot.svg" },
+  { match: ["brunet"], src: "/icons/logos/brunet.svg" },
+  { match: ["familiprix"], src: "/icons/logos/familiprix.svg" },
+];
+
+/**
+ * Returns a razor-sharp local vector SVG logo for major Quebec banners (replacing blurry/low-res Flipp icons),
+ * or falls back cleanly to the merchant's remote logo URL.
+ */
+export function resolveHighResBannerLogo(
+  merchantName: string,
+  fallbackUrl?: string | null
+): string | null {
+  const norm = merchantName
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+  // Avoid matching "iga" inside words like "rigatoni" or "cigare" — match word boundary for short names
+  for (const entry of HD_BANNER_LOGOS) {
+    for (const key of entry.match) {
+      if (key.length <= 4) {
+        const re = new RegExp(`\\b${key}\\b`, "i");
+        if (re.test(norm)) return entry.src;
+      } else if (norm.includes(key)) {
+        return entry.src;
+      }
+    }
+  }
+  return fallbackUrl ?? null;
+}
+
 export function getAisleEmoji(aisle: GroceryAisle | string): string {
   switch (aisle) {
     case "Fruits & légumes":

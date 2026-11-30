@@ -115,24 +115,38 @@ circulaireQC/
 
 ### 🚧 En cours
 - [x] **Production Vercel + Supabase opérationnelle** : `https://circulaire-qc.vercel.app/` (déploiement automatique à chaque push sur `main`).
-- [ ] En attente de validation utilisateur sur la mise à jour V2.1 déployée.
+- [x] **Logos HD vectoriels des grandes bannières QC** (`public/icons/logos/*.svg` + `resolveHighResBannerLogo()` dans `src/lib/search-taxonomy.ts`) : Walmart, Pharmaprix, Maxi, Adonis, Super C, IGA, Metro, Provigo, Costco, Jean Coutu, Tigre Géant, Avril, Canadian Tire, Club Entrepôt, Brunet, Familiprix.
+- [ ] **Prochaine étape validée par l'utilisateur — Roadmap V3 complète (`#1` à `#11`)** : voir le cahier des charges technique exhaustif dans **[`ROADMAP_V3.md`](./ROADMAP_V3.md)**.
 
-### 📋 À faire (Backlog V3)
-- [ ] **Notifications Web Push réelles (VAPID)** sur téléphone pour les alertes de prix cible et les sorties en avant-première.
-- [ ] **Supabase Realtime (WebSockets)** en remplacement du polling 6 s pour la liste familiale.
-- [ ] **Authentification optionnelle Supabase Auth** (Magic Link / Google) en plus du Code de synchro rapide.
-- [ ] **Recettes / idées de soupers (#6)** selon les rabais de la semaine (optionnel).
+### 📋 À faire — Feuille de route V3 validée par l'utilisateur (spécifications complètes + plan de tests dans [`ROADMAP_V3.md`](./ROADMAP_V3.md))
+> **Consigne utilisateur** : Réaliser ces 11 points de façon approfondie, soignée et **validée par des tests** (tests unitaires + lint/build + tests API/visuels).
+
+- [ ] **#1 — Mode « Encerclage rapide »** dans `FlyerViewer.tsx` (1 clic = encercle et ajoute à la liste sans ouvrir la fiche ; bouton `📊` pour fiche détaillée).
+- [ ] **#2 — Filtre « Vraies aubaines 8/10+ » & « 🌙 Halal » sur le circulaire visuel** + tri de la vue *Grille & Prix* par note `/10` (`estimateQuickDealScore10` dans `pricing.ts`).
+- [ ] **#3 — Recherche instantanée DANS le circulaire ouvert** avec saut de page, surbrillance pulsante et raccourci `/` (`FlyerViewer.tsx`).
+- [ ] **#4 — Comparaison côte à côte de 2 circulaires** en mode Desktop écran large (`FlyerPageCanvas.tsx` + `SplitFlyerView.tsx`).
+- [ ] **#5 — Détecteur de « Pièges de circulaire » québécois** (`detectFlyerTraps` : achat multiple requis, carte membre obligatoire, limite de quantité, offre courte 1–3 j, piège `$/100g` vs `$/lb`).
+- [ ] **#6 — Section « Raretés & Records de la semaine »** (`/api/records` sur Supabase : plus bas prix historiques vérifiés & rabais rares ≥ 35 %, filtrables Halal / Mes favoris).
+- [ ] **#7 — Conseiller « Stockage & Congélation »** sur les grosses aubaines (`src/lib/storage-guide.ts` + carte dans `ProductModal.tsx`).
+- [ ] **#8 — Calendrier saisonnier des meilleurs prix au Québec** (`src/lib/seasonality-qc.ts` + badge dans `ProductModal.tsx` + widget *En saison ce mois-ci* dans `CompareView.tsx`).
+- [ ] **#9 — Portefeuille de cartes de fidélité** (codes-barres Code128/QR plein écran à la caisse pour PC Optimum, Scène+, Moi, Costco, Jean Coutu, Adonis — `LoyaltyWalletModal.tsx` + `barcode-svg.ts`, synchronisé Supabase).
+- [ ] **#10 — Cumul de rabais (« Calculateur Couponing »)** sur chaque article de la liste (coupon papier, remise Checkout 51/Caddle/Eclipsa, bonus points perso → prix net réel & total économisé dans `BudgetView`).
+- [ ] **#11 — Ordre personnalisé des rayons selon TON magasin** (réorganisation tactile `↑`/`↓` + glisser-déposer + profils de parcours dans `ShoppingListView.tsx`, synchronisé Supabase).
+- [ ] *(Backlog ultérieur V4)* : Notifications Web Push VAPID, Supabase Realtime WebSockets, Supabase Auth optionnel, recettes/garde-manger.
 
 ---
 
 ## 4. Pièges connus
 1. **`node:sqlite` (Node 22+)** : Utilisé en local / fallback sans compilation native. Sur Vercel sans Supabase, la DB bascule dans `/tmp/circulaireqc.db`.
 2. **React 19 ESLint (`react-hooks/set-state-in-effect`)** : Ne jamais appeler `setState` de façon synchrone dans un `useEffect`. Pour les lectures cache client, lire `getClientCache()` pendant le rendu et incrémenter un compteur `tick` uniquement dans le `.then()` asynchrone.
-3. **Flipp `/flipp/items/{id}`** : Le champ prix s'appelle `current_price` (et non `price`). Géré via `it.current_price ?? it.price` dans `flipp.ts`.
-4. **Tuiles Wishabi (`FlyerViewer.tsx`)** : Le système de coordonnées des tuiles `https://f.wishabi.net/<path><zoom>_<col>_<row>.jpg` est **OpenLayers TMS bottom-up** (`row = 0` en bas du circulaire à `y = -height`, `row = maxRow` en haut). Formule vérifiée au pixel : `tileY = (flyer.height / res) - (r + 1) * 256 - pageTopPx`.
-5. **URLs HTTP Wishabi** : Toujours normaliser via `normalizeHttpsUrl()`.
-6. **Supabase `42501 permission denied for table`** : Sur les projets Supabase récents, les tables créées via SQL Editor nécessitent des `GRANT ALL ON TABLE ... TO service_role` + `GRANT USAGE, SELECT ON ALL SEQUENCES ... TO service_role` explicites (inclus dans `supabase/schema.sql`).
-7. **Faux positifs d'historique de prix** : Ne jamais faire de `ILIKE '%mot%'` sur un seul mot générique (`poulet`, `lait`, `boeuf`) — cela mélange des bouillons à `2,59 $`, du frais à la livre et des boîtes 4 kg à `59,99 $`. Toujours exiger 2+ tokens + scoring de marque + clôture ONS (`0.48×`–`2.15×`), et calculer `min/median/max` uniquement sur les correspondances exactes.
+3. **Flipp `/flipp/items/{id}`** : Le champ prix s'appelle `current_price` (et non `price`), et le lien direct marchand s'appelle `ttm_url`.
+4. **Tuiles Wishabi (`FlyerViewer.tsx`)** : Le système de coordonnées est **OpenLayers TMS bottom-up** (`tileY = (flyer.height / res) - (r + 1) * 256 - pageTopPx`). **Ne jamais imbriquer deux CSS `scale()` sous `willChange: "transform"`** : le navigateur rasterise sinon un bitmap basse résolution et rend le zoom flou. Toujours calculer `displayW`/`displayH` directement aux pixels réels avec `res = 1.0` et utiliser uniquement `translate3d()` pour le pan.
+5. **Modaux en mode plein écran** : Le Top Layer Fullscreen du navigateur masque tout élément hors de `document.fullscreenElement`. Toujours utiliser `createPortal(..., document.fullscreenElement ?? document.body)` dans `ProductModal`, `PriceMatchSheet` et tout futur modal (`LoyaltyWalletModal`).
+6. **URLs HTTP Wishabi** : Toujours normaliser via `normalizeHttpsUrl()`.
+7. **Supabase `42501 permission denied for table`** : Nécessite les `GRANT ALL ON TABLE ... TO service_role` + `GRANT USAGE, SELECT ON ALL SEQUENCES ... TO service_role` (inclus dans `supabase/schema.sql`).
+8. **Faux positifs d'historique de prix** : Ne jamais faire de `ILIKE '%mot%'` sur un seul mot générique (`poulet`). Exiger 2+ tokens + scoring de marque + clôture ONS (`0.48×`–`2.15×`), et calculer `min/median/max` uniquement sur les correspondances exactes.
+9. **Logos de bannières flous Flipp** : Flipp renvoie des icônes PNG/JPG compressées (~80 px) pour Walmart, Pharmaprix, Maxi, Adonis, etc. Toujours passer par `resolveHighResBannerLogo(merchantName, fallbackUrl)` (`src/lib/search-taxonomy.ts`) et stocker les logos vectoriels HD dans `public/icons/logos/`.
+10. **Costco Québec** : Absent de Flipp au Québec — alimenté en direct via `src/lib/costco.ts` (IDs circulaires `>= 990000000`, IDs articles `880000000..989999999`, logo `/icons/costco-logo.svg`).
 
 ---
 
@@ -148,34 +162,20 @@ circulaireQC/
 - Implémentation des fonctionnalités #1, #2, #3, #4, #5, #7, #8, #9, #10 (Halal) + Supabase PostgreSQL (`src/lib/storage.ts`, `supabase/schema.sql`, `/api/health`) et mise en ligne vérifiée sur `https://circulaire-qc.vercel.app/`. Commits jusqu'à `74af4c1`.
 
 ### 2026-11-29 — Antigravity (Session 4 — V2.1 Refonte Visuelle, Cache 0 ms, Multi-Listes & Précision Stats)
-- **Demandes utilisateur (avec captures réelles)** :
-  1. Remplacer les couvertures floues de l'accueil par des logos HD par compagnie + sélecteur multi-circulaires expliquant les différences.
-  2. Corriger complètement l'affichage coupé/chevauché de la visionneuse circulaire.
-  3. Agrandir massivement les photos produits dans Comparer (photo principale, titre bas-gauche, prix bas-droite).
-  4. Supprimer les rechargements répétés lors du changement de période (`30 jours` ↔ `3 mois` ↔ `6 mois` ↔ `1 an`) et de navigation.
-  5. Offrir un contrôle complet multi-listes illimitées (nom, couleur, masquer, supprimer, déplacer).
-  6. Corriger les statistiques aberrantes (`2,59 $` / `59,99 $` sur ailes Flamingo), passer en fiche **Produit-First** comparant tous les magasins (du moins cher au plus cher) et ajouter plusieurs styles d'affichage configurables dans les paramètres.
-- **Fichiers créés / modifiés** : `src/lib/client-cache.ts`, `src/lib/types.ts`, `src/lib/db.ts`, `src/lib/storage.ts`, `src/lib/analytics.ts`, `src/app/api/profile/route.ts`, `src/components/FlyerGrid.tsx`, `src/components/FlyerViewer.tsx`, `src/components/CompareView.tsx`, `src/components/TopDealsStrip.tsx`, `src/components/FavoritesView.tsx`, `src/components/ShoppingListView.tsx`, `src/components/PriceChart.tsx`, `src/components/ProductModal.tsx`, `src/components/SyncModal.tsx`, `src/components/AppShell.tsx`, `PASSATION.md`. Commit `bf1dbbf`.
+- Accueil Logos HD + sélecteur multi-circulaires, correctif TMS bottom-up, grandes images Comparer, cache 0 ms, multi-listes illimitées, stats fiables + fiche Produit-First + 3 styles d'analyse. Commit `bf1dbbf`.
 
 ### 2026-11-29 — Antigravity (Session 5 — V2.2 Correctifs Affichage, Favoris Vibrants, Arbre d'Affinage, Liens Magasins & Plein Écran Cinéma)
-- **Demandes utilisateur (avec 4 nouvelles captures)** :
-  1. Corriger le chevauchement texte/prix sur les cartes quand `priceDisplay` était long (ex. `7,49 $ /lb - 16,51$/kg` qui écrasait le titre).
-  2. Rendre la page **Favoris** beaucoup plus vivante, colorée, ludique et directement cliquable (grandes cartes bannières teintées aux couleurs de la marque + ouverture au clic + ajout rapide).
-  3. Améliorer fortement la recherche et la classification (**Arbre d'affinage interactif** étape par étape : Viande fraîche vs Charcuterie tranchée vs Pané/surgelé, Désossée vs Avec os, Sans peau, Au poids vs Emballage, etc.) + emojis alimentaires.
-  4. Corriger le bug empêchant la fiche produit de s'ouvrir en **mode plein écran** (`createPortal` dans `document.fullscreenElement ?? document.body` pour `ProductModal` et `PriceMatchSheet`).
-  5. Ajouter un bouton **« Ouvrir sur le site »** sur la fiche produit (utilisant `ttm_url` direct de Flipp quand disponible + liens officiels des catalogues QC majeurs).
-  6. Refonte complète du **mode plein écran circulaire** : suppression des 3 grosses bandes blanches, fond assorti à la couleur du circulaire / Noir pur / Blanc pur, contrôles flottants en verre dépoli très discrets, **zoom direct à la molette** (centré sur le curseur, sans `Ctrl`) et **déplacement libre au clic-glisser**.
-- **Fichiers créés / modifiés** : `src/lib/search-taxonomy.ts`, `src/lib/pricing.ts`, `src/lib/flipp.ts`, `src/components/CompareView.tsx`, `src/components/FavoritesView.tsx`, `src/components/FlyerViewer.tsx`, `src/components/ProductModal.tsx`, `src/components/PriceMatchSheet.tsx`, `src/components/TopDealsStrip.tsx`, `src/components/AppShell.tsx`, `PASSATION.md`. Commit `a92e4c9`.
+- Correctif chevauchement prix/titre, page Favoris vibrante cliquable, arbre d'affinage interactif + emojis (`search-taxonomy.ts`), portail plein écran `ProductModal`/`PriceMatchSheet`, liens `Ouvrir sur le site`, plein écran cinéma + molette directe. Commit `a92e4c9`.
 
 ### 2026-11-29 — Antigravity (Session 6 — V2.3 Costco Québec, Filtres Magasins Personnalisés, Zoom Ultra-HD & Détourage Tactile)
-- **Demandes utilisateur** :
-  1. Ajouter une option **« Mes favoris »** et des **filtres personnalisés de magasins** (titre, emoji, sélection précise de bannières, création/modification/suppression) dans **Comparer**.
-  2. Corriger la baisse de qualité au zoom dans les circulaires (`pasted.png`) pour garder une netteté maximale même à 200 %–300 %, et améliorer la sensation/le détourage au survol des aliments.
-  3. Ajouter **Costco Québec** (absent de l'API Flipp locale) dans les circulaires, le comparateur, les favoris et les filtres personnalisés.
+- Intégration live Costco Québec (`src/lib/costco.ts`), option `❤️ Mes favoris` + filtres personnalisés de magasins dans `CompareView` (synchronisés Supabase), zoom Ultra-HD sans flou (`res = 1.0` pixels natifs) + survol tactile. Commit `d79c50f`.
+
+### 2026-11-29 — Antigravity (Session 7 — Logos HD Vectoriels + Cahier des charges V3 complet)
+- **Demandes utilisateur** : Remplacer les logos basse qualité (Walmart, Pharmaprix, Maxi, Adonis et grandes enseignes QC) par des versions haute définition nettes, et documenter en détail les 11 fonctionnalités V3 choisies (`#1` à `#11`) avec spécifications et plan de tests pour la passation à la prochaine IA.
 - **Réalisations** :
-  - **Costco Québec complet (`src/lib/costco.ts`, `public/icons/costco-logo.svg`, `src/lib/flipp.ts`)** : Intégration en direct des circulaires et rabais relevés en entrepôt Costco Québec (550+ articles/semaine avec photos réelles, prix exacts en entrepôt, économies instantanées, dates d'expiration et lien `Costco.ca`), injectés dans l'accueil (logo HD vectoriel + sélecteur multi-circulaires), le lecteur, le comparateur et les favoris.
-  - **Filtres de magasins dans Comparer (`CompareView.tsx`, `types.ts`, `db.ts`, `storage.ts`, `api/profile/route.ts`, `AppShell.tsx`)** : Pilule **❤️ Mes favoris** + créateur/éditeur illimité de **filtres personnalisés de magasins** (titre, emoji, cases à cocher des bannières QC) synchronisés sur Supabase.
-  - **Zoom Ultra-HD sans flou + Détourage tactile (`FlyerViewer.tsx`)** : Suppression du double `scale()` sous `willChange: "transform"` qui pixellisait les tuiles GPU ; rendu direct aux pixels natifs (`res = 1.0`, jusqu'à 4K) + effet projecteur/élévation fluide (`scale-[1.022]`, contour lumineux blanc+forêt, pilule flottante aperçu + bouton `+ Liste`).
+  - Création de **15 logos vectoriels SVG haute définition** dans `public/icons/logos/` (`walmart.svg`, `pharmaprix.svg`, `maxi.svg`, `adonis.svg`, `super-c.svg`, `iga.svg`, `metro.svg`, `provigo.svg`, `jean-coutu.svg`, `tigre-geant.svg`, `avril.svg`, `canadian-tire.svg`, `club-entrepot.svg`, `brunet.svg`, `familiprix.svg`) + `resolveHighResBannerLogo()` branché dans `src/lib/flipp.ts` et `src/components/FavoritesView.tsx`.
+  - Création de [`ROADMAP_V3.md`](./ROADMAP_V3.md) (spécifications techniques exhaustives, types TypeScript, persistance Supabase, règles UX et plan de tests obligatoire pour les 11 chantiers `#1` à `#11`) et mise à jour complète de `PASSATION.md`.
+
 
 
 

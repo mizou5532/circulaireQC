@@ -17,6 +17,7 @@ import {
   parseNormalizedUnit,
   parseNumericPrice,
 } from "./pricing";
+import { resolveHighResBannerLogo } from "./search-taxonomy";
 import type { FlyerItem, FlyerPage, FlyerStatus, FlyerSummary } from "./types";
 
 const FLIPP_BASE = "https://backflipp.wishabi.com/flipp";
@@ -171,7 +172,7 @@ export async function fetchFlyersByPostalCode(
         id: f.id,
         merchant,
         merchantId: f.merchant_id ?? 0,
-        merchantLogo: normalizeHttpsUrl(f.merchant_logo),
+        merchantLogo: resolveHighResBannerLogo(merchant, normalizeHttpsUrl(f.merchant_logo)),
         name: (f.name ?? "Circulaire de la semaine").trim(),
         validFrom,
         validTo,
@@ -434,12 +435,13 @@ export async function searchFlyerItems(
           ? Math.round(((originalPrice - price) / originalPrice) * 100)
           : null;
 
+      const merchant = (it.merchant_name ?? "").trim();
       return {
         id: it.flyer_item_id ?? it.id,
         flyerId: it.flyer_id ?? 0,
-        merchant: (it.merchant_name ?? "").trim(),
+        merchant,
         merchantId: it.merchant_id,
-        merchantLogo: normalizeHttpsUrl(it.merchant_logo),
+        merchantLogo: resolveHighResBannerLogo(merchant, normalizeHttpsUrl(it.merchant_logo)),
         name,
         brand: null,
         description: null,

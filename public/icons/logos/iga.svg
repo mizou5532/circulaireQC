@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 120" role="img" aria-label="IGA">
+  <rect width="360" height="120" fill="#FFFFFF" rx="12" />
+  <ellipse cx="180" cy="60" rx="128" ry="48" fill="#C8102E" />
+  <text x="180" y="82" text-anchor="middle" font-family="Arial Black, Helvetica, sans-serif" font-weight="900" font-size="66" letter-spacing="4" fill="#FFFFFF">IGA</text>
+</svg>

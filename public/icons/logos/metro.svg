@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 120" role="img" aria-label="Metro">
+  <rect width="360" height="120" fill="#FFFFFF" rx="12" />
+  <text x="180" y="76" text-anchor="middle" font-family="Arial Black, Helvetica, sans-serif" font-weight="900" font-size="64" letter-spacing="-1.5" fill="#D51929">metro</text>
+  <rect x="64" y="88" width="232" height="8" rx="4" fill="#004B8D" />
+</svg>

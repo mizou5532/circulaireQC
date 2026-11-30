@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 120" role="img" aria-label="Jean Coutu">
+  <rect width="360" height="120" fill="#00698F" rx="16" />
+  <circle cx="58" cy="60" r="30" fill="#FFFFFF" />
+  <text x="58" y="69" text-anchor="middle" font-family="Arial Black, Helvetica, sans-serif" font-weight="900" font-size="22" fill="#00698F">PJC</text>
+  <text x="218" y="73" text-anchor="middle" font-family="Arial Black, Helvetica, sans-serif" font-weight="900" font-size="38" letter-spacing="-0.5" fill="#FFFFFF">Jean Coutu</text>
+</svg>

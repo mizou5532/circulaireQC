@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 120" role="img" aria-label="Maxi">
+  <rect width="360" height="120" fill="#0055A5" rx="18" />
+  <rect x="10" y="10" width="340" height="100" fill="none" stroke="#FFD100" stroke-width="5" rx="13" />
+  <text x="180" y="81" text-anchor="middle" font-family="Arial Black, Helvetica, sans-serif" font-weight="900" font-style="italic" font-size="68" letter-spacing="-2" fill="#FFD100">maxi</text>
+</svg>

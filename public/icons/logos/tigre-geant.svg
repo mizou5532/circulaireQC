@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 120" role="img" aria-label="Tigre Géant">
+  <rect width="360" height="120" fill="#FFD100" rx="16" />
+  <rect x="8" y="8" width="344" height="104" fill="none" stroke="#181C1A" stroke-width="5" rx="12" />
+  <text x="180" y="76" text-anchor="middle" font-family="Arial Black, Helvetica, sans-serif" font-weight="900" font-size="42" letter-spacing="-0.5" fill="#181C1A">TIGRE GÉANT</text>
+</svg>

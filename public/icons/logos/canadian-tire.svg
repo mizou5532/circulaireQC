@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 120" role="img" aria-label="Canadian Tire">
+  <rect width="360" height="120" fill="#FFFFFF" rx="12" />
+  <polygon points="34,30 112,30 73,94" fill="#D51929" />
+  <circle cx="73" cy="24" r="10" fill="#15803D" />
+  <text x="234" y="56" text-anchor="middle" font-family="Arial Black, Helvetica, sans-serif" font-weight="900" font-size="28" fill="#181C1A">CANADIAN</text>
+  <text x="234" y="88" text-anchor="middle" font-family="Arial Black, Helvetica, sans-serif" font-weight="900" font-size="32" letter-spacing="2" fill="#D51929">TIRE</text>
+</svg>

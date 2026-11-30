@@ -17,7 +17,11 @@ import {
 } from "lucide-react";
 import { getClientCache, setClientCache } from "@/lib/client-cache";
 import { formatCAD } from "@/lib/pricing";
-import { getBannerTheme, getFoodEmoji } from "@/lib/search-taxonomy";
+import {
+  getBannerTheme,
+  getFoodEmoji,
+  resolveHighResBannerLogo,
+} from "@/lib/search-taxonomy";
 import type { FavoriteMerchant, FavoriteProduct, FlyerItem, FlyerSummary } from "@/lib/types";
 
 interface FavoritesViewProps {
@@ -286,17 +290,20 @@ export function FavoritesView({
                       </div>
 
                       {/* Crisp HD Logo on clean floating badge */}
-                      <div className="h-20 w-36 rounded-2xl bg-white/98 shadow-md p-3 flex items-center justify-center transition duration-200 group-hover:scale-105">
-                        {fav.merchantLogo ? (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img
-                            src={fav.merchantLogo}
-                            alt={fav.merchantName}
-                            className="max-h-full max-w-full object-contain"
-                          />
-                        ) : (
-                          <Store className="h-8 w-8 text-[#114B3C]" />
-                        )}
+                      <div className="h-20 w-40 rounded-2xl bg-white/98 shadow-md p-2.5 flex items-center justify-center transition duration-200 group-hover:scale-105">
+                        {(() => {
+                          const hdLogo = resolveHighResBannerLogo(fav.merchantName, fav.merchantLogo);
+                          return hdLogo ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={hdLogo}
+                              alt={fav.merchantName}
+                              className="max-h-full max-w-full object-contain"
+                            />
+                          ) : (
+                            <Store className="h-8 w-8 text-[#114B3C]" />
+                          );
+                        })()}
                       </div>
                     </div>
 

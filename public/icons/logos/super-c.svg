@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 120" role="img" aria-label="Super C">
+  <rect width="360" height="120" fill="#D61F26" rx="16" />
+  <text x="142" y="79" text-anchor="middle" font-family="Arial Black, Helvetica, sans-serif" font-weight="900" font-size="56" letter-spacing="-1.5" fill="#FFFFFF">Super</text>
+  <text x="284" y="88" text-anchor="middle" font-family="Arial Black, Helvetica, sans-serif" font-weight="900" font-size="82" fill="#FFE100">C</text>
+</svg>
