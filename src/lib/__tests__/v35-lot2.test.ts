@@ -103,7 +103,7 @@ describe("V3.5 Lot 2 — [P0-5] Planificateur fiable", () => {
     assert.deepEqual(res.map((i) => i.name), ["Poitrines de poulet halal"]);
   });
 
-  it("offres sans format ne masquent pas la meilleure offre au /lb (cas réel Adonis 3,99 $/lb)", () => {
+  it("offres sans format ne masquent pas la meilleure offre au /lb (cas réel Adonis 3,99\u00A0$/lb)", () => {
     const offers = [
       item({ name: "Poitrine de poulet", price: 2.29, postPriceText: "le 100 g" }),
       item({ name: "Poitrines de poulet avec dos", price: 3.99, postPriceText: "/lb" }),
@@ -114,7 +114,7 @@ describe("V3.5 Lot 2 — [P0-5] Planificateur fiable", () => {
     assert.equal(sortPlannerOffers(offers, new Set())[0].name, "Poitrines de poulet avec dos");
   });
 
-  it("vendu au poids : 2,29 $/100 g (10,39 $/lb) ne bat jamais 4,49 $/lb", () => {
+  it("vendu au poids : 2,29\u00A0$/100 g (10,39\u00A0$/lb) ne bat jamais 4,49\u00A0$/lb", () => {
     const deli = item({ name: "Poitrine de poulet", price: 2.29, postPriceText: "/100 g" });
     const fresh = item({ name: "Poitrines de poulet désossées", price: 4.49, postPriceText: "/lb" });
     const sorted = sortPlannerOffers([deli, fresh], new Set());
@@ -141,7 +141,7 @@ describe("V3.5 Lot 2 — [P0-5] Planificateur fiable", () => {
 });
 
 describe("V3.5 Lot 2 — [P0-6] Note unifiée fiche ↔ grille", () => {
-  it("Beurre Lactantia 4,97 $ avec IGA à 4,77 $ → « Très bon prix » ~8,4 (jamais 39/100)", () => {
+  it("Beurre Lactantia 4,97\u00A0$ avec IGA à 4,77\u00A0$ → « Très bon prix » ~8,4 (jamais 39/100)", () => {
     const quick = estimateQuickDealScore10(item({ name: "Beurre Lactantia 454 g", price: 4.97 }));
     assert.ok(quick >= 8.5, `note grille attendue élevée, reçue ${quick}`);
     const r = computeUnifiedDealScore({

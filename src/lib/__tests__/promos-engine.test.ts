@@ -18,7 +18,7 @@ function makeRow(overrides: Partial<SnapshotDealRow>): SnapshotDealRow {
     per_100g: 0.99,
     per_lb: 4.49,
     per_100ml: null,
-    unit_badge: "0,99 $/100g",
+    unit_badge: "0,99\u00A0$/100g",
     sale_story: "Économisez 40 %",
     cutout_image_url: "https://example.com/butter.jpg",
     valid_from: "2026-11-26T00:00:00Z",
@@ -48,7 +48,7 @@ describe("promos-engine.ts — Grandes Promos & Surprises de la semaine", () => 
         price: 4.44,
         original_price: 7.99,
         aisle: "Viandes & poissons",
-        unit_badge: "4,44 $/lb",
+        unit_badge: "4,44\u00A0$/lb",
         sale_story: "Rabais choc 44 %",
       }),
       makeRow({
@@ -180,7 +180,7 @@ describe("promos-engine.ts — Grandes Promos & Surprises de la semaine", () => 
         aisle: "Viandes & poissons",
         price: 5.0,
         original_price: 10.0,
-        sale_story: "Rabais instantané Costco de 5,00 $ en entrepôt",
+        sale_story: "Rabais instantané Costco de 5,00\u00A0$ en entrepôt",
       }),
       makeRow({
         flyer_item_id: 202,
@@ -208,7 +208,7 @@ describe("promos-engine.ts — Grandes Promos & Surprises de la semaine", () => 
         aisle: "Viandes & poissons",
         price: 8.99,
         original_price: 14.99,
-        unit_badge: "8,99 $/lb",
+        unit_badge: "8,99\u00A0$/lb",
         sale_story: "Rabais 40 %",
       }),
     ];

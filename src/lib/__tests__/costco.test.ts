@@ -22,7 +22,7 @@ describe("costco.ts — CocoQuebec warehouse price & instant rebate parsing", ()
     assert.equal(parsed.discountPercent, null);
     assert.equal(parsed.isRebateOnly, true);
     assert.equal(parsed.instantRebateAmount, 5);
-    assert.equal(parsed.priceDisplay, "-5,00 $ / paq.");
+    assert.equal(parsed.priceDisplay, "-5,00\u00A0$ / paq.");
     assert.equal(parsed.validTo, "2026-12-04T23:59:59-05:00");
 
     // Ensure deal score never inflates a rebate-only item to 9/10
@@ -49,7 +49,7 @@ describe("costco.ts — CocoQuebec warehouse price & instant rebate parsing", ()
     assert.equal(p1.isRebateOnly, true);
     assert.equal(p1.price, null);
     assert.equal(p1.instantRebateAmount, 4);
-    assert.equal(p1.priceDisplay, "-4,00 $ / paq.");
+    assert.equal(p1.priceDisplay, "-4,00\u00A0$ / paq.");
 
     const p2 = parseCostcoCaption("55503 POITRINE DE POULET $5.00 OFF AT REGISTER", defaultExpiry);
     assert.ok(p2);

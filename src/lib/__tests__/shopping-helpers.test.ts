@@ -21,7 +21,7 @@ function makeListItem(overrides: Partial<ShoppingListItem> = {}): ShoppingListIt
     flyerItemId: 100,
     price: 5.77,
     originalPrice: 7.49,
-    unitBadge: "1,27 $/100g",
+    unitBadge: "1,27\u00A0$/100g",
     quantity: 1,
     aisle: "Produits laitiers & œufs",
     checked: false,

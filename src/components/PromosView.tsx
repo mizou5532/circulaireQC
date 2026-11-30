@@ -28,6 +28,7 @@ import type {
   WeeklyPromosResponse,
 } from "@/lib/promos-engine";
 import { getFoodEmoji } from "@/lib/search-taxonomy";
+import { formatCAD } from "@/lib/pricing";
 import type { FavoriteMerchant, FlyerItem } from "@/lib/types";
 
 type AspectTab =
@@ -137,7 +138,7 @@ function PodiumDealCard({
               </span>
               {item.originalPrice && item.price && item.originalPrice > item.price && (
                 <span className="font-mono text-[11px] text-[#7F8782] line-through tabular-nums">
-                  {item.originalPrice.toFixed(2).replace(".", ",")} $
+                  {formatCAD(item.originalPrice)}
                 </span>
               )}
             </div>
@@ -273,7 +274,7 @@ function PromoDealCard({
               </span>
               {item.originalPrice && item.price && item.originalPrice > item.price && (
                 <span className="font-mono text-[11px] text-[#7F8782] line-through tabular-nums">
-                  {item.originalPrice.toFixed(2).replace(".", ",")} $
+                  {formatCAD(item.originalPrice)}
                 </span>
               )}
             </div>
@@ -824,6 +825,7 @@ export function PromosView({
                     <button
                       type="button"
                       onClick={() => setSelectedBanner(null)}
+                      aria-label={`Retirer le filtre bannière ${selectedBanner}`}
                       className="inline-flex items-center gap-1 rounded-full bg-[#FCECE7] px-2.5 py-1 text-[11px] font-bold text-[#D94E28] cursor-pointer"
                     >
                       <X className="h-3 w-3" />

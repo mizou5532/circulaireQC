@@ -23,6 +23,8 @@ interface LoyaltyWalletModalProps {
   onClose: () => void;
   onAddCard: (card: LoyaltyWalletCard) => void;
   onDeleteCard: (cardId: string) => void;
+  /** V3.5 (P1-17) : n'affirmer « synchronisé » que si un autre appareil est réellement lié. */
+  syncLinked?: boolean;
 }
 
 interface ProgramPreset {
@@ -111,6 +113,7 @@ export function LoyaltyWalletModal({
   onClose,
   onAddCard,
   onDeleteCard,
+  syncLinked = false,
 }: LoyaltyWalletModalProps) {
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
   const [showAddForm, setShowAddForm] = useState(false);
@@ -455,7 +458,7 @@ export function LoyaltyWalletModal({
                 Portefeuille de cartes de fidélité QC
               </h2>
               <p className="text-[11px] text-[#C6EBDD]">
-                Toujours à portée de pouce à la caisse · Synchronisé sur tous tes appareils
+                Toujours à portée de pouce à la caisse · {syncLinked ? "Synchronisé sur tes appareils liés ✓" : "Enregistré dans ton profil (lie ton téléphone dans Réglages → Synchro)"}
               </p>
             </div>
           </div>
@@ -508,6 +511,7 @@ export function LoyaltyWalletModal({
                           </div>
                         </div>
                         <button
+                          aria-label="Supprimer cette carte"
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();

@@ -124,7 +124,7 @@ const ANALYTICS_STYLES: Array<{
   },
   {
     id: "expert",
-    title: "Expert Keepa",
+    title: "Expert (Courbe escalier)",
     badge: "Détaillé",
     desc: "Courbe en escalier, relevés vérifiés et filtre anti-aberrations.",
   },
@@ -387,15 +387,20 @@ export function SettingsModal({
             </nav>
 
             <div className="rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] p-3 space-y-1.5">
+              {/* V3.5 (P1-17) : statut HONNÊTE (jamais « Synchro active » sur un profil neuf) */}
               <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-[#7F8782]">
-                <span>Synchro active</span>
-                <span className="inline-flex h-2 w-2 rounded-full bg-[#1C9E63]" />
+                <span>{profile.syncLinkedAt ? "Synchronisé multi-appareils ✓" : "Profil Cloud prêt"}</span>
+                <span
+                  className={`inline-flex h-2 w-2 rounded-full ${profile.syncLinkedAt ? "bg-[#1C9E63]" : "bg-[#CFC6B5]"}`}
+                />
               </div>
               <div className="font-mono text-xs font-extrabold text-[#114B3C]">
                 {profile.syncCode}
               </div>
               <div className="text-[10px] text-[#535C57]">
-                Tes thèmes & réglages suivent ton profil sur tous tes appareils.
+                {profile.syncLinkedAt
+                  ? "Tes listes et réglages suivent ce code sur tes appareils liés."
+                  : "Code à partager : scanne le code QR (Synchro & Région) sur ton autre appareil pour activer la synchro."}
               </div>
             </div>
           </aside>
@@ -1256,7 +1261,7 @@ export function SettingsModal({
                     <div className="flex-1 min-w-0 text-center sm:text-left space-y-2 w-full">
                       <div>
                         <div className="text-[10px] font-bold uppercase tracking-wider text-[#114B3C]">
-                          Ton code de synchro actif
+                          {profile.syncLinkedAt ? "Ton code de synchro (appareils liés ✓)" : "Ton code à partager (aucun autre appareil lié pour l'instant)"}
                         </div>
                         <div className="font-mono text-xl font-extrabold text-[#114B3C] tracking-wider">
                           {profile.syncCode}
@@ -1348,6 +1353,12 @@ export function SettingsModal({
                     <MapPin className="h-4 w-4 text-[#114B3C]" />
                     Code postal (région du Québec)
                   </div>
+                  {profile.postalCode === "H2X1Y4" && (
+                    <p className="text-[11px] text-[#8F5D0B]">
+                      Montréal (H2X1Y4 · défaut) — entre ton propre code postal pour voir les
+                      circulaires de ton secteur.
+                    </p>
+                  )}
                   <form
                     onSubmit={(e) => {
                       e.preventDefault();

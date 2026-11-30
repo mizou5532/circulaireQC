@@ -400,7 +400,11 @@ export function AppShell() {
           if (r.ok) {
             const data = (await r.json()) as { exists?: boolean; profile?: UserProfileState };
             if (data?.exists && data.profile) {
-              initial = mergeProfileDefaults(data.profile);
+              // V3.5 (P1-17) : liaison multi-appareils RÉELLE → statut honnête « Synchronisé ✓ »
+              initial = {
+                ...mergeProfileDefaults(data.profile),
+                syncLinkedAt: data.profile.syncLinkedAt ?? new Date().toISOString(),
+              };
               localStorage.setItem(STORAGE_KEY, JSON.stringify(initial));
               showToast(`Listes synchronisées (${urlSyncCode}) !`);
             }
@@ -508,7 +512,11 @@ export function AppShell() {
           data.profile &&
           Date.parse(data.profile.updatedAt) > Date.parse(profileUpdatedAtRef.current) + 1500
         ) {
-          const merged = mergeProfileDefaults(data.profile);
+          // Une modification venue d'un AUTRE appareil (ou d'une IA connectée) prouve la synchro
+          const merged = {
+            ...mergeProfileDefaults(data.profile),
+            syncLinkedAt: data.profile.syncLinkedAt ?? new Date().toISOString(),
+          };
           setProfile(merged);
           localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
         }
@@ -2103,7 +2111,7 @@ export function AppShell() {
           updateProfile((prev) => ({ ...prev, analyticsViewStyle: style }));
           showToast(
             `Affichage stats : ${
-              style === "essentiel" ? "Essentiel (/10)" : style === "expert" ? "Expert Keepa" : "Courbe classique"
+              style === "essentiel" ? "Essentiel (/10)" : style === "expert" ? "Expert (Courbe escalier)" : "Courbe classique"
             }`
           );
         }}
@@ -2144,6 +2152,7 @@ export function AppShell() {
       {/* Loyalty Cards Wallet Modal (#9) */}
       <LoyaltyWalletModal
         open={walletOpen}
+        syncLinked={Boolean(profile.syncLinkedAt)}
         cards={profile.loyaltyWallet ?? []}
         onClose={() => setWalletOpen(false)}
         onAddCard={(card: LoyaltyWalletCard) => {
@@ -2239,7 +2248,7 @@ export function AppShell() {
               style === "essentiel"
                 ? "Essentiel (/10)"
                 : style === "expert"
-                  ? "Expert Keepa"
+                  ? "Expert (Courbe escalier)"
                   : "Courbe classique"
             }`
           );
@@ -2252,7 +2261,10 @@ export function AppShell() {
             }
             const data = (await res.json()) as { exists: boolean; profile?: UserProfileState };
             if (data.exists && data.profile) {
-              const merged = mergeProfileDefaults(data.profile);
+              const merged = {
+                ...mergeProfileDefaults(data.profile),
+                syncLinkedAt: new Date().toISOString(),
+              };
               setProfile(merged);
               localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
               return {

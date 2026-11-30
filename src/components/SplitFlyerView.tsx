@@ -248,6 +248,7 @@ function SplitFlyerPane({
         {hasVisualCanvas && (
           <div className="flex items-center gap-0.5 rounded-lg border border-[#E5DFD3] bg-white px-1 py-0.5 shrink-0">
             <button
+              aria-label="Dézoomer"
               type="button"
               onClick={() => canvasRef.current?.zoomBy(-0.25)}
               className="rounded p-1 text-[#535C57] hover:bg-[#F7F5F0] hover:text-[#181C1A] cursor-pointer"
@@ -264,6 +265,7 @@ function SplitFlyerPane({
               {zoomPct}%
             </button>
             <button
+              aria-label="Zoomer"
               type="button"
               onClick={() => canvasRef.current?.zoomBy(0.25)}
               className="rounded p-1 text-[#535C57] hover:bg-[#F7F5F0] hover:text-[#181C1A] cursor-pointer"
@@ -273,6 +275,7 @@ function SplitFlyerPane({
             </button>
             {zoomPct !== 100 && (
               <button
+                aria-label="Recentrer"
                 type="button"
                 onClick={() => canvasRef.current?.resetCamera()}
                 className="rounded p-1 text-[#535C57] hover:bg-[#F7F5F0] cursor-pointer"

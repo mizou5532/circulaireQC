@@ -52,6 +52,8 @@ export function BudgetView({
 }: BudgetViewProps) {
   const [targetInput, setTargetInput] = useState(String(weeklyBudgetTarget));
   const [scope, setScope] = useState<"active" | "all">("active");
+  // V3.5 (P1-16) : confirmation avant de supprimer une tournée de l'historique
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const useAll = scope === "all" && Boolean(allListsSummary) && (allListsSummary?.listCount ?? 0) > 1;
   const basketTotal = useAll ? allListsSummary!.total : currentListEstimatedTotal;
   const basketSavings = useAll ? allListsSummary!.savings : currentListSavings;
@@ -212,6 +214,9 @@ export function BudgetView({
           <ShoppingBag className="h-4 w-4" />
           Enregistrer mon panier actuel dans l&apos;historique ({formatCAD(currentListEstimatedTotal)})
         </button>
+        <p className="text-[11px] text-[#7F8782] md:max-w-[220px]">
+          Chaque tournée enregistrée peut être supprimée à tout moment (icône 🗑️ dans l&apos;historique).
+        </p>
       </div>
 
       {/* Bar Chart & History List */}
@@ -258,14 +263,36 @@ export function BudgetView({
                         <span className="font-mono font-extrabold text-sm text-[#181C1A] tabular-nums">
                           {formatCAD(entry.totalSpent)}
                         </span>
-                        <button
-                          type="button"
-                          onClick={() => onDeleteEntry(entry.id)}
-                          className="rounded p-1 text-[#7F8782] hover:text-[#D94E28] cursor-pointer"
-                          aria-label="Supprimer cette entrée"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                        {confirmDeleteId === entry.id ? (
+                          <span className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onDeleteEntry(entry.id);
+                                setConfirmDeleteId(null);
+                              }}
+                              className="rounded-lg bg-[#D94E28] px-2 py-0.5 text-[11px] font-bold text-white cursor-pointer"
+                            >
+                              Supprimer
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(null)}
+                              className="rounded-lg border border-[#E5DFD3] bg-white px-2 py-0.5 text-[11px] font-bold cursor-pointer"
+                            >
+                              Annuler
+                            </button>
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(entry.id)}
+                            className="rounded p-1 text-[#7F8782] hover:text-[#D94E28] cursor-pointer"
+                            aria-label={`Supprimer la tournée « ${entry.label} » de l'historique`}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
                       </div>
                     </div>
                     <div className="h-2.5 w-full rounded-full bg-[#E5DFD3] overflow-hidden">

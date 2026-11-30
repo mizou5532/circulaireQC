@@ -369,6 +369,12 @@ export interface UserProfileState {
   analyticsViewStyle?: AnalyticsViewStyle;
   appearance?: import("./appearance").UserAppearanceSettings;
   aiAccess?: AiAccessConfig;
+  /**
+   * V3.5 (P1-17) : date à laquelle CE profil a réellement été lié à un autre appareil
+   * (lien `?sync=`, saisie manuelle d'un code, ou modification reçue d'un autre appareil).
+   * `null`/absent = « Profil Cloud prêt · Code à partager » (jamais « Synchro active » mensongère).
+   */
+  syncLinkedAt?: string | null;
   customStoreFilters?: CustomStoreFilter[];
   favoriteMerchants: FavoriteMerchant[];
   favoriteProducts: FavoriteProduct[];

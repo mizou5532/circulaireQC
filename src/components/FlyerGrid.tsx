@@ -1,5 +1,7 @@
 "use client";
 
+import { merchantCanonicalKey } from "@/lib/product-matcher";
+import { formatQuebecFlyerTitle } from "@/lib/flyer-title";
 import { useMemo, useState } from "react";
 import {
   ArrowRight,
@@ -135,12 +137,15 @@ export function FlyerGrid({
   onOpenSplitView,
 }: FlyerGridProps) {
   const [category, setCategory] = useState<CategoryTab>("epicerie");
+  // V3.5 (P1-14) : tri explicite des bannières
+  const [groupSort, setGroupSort] = useState<"pertinence" | "az" | "nouveaux">("pertinence");
   const [filterText, setFilterText] = useState("");
   const [quickProductQuery, setQuickProductQuery] = useState("");
   const [pickingGroup, setPickingGroup] = useState<MerchantGroup | null>(null);
 
-  const favIds = useMemo(
-    () => new Set(favoriteMerchants.map((m) => m.merchantId)),
+  // V3.5 (P1-7) : favoris et regroupement par bannière CANONIQUE (Costco Flipp vs 990000001)
+  const favKeys = useMemo(
+    () => new Set(favoriteMerchants.map((m) => merchantCanonicalKey(m.merchantName))),
     [favoriteMerchants]
   );
 
@@ -149,7 +154,7 @@ export function FlyerGrid({
     const map = new Map<string, MerchantGroup>();
 
     for (const f of flyers) {
-      const key = f.merchantId ? `id:${f.merchantId}` : `name:${f.merchant.toLowerCase()}`;
+      const key = `name:${merchantCanonicalKey(f.merchant)}`;
       const low = f.merchant.toLowerCase();
       const isPharmacy =
         f.categories.some((c) => c.toLowerCase().includes("pharm")) ||
@@ -210,7 +215,7 @@ export function FlyerGrid({
       .filter((g) => {
         if (category === "epicerie" && !g.isMajorQuebecGrocery) return false;
         if (category === "halal_special" && !g.isHalalSpecialty) return false;
-        if (category === "favoris" && !favIds.has(g.merchantId)) return false;
+        if (category === "favoris" && !favKeys.has(merchantCanonicalKey(g.merchant))) return false;
         if (category === "avant_premiere" && !g.hasPreview && !g.hasNew) return false;
         if (category === "pharmacie" && !g.isPharmacy) return false;
         if (q) {
@@ -222,12 +227,21 @@ export function FlyerGrid({
         return true;
       })
       .sort((a, b) => {
-        const aFav = favIds.has(a.merchantId) ? 0 : 1;
-        const bFav = favIds.has(b.merchantId) ? 0 : 1;
+        if (groupSort === "az") return a.merchant.localeCompare(b.merchant, "fr-CA");
+        if (groupSort === "nouveaux") {
+          const an = a.hasPreview || a.hasNew ? 0 : 1;
+          const bn = b.hasPreview || b.hasNew ? 0 : 1;
+          if (an !== bn) return an - bn;
+          const latest = (g: MerchantGroup) =>
+            Math.max(...g.flyers.map((f) => Date.parse(f.validFrom) || 0));
+          return latest(b) - latest(a);
+        }
+        const aFav = favKeys.has(merchantCanonicalKey(a.merchant)) ? 0 : 1;
+        const bFav = favKeys.has(merchantCanonicalKey(b.merchant)) ? 0 : 1;
         if (aFav !== bFav) return aFav - bFav;
         return 0;
       });
-  }, [merchantGroups, category, filterText, favIds]);
+  }, [merchantGroups, category, filterText, favKeys, groupSort]);
 
   const handleGroupClick = (group: MerchantGroup) => {
     if (group.flyers.length === 1) {
@@ -331,10 +345,21 @@ export function FlyerGrid({
                 Comparer 2 circulaires
               </button>
             )}
+            <select
+              value={groupSort}
+              onChange={(e) => setGroupSort(e.target.value as "pertinence" | "az" | "nouveaux")}
+              aria-label="Trier les bannières"
+              className="rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] px-2.5 py-1.5 text-xs font-semibold"
+            >
+              <option value="pertinence">Tri : Pertinence</option>
+              <option value="az">Tri : A–Z</option>
+              <option value="nouveaux">Tri : Nouveaux d&apos;abord</option>
+            </select>
             <input
               type="text"
               value={filterText}
               onChange={(e) => setFilterText(e.target.value)}
+              aria-label="Filtrer les bannières par nom"
               placeholder="Filtrer bannière…"
               className="w-40 rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] px-3 py-1.5 text-xs focus:border-[#114B3C] focus:bg-white focus:outline-none"
             />
@@ -383,7 +408,7 @@ export function FlyerGrid({
           }
         >
           {displayedGroups.map((group) => {
-            const isFav = favIds.has(group.merchantId);
+            const isFav = favKeys.has(merchantCanonicalKey(group.merchant));
             const count = group.flyers.length;
             return (
               <div
@@ -494,7 +519,7 @@ export function FlyerGrid({
           }`}
         >
           {displayedGroups.map((group) => {
-            const isFav = favIds.has(group.merchantId);
+            const isFav = favKeys.has(merchantCanonicalKey(group.merchant));
             const count = group.flyers.length;
             const isCompactCard = gridStyle === "compact";
             return (
@@ -683,7 +708,7 @@ export function FlyerGrid({
                       </span>
 
                       <div className="font-extrabold text-sm sm:text-base text-[#181C1A]">
-                        {f.name}
+                        {formatQuebecFlyerTitle(f.name)}
                       </div>
 
                       <p className="text-xs text-[#535C57]">{info.explanation}</p>

@@ -51,6 +51,7 @@ export async function PUT(request: NextRequest) {
       analyticsViewStyle: body.analyticsViewStyle ?? "courbe",
       appearance: body.appearance,
       aiAccess: body.aiAccess,
+      syncLinkedAt: typeof body.syncLinkedAt === "string" ? body.syncLinkedAt : null,
       customStoreFilters: body.customStoreFilters ?? [],
       favoriteMerchants: body.favoriteMerchants ?? [],
       favoriteProducts: body.favoriteProducts ?? [],

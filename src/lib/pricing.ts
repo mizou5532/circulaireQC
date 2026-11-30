@@ -13,9 +13,13 @@ export function normalizeSearchText(text: string): string {
     .trim();
 }
 
+/**
+ * V3.5 (P1-14) : espace INSÉCABLE (`\u00A0`) entre le montant et le `$` — « 4,77 » et « $ »
+ * ne se retrouvent plus jamais sur deux lignes dans les cartes étroites mobiles.
+ */
 export function formatCAD(value: number | null | undefined): string {
   if (value === null || value === undefined || Number.isNaN(value)) return "—";
-  return `${value.toFixed(2).replace(".", ",")} $`;
+  return `${value.toFixed(2).replace(".", ",")}\u00A0$`;
 }
 
 /**
@@ -992,7 +996,7 @@ export function detectFlyerTraps(input: FlyerTrapInput): FlyerTrapWarning[] {
 
     const badge =
       totalStr && qty >= 2
-        ? `⚠️ ${qty} pour ${totalStr.replace(".", ",")} $`
+        ? `⚠️ ${qty} pour ${totalStr.replace(".", ",")}\u00A0$`
         : `⚠️ Achat de ${qty} requis`;
 
     const detail = singleFallback

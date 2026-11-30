@@ -1,4 +1,5 @@
 import { dedupeFlyerItems } from "./dedupe";
+import { formatQuebecFlyerTitle } from "./flyer-title";
 import { canonicalizeQuebecMerchant } from "./product-matcher";
 import {
   fetchCostcoFlyerDetail,
@@ -177,7 +178,8 @@ export async function fetchFlyersByPostalCode(
         merchant,
         merchantId: f.merchant_id ?? 0,
         merchantLogo: resolveHighResBannerLogo(merchant, normalizeHttpsUrl(f.merchant_logo)),
-        name: (f.name ?? "Circulaire de la semaine").trim(),
+        // V3.5 (P1-14) : titres anglais Flipp traduits (« Weekly Flyer - Valid… » → « Circulaire de la semaine »)
+        name: formatQuebecFlyerTitle(f.name ?? "Circulaire de la semaine"),
         validFrom,
         validTo,
         availableFrom,

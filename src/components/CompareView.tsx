@@ -601,6 +601,7 @@ export function CompareView({
                   </button>
                   {onSaveCustomStoreFilter && (
                     <button
+                      aria-label={`Modifier « ${preset.name} »`}
                       type="button"
                       onClick={() => openEditPresetBuilder(preset)}
                       className={`p-1.5 transition cursor-pointer ${
@@ -615,6 +616,7 @@ export function CompareView({
                   )}
                   {onDeleteCustomStoreFilter && (
                     <button
+                      aria-label={`Supprimer « ${preset.name} »`}
                       type="button"
                       onClick={() => {
                         if (active) setStoreFilter("Tous");
@@ -666,6 +668,7 @@ export function CompareView({
                 <button
                   type="button"
                   onClick={() => setBuilderOpen(false)}
+                  aria-label="Fermer l'éditeur de liste de magasins"
                   className="rounded p-1 text-[#7F8782] hover:bg-[#EFEAE0] cursor-pointer"
                 >
                   <X className="h-3.5 w-3.5" />
@@ -687,6 +690,8 @@ export function CompareView({
                       key={em}
                       type="button"
                       onClick={() => setPresetEmoji(em)}
+                      aria-label={`Emoji ${em}`}
+                      aria-pressed={presetEmoji === em}
                       className={`h-8 w-8 rounded-lg border text-sm transition cursor-pointer ${
                         presetEmoji === em
                           ? "border-[#114B3C] bg-[#E6F2EE] scale-105"
@@ -842,6 +847,7 @@ export function CompareView({
                   <span key={key} className="inline-flex items-center gap-1">
                     <span className="text-[#7F8782] text-xs">→</span>
                     <button
+                      aria-label="Cliquer pour retirer ce filtre"
                       type="button"
                       onClick={() =>
                         setRefinements((prev) => {
@@ -948,6 +954,7 @@ export function CompareView({
 
               <div className="inline-flex rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] p-0.5">
                 <button
+                  aria-label="Vue grandes images"
                   type="button"
                   onClick={() => setLayoutMode("cards")}
                   className={`rounded-lg p-1.5 transition cursor-pointer ${
@@ -960,6 +967,7 @@ export function CompareView({
                   <LayoutGrid className="h-3.5 w-3.5" />
                 </button>
                 <button
+                  aria-label="Vue liste compacte"
                   type="button"
                   onClick={() => setLayoutMode("rows")}
                   className={`rounded-lg p-1.5 transition cursor-pointer ${
@@ -1241,6 +1249,7 @@ export function CompareView({
                     )}
 
                     <button
+                      aria-label="Voir historique & statistiques"
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();

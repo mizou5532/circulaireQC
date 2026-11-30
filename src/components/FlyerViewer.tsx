@@ -1,5 +1,6 @@
 "use client";
 
+import { formatQuebecFlyerTitle } from "@/lib/flyer-title";
 import { dedupeFlyerItems } from "@/lib/dedupe";
 import { comparablePriceForSort, unitSortKey } from "@/lib/compare-sort";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -538,6 +539,8 @@ export function FlyerViewer({
                   </h2>
                   <button
                     onClick={() => onToggleFavoriteMerchant(flyer)}
+                    aria-pressed={isFavoriteMerchant}
+                    aria-label={isFavoriteMerchant ? "Retirer des magasins favoris" : "Ajouter aux magasins favoris"}
                     className={`rounded-full p-1 transition cursor-pointer ${
                       isFavoriteMerchant
                         ? "text-[#D94E28] bg-[#FCECE7]"
@@ -553,7 +556,7 @@ export function FlyerViewer({
                   </button>
                 </div>
                 <div className="text-[11px] text-[#535C57] truncate">
-                  {flyer.name} · {detail ? `${detail.items.length} articles` : "Chargement…"}
+                  {formatQuebecFlyerTitle(flyer.name)} · {detail ? `${detail.items.length} articles` : "Chargement…"}
                 </div>
               </div>
             </div>
@@ -776,6 +779,7 @@ export function FlyerViewer({
                           ))}
                         </div>
                         <button
+                          aria-label="Résultat précédent"
                           type="button"
                           onClick={() => jumpToMatch(safeMatchIdx - 1)}
                           className="rounded bg-white px-1.5 py-0.5 text-[#181C1A] hover:bg-[#EFEAE0] cursor-pointer"
@@ -784,6 +788,7 @@ export function FlyerViewer({
                           ◀
                         </button>
                         <button
+                          aria-label="Résultat suivant"
                           type="button"
                           onClick={() => jumpToMatch(safeMatchIdx + 1)}
                           className="rounded bg-white px-1.5 py-0.5 text-[#181C1A] hover:bg-[#EFEAE0] cursor-pointer"
@@ -902,6 +907,7 @@ export function FlyerViewer({
                   HD
                 </span>
                 <button
+                  aria-label="Favori"
                   type="button"
                   onClick={() => onToggleFavoriteMerchant(flyer)}
                   className={`rounded-full p-0.5 transition cursor-pointer ${
@@ -965,6 +971,7 @@ export function FlyerViewer({
               >
                 {/* #3 Fullscreen Search Toggle */}
                 <button
+                  aria-label="Chercher dans ce circulaire (touche /)"
                   type="button"
                   onClick={() => {
                     setFullscreenSearchOpen((v) => !v);
@@ -981,6 +988,7 @@ export function FlyerViewer({
                 </button>
 
                 <button
+                  aria-label="Dézoomer (pincer ou touche -)"
                   type="button"
                   onClick={() => canvasRef.current?.zoomBy(-0.25)}
                   className="rounded-full p-1.5 text-white/80 hover:bg-white/15 hover:text-white cursor-pointer"
@@ -997,6 +1005,7 @@ export function FlyerViewer({
                   {Math.round(zoom * 100)}%
                 </button>
                 <button
+                  aria-label="Zoomer (pincer ou touche +)"
                   type="button"
                   onClick={() => canvasRef.current?.zoomBy(0.25)}
                   className="rounded-full p-1.5 text-white/80 hover:bg-white/15 hover:text-white cursor-pointer"
@@ -1006,6 +1015,7 @@ export function FlyerViewer({
                 </button>
                 {(zoom !== 1 || panOffset.x !== 0 || panOffset.y !== 0) && (
                   <button
+                    aria-label="Recentrer"
                     type="button"
                     onClick={resetCamera}
                     className="rounded-full p-1.5 text-white/80 hover:bg-white/15 hover:text-white cursor-pointer"
@@ -1068,6 +1078,7 @@ export function FlyerViewer({
                 </button>
 
                 <button
+                  aria-label="Vue Grille & Prix"
                   type="button"
                   onClick={() => setViewMode("grid")}
                   className="rounded-full p-1.5 text-white/80 hover:bg-white/15 hover:text-white cursor-pointer"
@@ -1114,6 +1125,7 @@ export function FlyerViewer({
                         <button
                           type="button"
                           onClick={() => jumpToMatch(safeMatchIdx - 1)}
+                          aria-label="Résultat précédent"
                           className="rounded bg-white/15 px-1.5 py-0.5 hover:bg-white/30 cursor-pointer"
                         >
                           ◀
@@ -1121,6 +1133,7 @@ export function FlyerViewer({
                         <button
                           type="button"
                           onClick={() => jumpToMatch(safeMatchIdx + 1)}
+                          aria-label="Résultat suivant"
                           className="rounded bg-white/15 px-1.5 py-0.5 hover:bg-white/30 cursor-pointer"
                         >
                           ▶

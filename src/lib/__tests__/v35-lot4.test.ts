@@ -72,7 +72,7 @@ describe("V3.5 Lot 4 — [P1-11] Signe d'économies", () => {
 
 describe("V3.5 Lot 4 — [P1-12] Alertes de prix pertinentes", () => {
   it("libellé personnel nettoyé + prix cible détecté", () => {
-    const p = parseAlertInput("Beurre test QA ≤ 4,99 $");
+    const p = parseAlertInput("Beurre test QA ≤ 4,99\u00A0$");
     assert.equal(p.query, "beurre");
     assert.equal(p.targetPrice, 4.99);
     assert.equal(p.label, "Beurre test QA");
@@ -83,7 +83,7 @@ describe("V3.5 Lot 4 — [P1-12] Alertes de prix pertinentes", () => {
     assert.equal(parseAlertInput("Poulet halal").query, "poulet halal");
   });
 
-  it("« Beurre ≤ 4,99 $ » ne matche plus le beurre à l'ail 125 g ni le lait de beurre", () => {
+  it("« Beurre ≤ 4,99\u00A0$ » ne matche plus le beurre à l'ail 125 g ni le lait de beurre", () => {
     const matches = selectAlertMatches(
       [
         item({ name: "Beurre à l'ail Lactantia 125 g", price: 2.49 }),

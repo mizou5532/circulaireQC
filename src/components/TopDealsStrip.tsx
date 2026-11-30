@@ -240,6 +240,7 @@ export function TopDealsStrip({
                             : "bg-[#114B3C] text-white hover:bg-[#0C392D]"
                         }`}
                         title={added ? "Déjà dans ma liste" : "Ajouter à ma liste"}
+                        aria-label={added ? `${it.name} : déjà dans ma liste` : `Ajouter ${it.name} à ma liste`}
                       >
                         {added ? <Check className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
                       </button>

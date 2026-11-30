@@ -193,8 +193,8 @@ export function parseCostcoCaption(
       price: null,
       originalPrice: null,
       discountPercent: null,
-      priceDisplay: `-${formattedRebate} $ / paq.`,
-      saleStory: `Rabais instantané de ${formattedRebate} $ par paquet à la caisse (prix au poids en entrepôt)`,
+      priceDisplay: `-${formattedRebate}\u00A0$ / paq.`,
+      saleStory: `Rabais instantané de ${formattedRebate}\u00A0$ par paquet à la caisse (prix au poids en entrepôt)`,
       validTo: itemValidTo,
       isRebateOnly: true,
       instantRebateAmount: savingsAmount,
@@ -211,7 +211,7 @@ export function parseCostcoCaption(
       : null;
   const saleStory =
     savingsAmount !== null
-      ? `Rabais instantané Costco de ${savingsAmount.toFixed(2).replace(".", ",")} $ en entrepôt`
+      ? `Rabais instantané Costco de ${savingsAmount.toFixed(2).replace(".", ",")}\u00A0$ en entrepôt`
       : "Prix relevé en entrepôt Costco Québec";
 
   return {

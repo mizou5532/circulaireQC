@@ -22,7 +22,7 @@ function makeFlyerItem(name: string, extra: Partial<FlyerItem> = {}): FlyerItem 
     saleStory: null,
     price: 5.99,
     originalPrice: null,
-    priceDisplay: "5,99 $",
+    priceDisplay: "5,99\u00A0$",
     prePriceText: null,
     postPriceText: null,
     cutoutImageUrl: null,

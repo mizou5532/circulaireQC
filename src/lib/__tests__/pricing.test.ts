@@ -55,9 +55,9 @@ describe("pricing.ts — normalizeSearchText (#3 accent-insensitive search)", ()
 
 describe("pricing.ts — formatPriceDisplay & parseNormalizedUnit", () => {
   it("formats Quebec CAD prices cleanly with /lb, /kg, /ch.", () => {
-    assert.equal(formatPriceDisplay(4.99, null, "/lb - 11,00$/kg"), "4,99 $/lb");
-    assert.equal(formatPriceDisplay(3.5, null, "ch."), "3,50 $/ch.");
-    assert.equal(formatPriceDisplay(2.5, "2/", null), "2,50 $ / u.");
+    assert.equal(formatPriceDisplay(4.99, null, "/lb - 11,00$/kg"), "4,99\u00A0$/lb");
+    assert.equal(formatPriceDisplay(3.5, null, "ch."), "3,50\u00A0$/ch.");
+    assert.equal(formatPriceDisplay(2.5, "2/", null), "2,50\u00A0$ / u.");
     assert.equal(formatPriceDisplay(null, null, null, "2 pour 5 $"), "2 pour 5 $");
   });
 
@@ -71,7 +71,7 @@ describe("pricing.ts — formatPriceDisplay & parseNormalizedUnit", () => {
     const chicken = parseNormalizedUnit(4.99, "Poitrine de poulet désossée", "/lb");
     assert.ok(chicken);
     assert.equal(chicken.perLb, 4.99);
-    assert.equal(chicken.displayBadge, "4,99 $/lb");
+    assert.equal(chicken.displayBadge, "4,99\u00A0$/lb");
   });
 });
 
@@ -175,11 +175,11 @@ describe("pricing.ts — detectFlyerTraps (#5 Quebec circular traps)", () => {
       name: "Croustilles Lay's 235 g",
       price: 4.5,
       prePriceText: "2/",
-      saleStory: "2 pour 9 $ ou 5,49 $ ch.",
+      saleStory: "2 pour 9 $ ou 5,49\u00A0$ ch.",
     });
     const multi = traps.find((t) => t.type === "multi_buy_required");
     assert.ok(multi, "Expected multi_buy_required trap");
-    assert.ok(multi.detail.includes("5,49 $"));
+    assert.ok(multi.detail.includes("5,49\u00A0$"));
   });
 
   it("detects member-only pricing (Scène+, Moi, PC Optimum)", () => {
@@ -234,8 +234,8 @@ describe("pricing.ts — detectFlyerTraps (#5 Quebec circular traps)", () => {
     });
     const illusion = traps.find((t) => t.type === "per_100g_illusion");
     assert.ok(illusion);
-    assert.ok(illusion.detail.includes("13,56 $/lb"));
-    assert.ok(illusion.detail.includes("29,90 $/kg"));
+    assert.ok(illusion.detail.includes("13,56\u00A0$/lb"));
+    assert.ok(illusion.detail.includes("29,90\u00A0$/kg"));
   });
 
   it("produces ZERO false positives on a clean standard Quebec weekly special", () => {

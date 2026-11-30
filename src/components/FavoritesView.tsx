@@ -1,5 +1,6 @@
 "use client";
 
+import { formatQuebecFlyerTitle } from "@/lib/flyer-title";
 import { StoreListsManager } from "./StoreListsManager";
 import { parseAlertInput, selectAlertMatches } from "@/lib/alert-matching";
 import { dedupeFavoriteMerchants } from "@/lib/dedupe";
@@ -595,6 +596,7 @@ export function FavoritesView({
                             </div>
 
                             <button
+                              aria-label="Ajouter à ma liste"
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
@@ -655,6 +657,7 @@ export function FavoritesView({
               <button
                 type="button"
                 onClick={() => setPickerBanner(null)}
+                aria-label="Fermer le choix de circulaire"
                 className="rounded-lg p-1.5 text-[#535C57] hover:bg-[#EFEAE0] cursor-pointer"
               >
                 <X className="h-5 w-5" />
@@ -672,7 +675,7 @@ export function FavoritesView({
                   className="w-full rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] p-3.5 text-left hover:border-[#114B3C] hover:bg-[#F3FAF7] transition flex items-center justify-between gap-3 cursor-pointer"
                 >
                   <div className="min-w-0">
-                    <div className="font-extrabold text-sm text-[#181C1A] truncate">{f.name}</div>
+                    <div className="font-extrabold text-sm text-[#181C1A] truncate">{formatQuebecFlyerTitle(f.name)}</div>
                     <div className="text-xs text-[#535C57] mt-0.5 flex items-center gap-1.5">
                       <Calendar className="h-3 w-3 text-[#7F8782]" />
                       {shortFrDate(f.validFrom)} – {shortFrDate(f.validTo)}

@@ -344,6 +344,7 @@ export function BarcodeScannerModal({
                         </span>
                         {isPriceMatchEligible(offer, priceMatchStore) && (
                         <button
+                          aria-label={`Ouvrir preuve Imbattable chez ${priceMatchStore}`}
                           type="button"
                           onClick={() =>
                             onOpenPriceMatch({

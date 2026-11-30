@@ -85,25 +85,25 @@ describe("V3.5 Lot 1 — [P0-1] Scanneur : normalisation défensive /api/barcode
 describe("V3.5 Lot 1 — [P0-4] $/lb vs $/100 g (facteur 2,2×)", () => {
   const RATIO = 4.5359237;
 
-  it("post_price_text « LB » sans barre oblique = prix à la livre (Super C poulet entier 2,85 $)", () => {
-    const u = parseNormalizedUnit(2.85, "Poulet entier frais", "6,28 $/kg", "LB");
+  it("post_price_text « LB » sans barre oblique = prix à la livre (Super C poulet entier 2,85\u00A0$)", () => {
+    const u = parseNormalizedUnit(2.85, "Poulet entier frais", "6,28\u00A0$/kg", "LB");
     assert.ok(u);
     assert.equal(u!.perLb, 2.85);
     assert.equal(u!.per100g, 0.63);
   });
 
-  it("« LB - 6,28 $/kg » (lb avant l'équivalent /kg) → /lb", () => {
-    const u = parseNormalizedUnit(2.85, "Poulet entier", "LB - 6,28 $/kg");
+  it("« LB - 6,28\u00A0$/kg » (lb avant l'équivalent /kg) → /lb", () => {
+    const u = parseNormalizedUnit(2.85, "Poulet entier", "LB - 6,28\u00A0$/kg");
     assert.equal(u!.perLb, 2.85);
   });
 
-  it("arbitrage par la valeur : description « (7,98 $/kg) » + prix 3,62 → 3,62 $/lb (Walmart)", () => {
-    const u = parseNormalizedUnit(3.62, "Poitrine de poulet désossée", "(7,98 $/kg)");
+  it("arbitrage par la valeur : description « (7,98\u00A0$/kg) » + prix 3,62 → 3,62\u00A0$/lb (Walmart)", () => {
+    const u = parseNormalizedUnit(3.62, "Poitrine de poulet désossée", "(7,98\u00A0$/kg)");
     assert.equal(u!.perLb, 3.62);
     assert.equal(u!.per100g, 0.8);
   });
 
-  it("« LBS » et 2,44 $ → 0,54 $/100 g (jamais 0,24 $/100 g)", () => {
+  it("« LBS » et 2,44\u00A0$ → 0,54\u00A0$/100 g (jamais 0,24\u00A0$/100 g)", () => {
     const u = parseNormalizedUnit(2.44, "Poulet entier frais", null, "LBS");
     assert.equal(u!.perLb, 2.44);
     assert.equal(u!.per100g, 0.54);
@@ -124,11 +124,11 @@ describe("V3.5 Lot 1 — [P0-4] $/lb vs $/100 g (facteur 2,2×)", () => {
   it("invariant mathématique perLb / per100g ≈ 4,5359 pour tous les cas au poids", () => {
     const cases: Array<[number, ...string[]]> = [
       [2.85, "Poulet entier", "LB"],
-      [3.62, "Poitrine", "(7,98 $/kg)"],
+      [3.62, "Poitrine", "(7,98\u00A0$/kg)"],
       [8.8, "Cuisses", "/kg"],
       [1.99, "Jambon tranché", "/100 g"],
       [4.99, "Poitrine de poulet", "/lb"],
-      [5.49, "Bœuf haché mi-maigre", "12,10 $/kg", "LB"],
+      [5.49, "Bœuf haché mi-maigre", "12,10\u00A0$/kg", "LB"],
       [12.99, "Saumon", "1,5 kg"],
     ];
     for (const [price, ...parts] of cases) {
@@ -145,7 +145,7 @@ describe("V3.5 Lot 1 — [P0-4] $/lb vs $/100 g (facteur 2,2×)", () => {
     const trap = ham.find((t) => t.type === "per_100g_illusion");
     assert.ok(trap);
     assert.equal(trap!.severity, "info");
-    assert.match(trap!.detail, /équivaut à 13,56 \$\/lb/);
+    assert.match(trap!.detail, /équivaut à 13,56\u00A0\$\/lb/);
     assert.doesNotMatch(trap!.detail, /en réalité/);
   });
 });
@@ -257,13 +257,13 @@ describe("V3.5 Lot 1 — [P0-2] Tri du comparateur sans mélange d'unités", () 
   const drum = item({ id: 4, name: "Pilons de poulet", price: 2.63, postPriceText: "/lb" });
   const noUnit = item({ id: 5, name: "Poulet BBQ", price: 9.99, unitInfo: null });
 
-  it("prix croissant : 1,99 $/100 g (= 9,03 $/lb) ne passe jamais devant 2,09 $/lb", () => {
+  it("prix croissant : 1,99\u00A0$/100 g (= 9,03\u00A0$/lb) ne passe jamais devant 2,09\u00A0$/lb", () => {
     assert.equal(comparablePriceForSort(simili), 9.03);
     const sorted = sortCompareItems([simili, breasts], "price").map((i) => i.id);
     assert.deepEqual(sorted, [2, 1]);
   });
 
-  it("prix au 100 g : pilon 2,63 $/lb (0,58 $/100 g) avant 2,20 $/100 g ; sans format en dernier", () => {
+  it("prix au 100 g : pilon 2,63\u00A0$/lb (0,58\u00A0$/100 g) avant 2,20\u00A0$/100 g ; sans format en dernier", () => {
     const pricey = item({ id: 6, name: "Escalopes de poulet", price: 2.2, postPriceText: "/100 g" });
     const sorted = sortCompareItems([noUnit, pricey, drum, bulk], "unit").map((i) => i.id);
     assert.deepEqual(sorted, [drum.id, bulk.id, pricey.id, noUnit.id]);

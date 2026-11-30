@@ -214,7 +214,7 @@ circulaireQC/
 - [x] **Lot 3 (P1)** ✅ : Déduplication (`dedupe.ts` : recherche canonique, grille, `SplitFlyerView`, favoris), refonte `classifyAisle` (priorités + `œ → oe`), « Avec os ? » seulement ≥ 60 % viandes, multipacks bière & zéro `$/100ml` non-food.
 - [x] **Lot 4 (P1)** ✅ : Articles sans prix (`item-actions.ts`, `+ Rappel`), `formatSavings` `+4,02 $` vert, compteurs `restants/total`, Budget liste active / toutes, Aubaines « Voir tout », Halal ON/OFF + reset + bandeau, alertes pertinentes (`alert-matching.ts`) + vignettes `SafeThumb`.
 - [x] **Lot 5 (P1)** ✅ : Lecteur responsive (`computeFlyerFitBox` + `ResizeObserver`), zoom conservé, préchargement P+1, repère zones, recherche mobile pleine largeur, `X / Y`, `↺ 100 %` ; StatCan 3 mois, cycle honnête, `/lb` ; nav mobile `Tournée` + `Plus` ; dégradés de défilement ; Vedettes alimentaires ; `StoreListsManager` dans Favoris.
-- [ ] **Lot 6 (P1/P2)** : Espace insécable `\u00A0$` (`formatCAD`), traduction titres Flipp anglais, collures JSX, confirmations destructrices, statut synchro honnête sur profil neuf, `aria-label` & renommage « Expert (Escalier) ».
+- [x] **Lot 6 (P1/P2)** ✅ : `formatCAD` `\u00A0$`, titres Flipp traduits (`flyer-title.ts`), tri `FlyerGrid`, confirmations destructrices, `syncLinkedAt` (statut synchro honnête), `aria-label` (~45 boutons) & « Expert (Courbe escalier) ».
 - [ ] **Lot 7 (Validation)** : Rejeu E2E complet Chrome Bureau & Mobile + déploiement production.
 
 ### 📋 Pistes d'amélioration ultérieures (V4)
@@ -256,6 +256,8 @@ circulaireQC/
 28. **Unités non alimentaires (V3.5)** : `NON_FOOD_UNIT_GUARD` (dans `pricing.ts`) court-circuite `parseNormalizedUnit` vers `parseCountUnit` ; ajouter ici tout nouvel article non alimentaire qui affiche un faux `$/100 ml`.
 29. **Boutons d'action (V3.5)** : ne jamais recalculer « Imbattable possible ? » avec `merchant.toLowerCase() !== priceMatchStore` — toujours `isPriceMatchEligible()` (`item-actions.ts`) qui gère prix nul, rabais par paquet et bannières canoniques. Les économies s'affichent avec `formatSavings()` (toujours `+`, vert).
 30. **Lecteur (V3.5)** : `baseFitW/H` viennent de `computeFlyerFitBox()` (ResizeObserver) — ne jamais remettre de tailles figées. Hors plein écran, une page étroite peut dépasser la hauteur visible (la page HTML défile naturellement à 100 %, comportement V3.4 de `shouldCaptureWheelPan`). Le zoom est conservé entre pages via `initialZoom` + alignement haut dans un `requestAnimationFrame` (jamais de `setState` synchrone dans l'effet). Le préchargement P+1 crée des `new Image()` après 1,2 s, sans état React.
+31. **Typographie (V3.5)** : `formatCAD` renvoie `4,77\u00A0$` (espace INSÉCABLE). Les tests doivent attendre `\u00A0` ; ne jamais construire un montant à la main avec `" $"` (test de garde dans `v35-lot6.test.ts`).
+32. **Synchro (V3.5)** : `syncLinkedAt` (extras_json) est la seule source du statut « Synchronisé multi-appareils ✓ ». Tout nouveau champ de profil doit être ajouté à `storage.ts` (lecture + écriture), `db.ts` (`ProfileExtras` + lecture + écriture) ET `/api/profile` PUT, sinon il est perdu au prochain aller-retour.
 23. **Tri comparateur (V3.5)** : ne jamais trier sur `a.price - b.price` brut ni sur `per100g ?? per100ml ?? perUnit` mélangés — toujours passer par `sortCompareItems()` (`compare-sort.ts`).
 20. **Pièges découverts par l'audit QA du 30 nov. 2026 (à corriger en V3.5 — voir `QA_PLAN_V35.md`)** :
     - `pricing.ts` (`parseNormalizedUnit`) : Flipp envoie `postPriceText = "LB"` sans `/`, ce qui faisait rater la branche `/lb` et tomber sur `/kg` dans `description` (erreur facteur `2,20462×`).
@@ -339,4 +341,10 @@ circulaireQC/
 - `statcan-qc.ts` (`RANGE_TO_MONTHS`), `analytics.ts` (`estimatePromoCycleWeeks`), `types.ts`, `ProductModal.tsx` (cycle honnête, `/lb`, période StatCan).
 - `AppShell.tsx` (nav mobile Complet `Tournée` + `Plus`, handlers listes de magasins partagés, `flyersLoading` → Favoris), `SettingsModal.tsx` & `PromosView.tsx` (dégradés, « Ordinateur uniquement »), `FlyerGrid.tsx` (compteurs), `FavoritesView.tsx` + `StoreListsManager.tsx` (nouveau), `/api/deals` + `TopDealsStrip.tsx` (aliments seulement).
 - Tests `v35-lot5.test.ts` → 166/166, lint 0/0, build OK ; captures Chrome headless 1440×920 / 390×844 vérifiées, 0 exception JS.
+
+### 2026-11-30 — Claude (Session 14 — V3.5 Lot 6 : Typographie, titres, confirmations, synchro honnête & accessibilité)
+- `pricing.ts` (`formatCAD` `\u00A0$`), `costco.ts`, `flipp.ts` (titres traduits à la source), `flyer-title.ts`, `FlyerGrid.tsx` (tri + bannières canoniques), `FlyerViewer.tsx` / `FavoritesView.tsx` (titres), `PromosView.tsx` (`formatCAD`).
+- `ShoppingListView.tsx` & `BudgetView.tsx` (confirmations 2 étapes), `types.ts` / `storage.ts` / `db.ts` / `api/profile` (`syncLinkedAt`), `AppShell.tsx` (pose de `syncLinkedAt`), `SettingsModal.tsx` (statut honnête, code postal « défaut »), `LoyaltyWalletModal.tsx`.
+- `aria-label` ajoutés dans `BarcodeScannerModal`, `CompareView`, `FavoritesView`, `FlyerViewer`, `LoyaltyWalletModal`, `ProductModal`, `PromosView`, `RecordsStrip`, `ShoppingListView`, `SplitFlyerView`, `TopDealsStrip` ; « Expert (Courbe escalier) ».
+- Tests `v35-lot6.test.ts` (+ mise à jour des attentes `\u00A0` dans 8 fichiers de tests) → 173/173, lint 0/0, build OK.
 

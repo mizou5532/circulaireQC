@@ -133,6 +133,17 @@ export function ShoppingListView({
   const [newListColor, setNewListColor] = useState(LIST_COLORS[0].hex);
 
   const [showManageActive, setShowManageActive] = useState(false);
+  // V3.5 (P1-16) : confirmation explicite en 2 étapes avant toute action destructrice
+  const [pendingConfirm, setPendingConfirm] = useState<{ message: string; confirmLabel: string; run: () => void } | null>(null);
+  const askDeleteList = (id: string) => {
+    const target = lists.find((l) => l.id === id);
+    const count = target?.items.length ?? 0;
+    setPendingConfirm({
+      message: `Supprimer définitivement « ${target?.name ?? "cette liste"} » (${count} article${count > 1 ? "s" : ""}) ?`,
+      confirmLabel: "Oui, supprimer",
+      run: () => onDeleteList(id),
+    });
+  };
   const [renameValue, setRenameValue] = useState("");
   const [showHiddenLists, setShowHiddenLists] = useState(false);
   const [movingItemId, setMovingItemId] = useState<string | null>(null);
@@ -352,9 +363,10 @@ export function ShoppingListView({
                   </button>
                   <button
                     type="button"
-                    onClick={() => onDeleteList(hl.id)}
+                    onClick={() => askDeleteList(hl.id)}
                     className="rounded-md p-1 text-[#7F8782] hover:bg-[#FCECE7] hover:text-[#D94E28] cursor-pointer"
                     title="Supprimer définitivement"
+                    aria-label={`Supprimer définitivement la liste ${hl.name}`}
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
@@ -382,6 +394,7 @@ export function ShoppingListView({
               <button
                 type="button"
                 onClick={() => setShowCreateForm(false)}
+                aria-label="Fermer la création de liste"
                 className="text-[#535C57] hover:text-[#181C1A] cursor-pointer"
               >
                 <X className="h-4 w-4" />
@@ -402,6 +415,8 @@ export function ShoppingListView({
                     key={c.hex}
                     type="button"
                     onClick={() => setNewListColor(c.hex)}
+                    aria-label={`Couleur ${c.name}`}
+                    aria-pressed={newListColor === c.hex}
                     style={{ backgroundColor: c.hex }}
                     className={`h-6 w-6 rounded-full transition cursor-pointer ${
                       newListColor === c.hex ? "ring-2 ring-offset-2 ring-[#181C1A] scale-110" : ""
@@ -438,6 +453,7 @@ export function ShoppingListView({
                 {activeList.name}
               </h2>
               <button
+                aria-label="Renommer, changer la couleur, masquer ou supprimer cette liste"
                 type="button"
                 onClick={() => {
                   setRenameValue(activeList.name);
@@ -501,7 +517,13 @@ export function ShoppingListView({
             )}
             {stats.checkedCount > 0 && (
               <button
-                onClick={onClearChecked}
+                onClick={() =>
+                  setPendingConfirm({
+                    message: `Retirer les ${stats.checkedCount} article${stats.checkedCount > 1 ? "s" : ""} coché${stats.checkedCount > 1 ? "s" : ""} de « ${activeList.name} » ?`,
+                    confirmLabel: "Oui, retirer",
+                    run: onClearChecked,
+                  })
+                }
                 className="rounded-lg border border-[#E5DFD3] px-2.5 py-1.5 text-[11px] font-semibold text-[#535C57] hover:bg-[#FCECE7] hover:text-[#D94E28] cursor-pointer"
               >
                 Retirer cochés
@@ -511,6 +533,35 @@ export function ShoppingListView({
         </div>
 
         {/* Inline Active List Customization Panel (Rename, Color, Hide, Delete) */}
+        {pendingConfirm && (
+          <div
+            role="alertdialog"
+            aria-live="assertive"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#F2C3B5] bg-[#FCECE7] px-3 py-2 text-xs"
+          >
+            <span className="font-bold text-[#8E2F14]">{pendingConfirm.message}</span>
+            <div className="flex gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  pendingConfirm.run();
+                  setPendingConfirm(null);
+                }}
+                className="rounded-lg bg-[#D94E28] px-2.5 py-1 font-bold text-white hover:bg-[#B83B19] cursor-pointer"
+              >
+                {pendingConfirm.confirmLabel}
+              </button>
+              <button
+                type="button"
+                onClick={() => setPendingConfirm(null)}
+                className="rounded-lg border border-[#E5DFD3] bg-white px-2.5 py-1 font-bold text-[#181C1A] hover:bg-[#EFEAE0] cursor-pointer"
+              >
+                Annuler
+              </button>
+            </div>
+          </div>
+        )}
+
         {showManageActive && (
           <div className="rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] p-3 space-y-3">
             <form
@@ -545,6 +596,8 @@ export function ShoppingListView({
                     key={c.hex}
                     type="button"
                     onClick={() => onUpdateListMeta(activeList.id, { color: c.hex })}
+                    aria-label={`Couleur de la liste : ${c.name}`}
+                    aria-pressed={activeList.color === c.hex}
                     style={{ backgroundColor: c.hex }}
                     className={`h-5 w-5 rounded-full transition cursor-pointer ${
                       activeList.color === c.hex ? "ring-2 ring-offset-2 ring-[#181C1A]" : ""
@@ -571,7 +624,7 @@ export function ShoppingListView({
                 <button
                   type="button"
                   onClick={() => {
-                    onDeleteList(activeList.id);
+                    askDeleteList(activeList.id);
                     setShowManageActive(false);
                   }}
                   className="inline-flex items-center gap-1 rounded-lg bg-[#FCECE7] px-2.5 py-1 text-[11px] font-bold text-[#D94E28] hover:bg-[#D94E28] hover:text-white transition cursor-pointer"
@@ -1037,6 +1090,7 @@ export function ShoppingListView({
 
                             {otherVisibleLists.length > 0 && (
                               <button
+                                aria-label="Déplacer vers une autre liste"
                                 type="button"
                                 onClick={() =>
                                   setMovingItemId((curr) => (curr === it.id ? null : it.id))

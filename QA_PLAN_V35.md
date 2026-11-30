@@ -46,10 +46,11 @@
 - [x] Tests : `src/lib/__tests__/v35-lot5.test.ts` (8 tests) — `npm test` 166/166, lint 0/0, build OK, 0 exception JS (Chrome headless bureau + mobile).
 
 ### Lot 6 — Langue, Typographie, Confirmations, Synchro & Accessibilité
-- [ ] `[P1-14]` `formatCAD` `\u00A0$`, titres Flipp traduits, collures JSX, filtre Avant-première + tri `FlyerGrid`.
-- [ ] `[P1-16]` Confirmations avant suppression (listes, Budget).
-- [ ] `[P1-17]` Statut synchro honnête + `Montréal (H2X1Y4 · défaut)`.
-- [ ] `[P1-18]` `aria-label`, « Expert (Courbe escalier) », fidélité transparente au Planificateur.
+- [x] `[P1-14]` `formatCAD` → `4,77\u00A0$` (+ `costco.ts`, pièges multi-achat, prix barrés `PromosView` repassés par `formatCAD`) ; `flyer-title.ts` appliqué à la source (`fetchFlyersByPostalCode`) ET à l'affichage (`FlyerGrid`, `FlyerViewer`, `FavoritesView`, `SplitFlyerView`) ; audit automatisé des collures JSX (script de scan texte↔élément : seuls des pluriels `{n > 1 ? "s" : ""}` et des expressions à espace initiale restent, aucune collure réelle) + `whitespace-nowrap` sur les montants ajoutés ; « au plus 3 offres » ; `FlyerGrid` : filtre « Nouveaux » (avant-premières) existant + **sélecteur de tri Pertinence / A–Z / Nouveaux d'abord** + regroupement & favoris par bannière canonique.
+- [x] `[P1-16]` Confirmations en 2 étapes : suppression d'une liste (active ou masquée, « Supprimer définitivement « Nom » (12 articles) ? [Oui, supprimer] [Annuler] »), « Retirer cochés », suppression d'une tournée du Budget (+ mention « Chaque tournée enregistrée peut être supprimée à tout moment »), suppression d'une liste de magasins (`StoreListsManager`).
+- [x] `[P1-17]` Nouveau champ `syncLinkedAt` (double persistance `extras_json` Supabase + SQLite, `/api/profile` PUT) posé lors d'un lien `?sync=`, d'une saisie manuelle de code ou d'une modification reçue d'un autre appareil ; Réglages : « Profil Cloud prêt · Code à partager » tant qu'aucun appareil n'est lié, puis « Synchronisé multi-appareils ✓ » ; portefeuille : « Enregistré dans ton profil (lie ton téléphone…) » au lieu de « Synchronisé sur tous tes appareils » ; « Montréal (H2X1Y4 · défaut) » tant que le code postal par défaut est utilisé.
+- [x] `[P1-18]` `aria-label` français sur ~45 boutons icônes (fermetures X, zoom, navigation résultats, favoris, couleurs de liste `aria-pressed`, emojis, ajout rapide Records/Vedettes, Imbattable…) avec test de non-régression (tout bouton `X` doit avoir un `aria-label`) ; « Expert Keepa » → **« Expert (Courbe escalier) »** (Réglages, toasts, fiche « Expert (escalier) ») ; fidélité transparente au Planificateur (Lot 2 : « Points fidélité déduits : X $ » / « 0,00 $ de points applicables »).
+- [x] Tests : `src/lib/__tests__/v35-lot6.test.ts` (7 tests) — `npm test` 173/173, lint 0/0, build OK.
 
 ### Lot 7 — Validation E2E & Production
 - [ ] Rejeu E2E Bureau + Mobile + vérification en ligne.

@@ -86,7 +86,7 @@ const STYLE_OPTIONS: Array<{
 }> = [
   { id: "essentiel", label: "Essentiel", icon: Gauge },
   { id: "courbe", label: "Courbe", icon: LineChart },
-  { id: "expert", label: "Expert", icon: BarChart3 },
+  { id: "expert", label: "Expert (escalier)", icon: BarChart3 },
 ];
 
 interface EnrichedDetailPayload {
@@ -1167,6 +1167,7 @@ export function ProductModal({
 
                         {isPriceMatchEligible(offer, priceMatchStore) && (
                         <button
+                          aria-label={`Afficher la preuve Imbattable pour ${offer.merchant}`}
                           type="button"
                           onClick={() =>
                             onOpenPriceMatch({

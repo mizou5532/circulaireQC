@@ -435,6 +435,7 @@ interface ProfileExtras {
   analyticsViewStyle?: UserProfileState["analyticsViewStyle"];
   appearance?: UserProfileState["appearance"];
   aiAccess?: UserProfileState["aiAccess"];
+  syncLinkedAt?: UserProfileState["syncLinkedAt"];
   customStoreFilters?: UserProfileState["customStoreFilters"];
   shoppingLists?: UserProfileState["shoppingLists"];
   activeListId?: string;
@@ -478,6 +479,7 @@ export function getUserProfile(syncCode: string): UserProfileState | null {
     analyticsViewStyle: extras.analyticsViewStyle ?? "courbe",
     appearance: extras.appearance,
     aiAccess: extras.aiAccess,
+    syncLinkedAt: extras.syncLinkedAt ?? null,
     customStoreFilters: extras.customStoreFilters ?? [],
     favoriteMerchants: safeJsonParse<FavoriteMerchant[]>(row.favorite_merchants_json, []),
     favoriteProducts: safeJsonParse<FavoriteProduct[]>(row.favorite_products_json, []),
@@ -506,6 +508,7 @@ export function upsertUserProfile(profile: UserProfileState): UserProfileState {
     analyticsViewStyle: profile.analyticsViewStyle ?? "courbe",
     appearance: profile.appearance,
     aiAccess: profile.aiAccess,
+    syncLinkedAt: profile.syncLinkedAt ?? null,
     customStoreFilters: profile.customStoreFilters ?? [],
     shoppingLists: profile.shoppingLists,
     activeListId: profile.activeListId,
