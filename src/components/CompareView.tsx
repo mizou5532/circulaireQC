@@ -23,7 +23,7 @@ import {
   X,
 } from "lucide-react";
 import { getClientCache, setClientCache } from "@/lib/client-cache";
-import { formatCAD } from "@/lib/pricing";
+import { detectFlyerTraps, formatCAD } from "@/lib/pricing";
 import {
   buildRefinementSteps,
   classifyItemAttributes,
@@ -960,6 +960,7 @@ export function CompareView({
             const hasActiveLoyalty =
               it.loyaltyInfo && loyaltyCards.includes(it.loyaltyInfo.program);
             const cls = classifyItemAttributes(it);
+            const traps = it.trapWarnings ?? detectFlyerTraps(it);
 
             return (
               <article
@@ -1050,6 +1051,25 @@ export function CompareView({
                     {it.name}
                   </h3>
 
+                  {/* V3 #5 Quebec Flyer Trap Warnings */}
+                  {traps.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1">
+                      {traps.slice(0, 3).map((trap) => (
+                        <span
+                          key={trap.type}
+                          title={trap.detail}
+                          className={`inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10px] font-bold ${
+                            trap.severity === "warning"
+                              ? "bg-[#FDF4E3] border-[#ECD5A6] text-[#8F5D0B]"
+                              : "bg-[#F3F1EC] border-[#D5CEC0] text-[#535C57]"
+                          }`}
+                        >
+                          {trap.badge}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
                   <div className="mt-auto flex flex-wrap items-end justify-between gap-2 pt-1">
                     <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                       {it.unitInfo?.displayBadge && (
@@ -1137,6 +1157,7 @@ export function CompareView({
             const isBest = idx === 0 && it.price !== null;
             const canPriceMatch = it.merchant.toLowerCase() !== priceMatchStore.toLowerCase();
             const cls = classifyItemAttributes(it);
+            const traps = it.trapWarnings ?? detectFlyerTraps(it);
 
             return (
               <div
@@ -1196,6 +1217,15 @@ export function CompareView({
                           🌙 Halal
                         </span>
                       )}
+                      {traps.slice(0, 2).map((trap) => (
+                        <span
+                          key={trap.type}
+                          title={trap.detail}
+                          className="rounded border border-[#ECD5A6] bg-[#FDF4E3] px-1.5 py-0.5 text-[10px] font-bold text-[#8F5D0B]"
+                        >
+                          {trap.badge}
+                        </span>
+                      ))}
                     </div>
 
                     <h3 className="font-bold text-sm sm:text-base text-[#181C1A] leading-snug">

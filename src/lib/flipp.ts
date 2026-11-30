@@ -9,6 +9,7 @@ import {
 import {
   classifyAisle,
   detectDietaryTags,
+  detectFlyerTraps,
   detectLoyaltyReward,
   detectShrinkflation,
   formatPriceDisplay,
@@ -18,7 +19,7 @@ import {
   parseNumericPrice,
 } from "./pricing";
 import { resolveHighResBannerLogo } from "./search-taxonomy";
-import type { FlyerItem, FlyerPage, FlyerStatus, FlyerSummary } from "./types";
+import type { FlyerItem, FlyerPage, FlyerStatus, FlyerSummary, FlyerTrapWarning } from "./types";
 
 const FLIPP_BASE = "https://backflipp.wishabi.com/flipp";
 
@@ -366,6 +367,16 @@ export async function fetchFlyerDetail(
           it.post_price_text
         ),
         shrinkflation: detectShrinkflation(name, unitInfo),
+        trapWarnings: detectFlyerTraps({
+          name,
+          price,
+          prePriceText: it.pre_price_text,
+          postPriceText: it.post_price_text,
+          saleStory: it.sale_story,
+          description: it.description,
+          validFrom: it.valid_from ?? flyer.validFrom,
+          validTo: it.valid_to ?? flyer.validTo,
+        }),
       };
     });
 
@@ -472,6 +483,15 @@ export async function searchFlyerItems(
           it.post_price_text
         ),
         shrinkflation: detectShrinkflation(name, unitInfo),
+        trapWarnings: detectFlyerTraps({
+          name,
+          price,
+          prePriceText: it.pre_price_text,
+          postPriceText: it.post_price_text,
+          saleStory: it.sale_story,
+          validFrom: it.valid_from,
+          validTo: it.valid_to,
+        }),
       };
     });
 
@@ -498,6 +518,7 @@ export interface EnrichedItemDetail {
   dietaryTags: ReturnType<typeof detectDietaryTags>;
   loyaltyInfo: ReturnType<typeof detectLoyaltyReward>;
   shrinkflation: ReturnType<typeof detectShrinkflation>;
+  trapWarnings?: FlyerTrapWarning[];
   storeUrl: string | null;
   storeUrlLabel: string | null;
   isDirectStoreLink: boolean;
@@ -538,7 +559,7 @@ export async function fetchItemDetail(
     return fetchCostcoItemDetail(itemId, postalCode);
   }
 
-  const cacheKey = `item_detail:v2:${postalCode}:${itemId}`;
+  const cacheKey = `item_detail:v3:${postalCode}:${itemId}`;
   const cached = getCached<EnrichedItemDetail | null>(cacheKey);
   if (cached !== null) return cached;
 
@@ -603,6 +624,17 @@ export async function fetchItemDetail(
       it.post_price_text
     ),
     shrinkflation: detectShrinkflation(`${it.name} ${it.description ?? ""}`, unitInfo),
+    trapWarnings: detectFlyerTraps({
+      name: it.name.trim(),
+      price,
+      prePriceText: it.pre_price_text,
+      postPriceText: it.post_price_text,
+      saleStory: it.sale_story,
+      description: it.description,
+      disclaimerText: it.disclaimer_text,
+      validFrom: it.valid_from,
+      validTo: it.valid_to,
+    }),
     storeUrl: resolvedLink?.url ?? null,
     storeUrlLabel: resolvedLink?.label ?? null,
     isDirectStoreLink: Boolean(resolvedLink?.isDirect),

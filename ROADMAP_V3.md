@@ -22,8 +22,8 @@
 | **#2** | Filtre « Vraies aubaines / Halal » sur le circulaire & tri par note `/10` | Glouton | Desktop | ✅ Fait (Lot 1) |
 | **#3** | Recherche instantanée DANS le circulaire ouvert avec saut de page | Flipp | Desktop & Mobile | ✅ Fait (Lot 1) |
 | **#4** | Comparaison côte à côte de 2 circulaires (écran large) | Exclusif Desktop | Desktop | ✅ Fait (Lot 1) |
-| **#5** | Détecteur de « Pièges de circulaire » québécois | ECOON | Desktop & Mobile | ⏳ Lot 2 |
-| **#6** | Section « Raretés & Records de la semaine » (Supabase) | Glouton / Keepa | Desktop | ⏳ Lot 2 |
+| **#5** | Détecteur de « Pièges de circulaire » québécois | ECOON | Desktop & Mobile | ✅ Fait (Lot 2) |
+| **#6** | Section « Raretés & Records de la semaine » (Supabase) | Glouton / Keepa | Desktop | ✅ Fait (Lot 2) |
 | **#7** | Conseiller « Stockage & Congélation » sur grosses aubaines | ECOON | Desktop & Mobile | ⏳ Lot 3 |
 | **#8** | Calendrier saisonnier des meilleurs prix au Québec | Keepa / QC | Desktop | ⏳ Lot 3 |
 | **#9** | Portefeuille de cartes de fidélité (codes-barres plein écran caisse) | Flipp / Reebee | Mobile (Caisse) | ⏳ Lot 4 |

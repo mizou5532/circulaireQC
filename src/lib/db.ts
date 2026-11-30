@@ -305,6 +305,75 @@ export function getTopWeeklyDeals(params: {
   return diversified;
 }
 
+export interface RecordHistoryPoint {
+  normalized_key: string;
+  product_name: string;
+  merchant_name: string;
+  price: number;
+  observed_week: string;
+}
+
+export function getWeeklyRecordCandidates(params: {
+  postalCode: string;
+  merchants?: string[];
+  limit?: number;
+}): {
+  activeRows: SnapshotDealRow[];
+  historyByKey: Map<string, RecordHistoryPoint[]>;
+} {
+  const db = getDb();
+  const cleanPostal = params.postalCode.toUpperCase().replace(/\s+/g, "");
+  const limit = Math.min(Math.max(params.limit ?? 350, 50), 600);
+  const nowIso = new Date().toISOString();
+
+  const activeSql = `
+    SELECT
+      flyer_id, flyer_item_id, merchant_id, merchant_name,
+      product_name, normalized_key, brand, aisle,
+      price, original_price, per_100g, per_lb, per_100ml, unit_badge,
+      sale_story, cutout_image_url, valid_from, valid_to
+    FROM price_snapshots
+    WHERE postal_code = ?
+      AND price >= 0.79 AND price <= 40
+      AND cutout_image_url IS NOT NULL
+      AND (valid_to IS NULL OR valid_to >= ?)
+    ORDER BY observed_at DESC
+    LIMIT ?
+  `;
+
+  let activeRows = db.prepare(activeSql).all(cleanPostal, nowIso, limit) as unknown as SnapshotDealRow[];
+
+  if (params.merchants && params.merchants.length > 0) {
+    const allowed = new Set(params.merchants.map((m) => m.toLowerCase().trim()));
+    activeRows = activeRows.filter((r) => allowed.has(r.merchant_name.toLowerCase().trim()));
+  }
+
+  const uniqueKeys = Array.from(new Set(activeRows.map((r) => r.normalized_key))).slice(0, 220);
+  const historyByKey = new Map<string, RecordHistoryPoint[]>();
+
+  if (uniqueKeys.length > 0) {
+    const placeholders = uniqueKeys.map(() => "?").join(",");
+    const histRows = db
+      .prepare(
+        `SELECT normalized_key, product_name, merchant_name, price, observed_week
+         FROM price_snapshots
+         WHERE normalized_key IN (${placeholders})
+           AND price > 0
+         ORDER BY observed_week ASC
+         LIMIT 2500`
+      )
+      .all(...uniqueKeys) as unknown as RecordHistoryPoint[];
+
+    for (const h of histRows) {
+      const arr = historyByKey.get(h.normalized_key) ?? [];
+      arr.push(h);
+      historyByKey.set(h.normalized_key, arr);
+    }
+  }
+
+  return { activeRows, historyByKey };
+}
+
 export function countSnapshotsForPostalCode(postalCode: string): number {
   const db = getDb();
   const cleanPostal = postalCode.toUpperCase().replace(/\s+/g, "");

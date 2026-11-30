@@ -323,6 +323,68 @@ export async function getTopWeeklyDealsStore(params: {
   return diversified;
 }
 
+export async function getWeeklyRecordCandidatesStore(params: {
+  postalCode: string;
+  merchants?: string[];
+  limit?: number;
+}): Promise<{
+  activeRows: sqlite.SnapshotDealRow[];
+  historyByKey: Map<string, sqlite.RecordHistoryPoint[]>;
+}> {
+  const sb = getSupabase();
+  if (!sb) return sqlite.getWeeklyRecordCandidates(params);
+
+  const cleanPostal = params.postalCode.toUpperCase().replace(/\s+/g, "");
+  const limit = Math.min(Math.max(params.limit ?? 350, 50), 600);
+  const nowIso = new Date().toISOString();
+
+  const { data: activeData, error: activeError } = await sb
+    .from("price_snapshots")
+    .select(
+      "flyer_id, flyer_item_id, merchant_id, merchant_name, product_name, normalized_key, brand, aisle, price, original_price, per_100g, per_lb, per_100ml, unit_badge, sale_story, cutout_image_url, valid_from, valid_to"
+    )
+    .eq("postal_code", cleanPostal)
+    .gte("price", 0.79)
+    .lte("price", 40)
+    .not("cutout_image_url", "is", null)
+    .or(`valid_to.is.null,valid_to.gte.${nowIso}`)
+    .order("observed_at", { ascending: false })
+    .limit(limit);
+
+  if (activeError || !activeData) {
+    console.error("[Supabase getWeeklyRecordCandidates]", activeError?.message);
+    return sqlite.getWeeklyRecordCandidates(params);
+  }
+
+  let activeRows = activeData as sqlite.SnapshotDealRow[];
+  if (params.merchants && params.merchants.length > 0) {
+    const allowed = new Set(params.merchants.map((m) => m.toLowerCase().trim()));
+    activeRows = activeRows.filter((r) => allowed.has(r.merchant_name.toLowerCase().trim()));
+  }
+
+  const uniqueKeys = Array.from(new Set(activeRows.map((r) => r.normalized_key))).slice(0, 180);
+  const historyByKey = new Map<string, sqlite.RecordHistoryPoint[]>();
+
+  if (uniqueKeys.length > 0) {
+    const { data: histData, error: histError } = await sb
+      .from("price_snapshots")
+      .select("normalized_key, product_name, merchant_name, price, observed_week")
+      .in("normalized_key", uniqueKeys)
+      .gt("price", 0)
+      .limit(2500);
+
+    if (!histError && histData) {
+      for (const h of histData as sqlite.RecordHistoryPoint[]) {
+        const arr = historyByKey.get(h.normalized_key) ?? [];
+        arr.push(h);
+        historyByKey.set(h.normalized_key, arr);
+      }
+    }
+  }
+
+  return { activeRows, historyByKey };
+}
+
 export async function getUserProfileStore(syncCode: string): Promise<UserProfileState | null> {
   const sb = getSupabase();
   if (!sb) return sqlite.getUserProfile(syncCode);

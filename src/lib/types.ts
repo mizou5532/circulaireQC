@@ -22,6 +22,22 @@ export interface ShrinkflationAlert {
   message: string;
 }
 
+export type FlyerTrapType =
+  | "multi_buy_required"
+  | "member_only"
+  | "quantity_limit"
+  | "short_duration"
+  | "per_100g_illusion";
+
+export interface FlyerTrapWarning {
+  type: FlyerTrapType;
+  emoji: string;
+  badge: string;
+  title: string;
+  detail: string;
+  severity: "warning" | "info";
+}
+
 export interface FlyerSummary {
   id: number;
   merchant: string;
@@ -93,6 +109,27 @@ export interface FlyerItem {
   dietaryTags?: DietaryTag[];
   loyaltyInfo?: LoyaltyRewardInfo | null;
   shrinkflation?: ShrinkflationAlert | null;
+  trapWarnings?: FlyerTrapWarning[];
+}
+
+export type WeeklyRecordKind = "historical_low" | "rare_discount";
+
+export interface WeeklyRecordItem extends FlyerItem {
+  recordKind: WeeklyRecordKind;
+  recordLabel: string;
+  historicalMin: number | null;
+  historicalMedian: number | null;
+  historicalWeeksCount: number;
+  quickScore10: number;
+}
+
+export interface WeeklyRecordsResponse {
+  postalCode: string;
+  halalOnly: boolean;
+  historicalLows: WeeklyRecordItem[];
+  rareDiscounts: WeeklyRecordItem[];
+  totalAnalyzed: number;
+  backend: "supabase" | "sqlite";
 }
 
 export interface FlyerDetailResponse {

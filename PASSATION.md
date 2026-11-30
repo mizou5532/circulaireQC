@@ -125,8 +125,8 @@ circulaireQC/
 - [x] **#2 — Filtre « Vraies aubaines 8/10+ » & « 🌙 Halal » sur le circulaire visuel** + tri de la vue *Grille & Prix* par note `/10` (`estimateQuickDealScore10` dans `pricing.ts`).
 - [x] **#3 — Recherche instantanée DANS le circulaire ouvert** avec saut de page, surbrillance pulsante ambre/or, centrage caméra et raccourci `/` (`FlyerViewer.tsx` + `FlyerPageCanvas.tsx`).
 - [x] **#4 — Comparaison côte à côte de 2 circulaires** en mode Desktop écran large (`FlyerPageCanvas.tsx` + `SplitFlyerView.tsx` avec zoom synchronisé optionnel).
-- [ ] **#5 — Détecteur de « Pièges de circulaire » québécois** (`detectFlyerTraps` : achat multiple requis, carte membre obligatoire, limite de quantité, offre courte 1–3 j, piège `$/100g` vs `$/lb`).
-- [ ] **#6 — Section « Raretés & Records de la semaine »** (`/api/records` sur Supabase : plus bas prix historiques vérifiés & rabais rares ≥ 35 %, filtrables Halal / Mes favoris).
+- [x] **#5 — Détecteur de « Pièges de circulaire » québécois** (`detectFlyerTraps` dans `pricing.ts`, branché dans `flipp.ts`, badges `CompareView.tsx` et encadré détaillé `ProductModal.tsx` : achat multiple requis, carte membre obligatoire, limite de quantité, offre courte 1–3 j, piège `$/100g` vs `$/lb`).
+- [x] **#6 — Section « Raretés & Records de la semaine »** (`/api/records` sur Supabase + SQLite avec clôture ONS anti-aberrations + composant `RecordsStrip.tsx` : plus bas prix historiques vérifiés & rabais rares ≥ 35 %, filtrables Halal / Mes favoris).
 - [ ] **#7 — Conseiller « Stockage & Congélation »** sur les grosses aubaines (`src/lib/storage-guide.ts` + carte dans `ProductModal.tsx`).
 - [ ] **#8 — Calendrier saisonnier des meilleurs prix au Québec** (`src/lib/seasonality-qc.ts` + badge dans `ProductModal.tsx` + widget *En saison ce mois-ci* dans `CompareView.tsx`).
 - [ ] **#9 — Portefeuille de cartes de fidélité** (codes-barres Code128/QR plein écran à la caisse pour PC Optimum, Scène+, Moi, Costco, Jean Coutu, Adonis — `LoyaltyWalletModal.tsx` + `barcode-svg.ts`, synchronisé Supabase).
@@ -174,13 +174,14 @@ circulaireQC/
 - Création de 15 logos vectoriels SVG HD (`public/icons/logos/*.svg`), `resolveHighResBannerLogo()` et `ROADMAP_V3.md`. Commit `d48f33d`.
 
 ### 2026-11-29 — Antigravity (Session 8 — V3 Lot 1 : Visionneuse Pro `#1`–`#4` + Suite de tests `tsx --test`)
+- Livrés `#1`–`#4` (`FlyerPageCanvas.tsx`, `SplitFlyerView.tsx`, `FlyerViewer.tsx`, `pricing.ts`, 20 tests unitaires). Commit `48bcb83`.
+
+### 2026-11-29 — Antigravity (Session 8 — V3 Lot 2 : Détecteur de pièges QC `#5` + Raretés & Records `#6`)
 - **Chantiers livrés** :
-  - **Tests automatisés** : Script `"test": "tsx --test src/lib/__tests__/*.test.ts"` + 20 tests unitaires (`pricing.test.ts`, `search-taxonomy.test.ts`, `analytics.test.ts`).
-  - **#1 Encerclage rapide** : Interrupteur normal & plein écran dans `FlyerViewer.tsx` + `FlyerPageCanvas.tsx` (1 clic ajoute/retire de la liste sans ouvrir la fiche, bouton secondaire `📊 Fiche`, vibration haptique mobile, compteur flottant cliquable, `handleRemoveFromListByFlyerItemId` dans `AppShell.tsx`).
-  - **#2 Filtre « Vraies aubaines 8/10+ » & « Halal » + tri `/10`** : `estimateQuickDealScore10()` dans `src/lib/pricing.ts`, halos visuels doré/vert sur le circulaire + filtres et tri `⭐ Meilleure note d'aubaine (/10)` en vue Grille & Prix.
-  - **#3 Recherche instantanée DANS le circulaire** : Champ normal + barre flottante plein écran + raccourci `/`, recherche accent-insensible (`normalizeSearchText`), pilules de pages, `◀`/`▶`, surbrillance pulsante ambre et centrage caméra.
-  - **#4 Comparaison côte à côte de 2 circulaires** : Factorisation du moteur Ultra-HD TMS dans `src/components/FlyerPageCanvas.tsx` + nouveau composant `src/components/SplitFlyerView.tsx` avec option `🔗 Zoom synchronisé`, accessible depuis `FlyerViewer.tsx` et `FlyerGrid.tsx`.
-- **Validation** : `npm test` (20/20 pass), `npm run lint` (0 erreur), `npm run build` (OK).
+  - **#5 Détecteur de pièges de circulaire QC** : `detectFlyerTraps()` dans `src/lib/pricing.ts` couvrant les 5 catégories (`multi_buy_required`, `member_only`, `quantity_limit`, `short_duration`, `per_100g_illusion`), branché dans `src/lib/flipp.ts`, badges sur cartes/listes `CompareView.tsx` et encadré explicatif détaillé dans `ProductModal.tsx`.
+  - **#6 Raretés & Records de la semaine** : Requêtes batchées `getWeeklyRecordCandidates` / `getWeeklyRecordCandidatesStore` (`src/lib/db.ts`, `src/lib/storage.ts`), endpoint `GET /api/records` (clôture ONS anti-aberrations + filtrage strict Halal sans porc/alcool + filtre `merchants`), et section dédiée `src/components/RecordsStrip.tsx` sur la page d'accueil.
+- **Validation** : `npm test` (27/27 pass), `npm run lint` (0 erreur), `npm run build` (OK).
+
 
 
 

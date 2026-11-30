@@ -36,6 +36,7 @@ import { FlyerViewer } from "./FlyerViewer";
 import { PlannerView } from "./PlannerView";
 import { PriceMatchSheet, type PriceMatchProofData } from "./PriceMatchSheet";
 import { ProductModal } from "./ProductModal";
+import { RecordsStrip } from "./RecordsStrip";
 import { ShoppingListView } from "./ShoppingListView";
 import { SplitFlyerView } from "./SplitFlyerView";
 import { SyncModal } from "./SyncModal";
@@ -1007,6 +1008,14 @@ export function AppShell() {
                       setSplitLeftFlyer(flyers[0] ?? null);
                       setSplitViewActive(true);
                     }}
+                  />
+                  <RecordsStrip
+                    postalCode={profile.postalCode}
+                    defaultHalal={profile.halalPreference}
+                    favoriteMerchants={profile.favoriteMerchants}
+                    isInList={isInList}
+                    onSelectItem={(it) => setSelectedItem(it)}
+                    onAddToList={(it) => handleAddToList(it)}
                   />
                   <TopDealsStrip
                     postalCode={profile.postalCode}

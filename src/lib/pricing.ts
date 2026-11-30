@@ -1,4 +1,4 @@
-import type { FlyerItem, GroceryAisle, NormalizedUnitInfo } from "./types";
+import type { FlyerItem, FlyerTrapWarning, GroceryAisle, NormalizedUnitInfo } from "./types";
 
 const GRAMS_PER_LB = 453.59237;
 
@@ -392,6 +392,10 @@ const HALAL_DEDICATED_STORES = [
 const PORK_OR_ALCOHOL_EXCLUSION =
   /\b(porc|pork|bacon|jambon|ham|saucisson de porc|lardon|pepperoni de porc|biere|bière|vin |wine|vodka|rhum|whisky|cidre alcoolise|alcool|sake|prosecco|champagne)\b/i;
 
+export function containsPorkOrAlcohol(text: string): boolean {
+  return PORK_OR_ALCOHOL_EXCLUSION.test(normalizeSearchText(text));
+}
+
 export function detectDietaryTags(
   name: string,
   merchant?: string | null,
@@ -766,5 +770,180 @@ export function estimateQuickDealScore10(
 
   return Math.round(Math.max(1.0, Math.min(9.9, score)) * 10) / 10;
 }
+
+export interface FlyerTrapInput {
+  name: string;
+  price: number | null;
+  prePriceText?: string | null;
+  postPriceText?: string | null;
+  saleStory?: string | null;
+  description?: string | null;
+  disclaimerText?: string | null;
+  validFrom?: string | null;
+  validTo?: string | null;
+}
+
+/**
+ * Detects classic Quebec grocery circular traps (#5):
+ * 1. multi_buy_required ("2/9 $ ou 5,49 $ ch.", "à l'achat de 3")
+ * 2. member_only ("Prix membre Scène+", "Carte Moi requise")
+ * 3. quantity_limit ("Limite de 2 par client")
+ * 4. short_duration ("Vendredi fou", "3 jours seulement", or validTo - validFrom <= 3 days)
+ * 5. per_100g_illusion ("2,99 $/100g" = "13,56 $/lb"!)
+ */
+export function detectFlyerTraps(input: FlyerTrapInput): FlyerTrapWarning[] {
+  const warnings: FlyerTrapWarning[] = [];
+  const rawCombined = [
+    input.prePriceText,
+    input.postPriceText,
+    input.saleStory,
+    input.description,
+    input.disclaimerText,
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const fullWithTitle = `${input.name} ${rawCombined}`;
+  const normMeta = normalizeSearchText(rawCombined);
+  const normFull = normalizeSearchText(fullWithTitle);
+
+  // 1. Multi-buy required (ex. "2 pour 8 $", "2/9 $ ou 5,49 $ ch.", "à l'achat de 2")
+  const multiPreMatch = (input.prePriceText ?? "").match(/\b([2-9]|1[0-2])\s*(?:\/|pour|for)\b/i);
+  const multiStoryMatch = normMeta.match(
+    /\b([2-9]|1[0-2])\s*(?:\/|pour|for)\s*(\d+(?:[.,]\d+)?)\s*\$|\ba l['’]achat de\s*([2-9]|1[0-2])\b|\bachat min(?:imum|\.?)\s*(?:de\s*)?([2-9]|1[0-2])\b|\b([2-9]|1[0-2])\s+ou plus\b|\bwhen you buy\s*([2-9]|1[0-2])\b/i
+  );
+  const singleFallbackMatch = rawCombined.match(
+    /(?:ou|or|sinon)\s*(\d+(?:[.,]\d+)?)\s*\$\s*(?:ch\.?|chacun|ea\.?|un\.?|l'un)?/i
+  );
+
+  if (multiPreMatch || multiStoryMatch) {
+    const qtyStr =
+      multiPreMatch?.[1] ??
+      multiStoryMatch?.[1] ??
+      multiStoryMatch?.[3] ??
+      multiStoryMatch?.[4] ??
+      multiStoryMatch?.[5] ??
+      multiStoryMatch?.[6] ??
+      "2";
+    const qty = Number.parseInt(qtyStr, 10);
+    const totalStr = multiStoryMatch?.[2];
+    const singleFallback = singleFallbackMatch
+      ? Number.parseFloat(singleFallbackMatch[1].replace(",", "."))
+      : null;
+
+    const badge =
+      totalStr && qty >= 2
+        ? `⚠️ ${qty} pour ${totalStr.replace(".", ",")} $`
+        : `⚠️ Achat de ${qty} requis`;
+
+    const detail = singleFallback
+      ? `Il faut acheter ${qty} articles pour obtenir ce rabais (sinon ${formatCAD(
+          singleFallback
+        )} chacun à l'unité).`
+      : `Condition d'achat multiple : tu dois en prendre au moins ${qty} pour profiter du prix annoncé.`;
+
+    warnings.push({
+      type: "multi_buy_required",
+      emoji: "⚠️",
+      badge,
+      title: "Achat multiple requis",
+      detail,
+      severity: "warning",
+    });
+  }
+
+  // 2. Member-only price (Scène+, Moi, PC Optimum required for the flyer price)
+  const memberOnlyRe =
+    /\b(prix membre|membres? seulement|avec la carte|avec carte|carte membre|carte moi|prix moi|membre moi|prix scene\+|membres? scene\+|scene\+ requis|pc optimum requis|prix pc optimum|membres? optimum|membre requis|membres? uniquement|member price|members? only)\b/i;
+  if (memberOnlyRe.test(normFull)) {
+    let programHint = "carte de fidélité";
+    if (/scene\+/.test(normFull)) programHint = "carte Scène+ (IGA)";
+    else if (/\bmoi\b/.test(normFull)) programHint = "carte Moi (Metro / Super C / Jean Coutu)";
+    else if (/optimum/.test(normFull)) programHint = "carte PC Optimum (Maxi / Provigo / Pharmaprix)";
+
+    warnings.push({
+      type: "member_only",
+      emoji: "💳",
+      badge: "💳 Carte membre",
+      title: "Prix réservé aux membres",
+      detail: `Ce tarif exige de scanner ta ${programHint} à la caisse — sinon tu paies le prix régulier plus élevé.`,
+      severity: "warning",
+    });
+  }
+
+  // 3. Quantity limit per customer/household
+  const limitMatch = normFull.match(
+    /\b(?:limite|lim\.?|limit)\s*(?:de\s*)?(\d{1,2})\b|\b(?:max\.?|maximum)\s*(?:de\s*)?(\d{1,2})\s*(?:par|\/|articles?|un\.?|emballages?|boites?|caisses?|client|famille|transaction)\b/i
+  );
+  if (limitMatch) {
+    const limitNum = Number.parseInt(limitMatch[1] ?? limitMatch[2] ?? "0", 10);
+    if (limitNum >= 1 && limitNum <= 24) {
+      warnings.push({
+        type: "quantity_limit",
+        emoji: "✋",
+        badge: `✋ Limite de ${limitNum}`,
+        title: `Limite de ${limitNum} par client`,
+        detail: `Le magasin limite cet achat à ${limitNum} article${
+          limitNum > 1 ? "s" : ""
+        } par client / transaction au prix spécial.`,
+        severity: "info",
+      });
+    }
+  }
+
+  // 4. Short-duration flash offer (keywords OR validTo - validFrom <= 3 days)
+  const shortKeywordMatch = normFull.match(
+    /\b(vendredi fou|1 jour seulement|2 jours seulement|3 jours seulement|samedi seulement|dimanche seulement|jeudi seulement|fin de semaine seulement|vendredi au dimanche|jeudi au samedi|offre eclair|choc 3 jours|special 3 jours|3 jours seulement|2 jours|3 jours)\b/i
+  );
+  let durationDays: number | null = null;
+  if (input.validFrom && input.validTo) {
+    const vf = Date.parse(input.validFrom);
+    const vt = Date.parse(input.validTo);
+    if (!Number.isNaN(vf) && !Number.isNaN(vt) && vt >= vf) {
+      const diffDays = (vt - vf) / 86400000;
+      // Only treat exact date windows <= 3.2 days as short-duration (typical weekly QC flyer is 6-7 days)
+      if (diffDays <= 3.2) {
+        durationDays = Math.max(1, Math.round(diffDays));
+      }
+    }
+  }
+
+  if (shortKeywordMatch || durationDays !== null) {
+    const labelDays = durationDays !== null ? `${durationDays} j` : "courte";
+    warnings.push({
+      type: "short_duration",
+      emoji: "⏱️",
+      badge: durationDays !== null ? `⏱️ Offre ${labelDays}` : "⏱️ Offre courte",
+      title: "Offre très courte (1 à 3 jours)",
+      detail:
+        durationDays !== null
+          ? `Attention aux dates : ce rabais n'est valide que ${durationDays} jour${
+              durationDays > 1 ? "s" : ""
+            } au lieu de toute la semaine.`
+          : "Rabais éclair ou fin de semaine seulement : vérifie bien les journées de validité avant de te déplacer.",
+      severity: "info",
+    });
+  }
+
+  // 5. Per-100g pricing illusion (e.g. 2,99 $/100g looks cheap but is 13,56 $/lb!)
+  const per100gText = normalizeSearchText(`${input.postPriceText ?? ""} ${input.saleStory ?? ""} ${input.name}`);
+  const isPricedPer100g = /(?:\/|\bpar\b|\bau\b|\bper\b)\s*100\s*g\b/.test(per100gText);
+  if (isPricedPer100g && input.price !== null && input.price >= 0.99) {
+    const equivLb = Math.round(input.price * (GRAMS_PER_LB / 100) * 100) / 100;
+    const equivKg = Math.round(input.price * 10 * 100) / 100;
+    warnings.push({
+      type: "per_100g_illusion",
+      emoji: "⚖️",
+      badge: `⚖️ ${formatCAD(equivLb)}/lb`,
+      title: "Piège du prix affiché au 100 g",
+      detail: `Affiché à ${formatCAD(input.price)}/100g, ce produit coûte en réalité ${formatCAD(
+        equivLb
+      )}/lb (${formatCAD(equivKg)}/kg) — compare toujours à la livre !`,
+      severity: "warning",
+    });
+  }
+
+  return warnings;
+}
+
 
 

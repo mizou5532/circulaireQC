@@ -25,7 +25,7 @@ import {
   X,
 } from "lucide-react";
 import { getClientCache, setClientCache } from "@/lib/client-cache";
-import { formatCAD } from "@/lib/pricing";
+import { detectFlyerTraps, formatCAD } from "@/lib/pricing";
 import {
   getAisleEmoji,
   getFoodEmoji,
@@ -35,6 +35,7 @@ import type {
   AnalyticsViewStyle,
   ComparableOffer,
   FlyerItem,
+  FlyerTrapWarning,
   ProductAnalyticsResponse,
   TimeRangeKey,
 } from "@/lib/types";
@@ -96,6 +97,7 @@ interface EnrichedDetailPayload {
   dietaryTags?: FlyerItem["dietaryTags"];
   loyaltyInfo?: FlyerItem["loyaltyInfo"];
   shrinkflation?: FlyerItem["shrinkflation"];
+  trapWarnings?: FlyerTrapWarning[];
   storeUrl?: string | null;
   storeUrlLabel?: string | null;
   isDirectStoreLink?: boolean;
@@ -569,6 +571,34 @@ export function ProductModal({
                       ?.message}
                   </div>
                 )}
+
+                {(() => {
+                  const baseTraps = item.trapWarnings ?? detectFlyerTraps(item);
+                  const enrichedTraps = enriched?.trapWarnings ?? [];
+                  const mergedMap = new Map<string, FlyerTrapWarning>();
+                  for (const t of [...baseTraps, ...enrichedTraps]) {
+                    mergedMap.set(t.type, t);
+                  }
+                  const traps = Array.from(mergedMap.values());
+                  if (traps.length === 0) return null;
+                  return (
+                    <div className="mt-2.5 rounded-xl bg-[#FFF8EB] border border-[#ECD5A6] p-3 space-y-1.5">
+                      <div className="text-[11px] font-extrabold uppercase tracking-wide text-[#8F5D0B]">
+                        🚨 Conditions & pièges de circulaire détectés
+                      </div>
+                      <div className="space-y-1">
+                        {traps.map((trap) => (
+                          <div key={trap.type} className="text-xs text-[#5E3B04] leading-snug">
+                            <span className="font-extrabold">
+                              {trap.emoji} {trap.title} :
+                            </span>{" "}
+                            {trap.detail}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
 
               <div className="flex flex-wrap items-end justify-between gap-3 pt-1">
