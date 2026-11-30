@@ -26,9 +26,10 @@
 - [x] Tests : `src/lib/__tests__/v35-lot2.test.ts` (11 tests) — `npm test` 121/121, lint 0/0, build OK ; rejeu live du Pack Classique (`/api/planner`) : poulet 3,99 $/lb Adonis, bœuf haché 4,97 $/lb, plus aucun non-alimentaire.
 
 ### Lot 3 — Rayons, Prix Unitaires Multipacks & Déduplication
-- [ ] `[P1-7]` Déduplication (Flipp `searchFlyerItems`, `SplitFlyerView`, double Costco Favoris).
-- [ ] `[P1-8]` `classifyAisle` réécrit (`œ → oe`, non-food prioritaire) + « Avec os ? » seulement si ≥ 60 % de viandes.
-- [ ] `[P1-9]` Multipacks bière (`24 x 355 ml`, `caisse de 24`) + zéro `$/100g`/`$/100ml` sur le non-alimentaire.
+- [x] `[P1-7]` Déduplication centralisée `src/lib/dedupe.ts` : `searchFlyerItems` canonise les bannières (Shoppers Drug Mart → Pharmaprix, Wholesale Club → Club Entrepôt — vérifié en direct) + retire les doublons stricts ; grille du lecteur dédupliquée (zones cliquables intactes) ; `SplitFlyerView` affiche `bannière — titre traduit (dates) [Avant-première]` et déduplique ; favoris dédupliqués par bannière canonique (`mergeProfileDefaults`, `handleToggleFavoriteMerchant`, `FavoritesView`) → fini le double Costco. `CompareView` compare favoris/listes par clé canonique.
+- [x] `[P1-8]` `classifyAisle` réécrit (`normalizeSearchText` donc `œ → oe`) : non-alimentaire → boissons glacées → surgelés → beurre → garde-manger → boissons → laitiers → boulangerie → viandes → fruits & légumes (16 cas QA verrouillés par tests). `buildRefinementSteps` : questions viande (préparation / os / peau) seulement si ≥ 60 % de viandes.
+- [x] `[P1-9]` Multipacks (`24 x 355 ml`, `24 canettes de 355 ml`, `12 bout. 341 ml`, `24/355 ml`, `caisse de 24 (355 ml)`) + garde de vraisemblance (> 15 $/100 ml sur bière refusé) ; `NON_FOOD_UNIT_GUARD` : zéro `$/100g`/`$/100ml` sur friteuse, poêle, papier hygiénique, gobelets, cosmétiques (seul `$/u.` comptable conservé). Grille du lecteur : tris prix/unité alignés sur `compare-sort.ts`.
+- [x] Tests : `src/lib/__tests__/v35-lot3.test.ts` (28 tests) — `npm test` 149/149, lint 0/0, build OK.
 
 ### Lot 4 — Listes, Compteurs, Signes Économies, Halal & Alertes
 - [ ] `[P1-10]` Articles sans prix : Imbattable désactivé, `+ Rappel` « Prix à vérifier ».

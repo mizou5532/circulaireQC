@@ -1,3 +1,5 @@
+import { dedupeFlyerItems } from "./dedupe";
+import { canonicalizeQuebecMerchant } from "./product-matcher";
 import {
   fetchCostcoFlyerDetail,
   fetchCostcoItemDetail,
@@ -496,7 +498,14 @@ export async function searchFlyerItems(
       };
     });
 
-  const items: FlyerItem[] = [...flippItems, ...costcoMatches];
+  // V3.5 (P1-7) : bannières bilingues canonisées (Shoppers Drug Mart → Pharmaprix, Giant Tiger →
+  // Tigre Géant, Wholesale Club → Club Entrepôt) + doublons stricts retirés.
+  const items: FlyerItem[] = dedupeFlyerItems(
+    [...flippItems, ...costcoMatches].map((it) => {
+      const canonical = canonicalizeQuebecMerchant(it.merchant);
+      return canonical === it.merchant ? it : { ...it, merchant: canonical };
+    })
+  );
   setCached(cacheKey, items, 10 * 60 * 1000);
   return items;
 }

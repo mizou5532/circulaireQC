@@ -1,5 +1,9 @@
 "use client";
 
+import { dedupeFlyerSummaries } from "@/lib/dedupe";
+import { isNonFoodMerchant } from "@/lib/food-guard";
+import { formatQuebecFlyerTitle } from "@/lib/flyer-title";
+import { merchantCanonicalKey } from "@/lib/product-matcher";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -37,6 +41,45 @@ interface SplitFlyerViewProps {
   onRemoveFromListByFlyerItemId: (flyerItemId: number) => void;
 }
 
+/** V3.5 (P1-M3) : une épicerie alimentaire QC avec tuiles visuelles (jamais Princess Auto par défaut). */
+function isGroceryVisualFlyer(f: FlyerSummary): boolean {
+  return (
+    f.isMajorQuebecGrocery &&
+    !isNonFoodMerchant(f.merchant) &&
+    f.status !== "preview" &&
+    Boolean(f.path && f.resolutions.length)
+  );
+}
+
+export function pickDefaultLeftFlyer(
+  flyers: FlyerSummary[],
+  favorites: FavoriteMerchant[]
+): FlyerSummary | null {
+  const favKeys = new Set(favorites.map((m) => merchantCanonicalKey(m.merchantName)));
+  return (
+    flyers.find((f) => isGroceryVisualFlyer(f) && favKeys.has(merchantCanonicalKey(f.merchant))) ??
+    flyers.find((f) => isGroceryVisualFlyer(f)) ??
+    flyers.find((f) => !isNonFoodMerchant(f.merchant)) ??
+    flyers[0] ??
+    null
+  );
+}
+
+/** Libellé distinctif d'une circulaire : bannière — titre (dates) [Avant-première]. */
+export function formatFlyerOptionLabel(f: FlyerSummary): string {
+  const fmt = (iso: string) => {
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime())
+      ? ""
+      : d.toLocaleDateString("fr-CA", { day: "numeric", month: "short", timeZone: "America/Toronto" });
+  };
+  const from = fmt(f.validFrom);
+  const to = fmt(f.validTo);
+  const dates = from && to ? ` (${from} – ${to})` : "";
+  const status = f.status === "preview" ? " [Avant-première]" : "";
+  return `${f.merchant} — ${formatQuebecFlyerTitle(f.name)}${dates}${status}`;
+}
+
 function pickDefaultRightFlyer(
   flyers: FlyerSummary[],
   left: FlyerSummary | null,
@@ -44,27 +87,25 @@ function pickDefaultRightFlyer(
 ): FlyerSummary | null {
   const candidates = flyers.filter((f) => f.id !== left?.id);
   if (!candidates.length) return left;
+  const leftKey = left ? merchantCanonicalKey(left.merchant) : "";
 
-  const favIds = new Set(favorites.map((m) => m.merchantId));
-  // Prefer a favorite merchant different from left with visual tiles
+  const favKeys = new Set(favorites.map((m) => merchantCanonicalKey(m.merchantName)));
+  // Prefer a favorite grocery banner different from left with visual tiles
   const favVisual = candidates.find(
     (f) =>
-      favIds.has(f.merchantId) &&
-      f.merchantId !== left?.merchantId &&
-      Boolean(f.path && f.resolutions.length)
+      favKeys.has(merchantCanonicalKey(f.merchant)) &&
+      merchantCanonicalKey(f.merchant) !== leftKey &&
+      isGroceryVisualFlyer(f)
   );
   if (favVisual) return favVisual;
 
   // Prefer a major Quebec grocery banner different from left with visual tiles
   const majorVisual = candidates.find(
-    (f) =>
-      f.isMajorQuebecGrocery &&
-      f.merchantId !== left?.merchantId &&
-      Boolean(f.path && f.resolutions.length)
+    (f) => isGroceryVisualFlyer(f) && merchantCanonicalKey(f.merchant) !== leftKey
   );
   if (majorVisual) return majorVisual;
 
-  return candidates[0];
+  return candidates.find((f) => !isNonFoodMerchant(f.merchant)) ?? candidates[0];
 }
 
 interface SplitPaneProps {
@@ -197,7 +238,7 @@ function SplitFlyerPane({
           >
             {allFlyers.map((f) => (
               <option key={f.id} value={f.id}>
-                {f.merchant} — {f.name}
+                {formatFlyerOptionLabel(f)}
               </option>
             ))}
           </select>
@@ -371,10 +412,12 @@ export function SplitFlyerView({
   onAddToList,
   onRemoveFromListByFlyerItemId,
 }: SplitFlyerViewProps) {
-  const defaultLeft = initialLeftFlyer ?? flyers[0] ?? null;
+  // V3.5 (P1-7) : circulaires identiques dédupliquées ; défaut = épicerie alimentaire (P1-M3)
+  const uniqueFlyers = useMemo(() => dedupeFlyerSummaries(flyers), [flyers]);
+  const defaultLeft = initialLeftFlyer ?? pickDefaultLeftFlyer(uniqueFlyers, favoriteMerchants);
   const [leftFlyer, setLeftFlyer] = useState<FlyerSummary | null>(defaultLeft);
   const [rightFlyer, setRightFlyer] = useState<FlyerSummary | null>(() =>
-    pickDefaultRightFlyer(flyers, defaultLeft, favoriteMerchants)
+    pickDefaultRightFlyer(uniqueFlyers, defaultLeft, favoriteMerchants)
   );
   const [syncZoom, setSyncZoom] = useState(false);
   const [quickCircleMode, setQuickCircleMode] = useState(false);
@@ -492,7 +535,7 @@ export function SplitFlyerView({
         <SplitFlyerPane
           side="left"
           flyer={leftFlyer}
-          allFlyers={flyers}
+          allFlyers={uniqueFlyers}
           postalCode={postalCode}
           quickCircleMode={quickCircleMode}
           visualFilter={visualFilter}
@@ -508,7 +551,7 @@ export function SplitFlyerView({
         <SplitFlyerPane
           side="right"
           flyer={rightFlyer}
-          allFlyers={flyers}
+          allFlyers={uniqueFlyers}
           postalCode={postalCode}
           quickCircleMode={quickCircleMode}
           visualFilter={visualFilter}

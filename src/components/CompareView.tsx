@@ -35,6 +35,7 @@ import {
 } from "@/lib/search-taxonomy";
 import { getMonthlyQcHighlights } from "@/lib/seasonality-qc";
 import { isStrictlyRelevantToQuery, passesFoodGuard } from "@/lib/query-relevance";
+import { merchantCanonicalKey } from "@/lib/product-matcher";
 import {
   COMPARE_SORT_OPTIONS,
   hasMixedPricingBases,
@@ -260,7 +261,7 @@ export function CompareView({
   }, [flyers, favoriteMerchants, rawItems]);
 
   const favoriteMerchantNamesSet = useMemo(
-    () => new Set(favoriteMerchants.map((m) => m.merchantName.toLowerCase())),
+    () => new Set(favoriteMerchants.map((m) => merchantCanonicalKey(m.merchantName))),
     [favoriteMerchants]
   );
 
@@ -271,7 +272,7 @@ export function CompareView({
   }, [storeFilter, customStoreFilters]);
 
   const activePresetSet = useMemo(
-    () => new Set((activePreset?.merchants ?? []).map((m) => m.toLowerCase())),
+    () => new Set((activePreset?.merchants ?? []).map((m) => merchantCanonicalKey(m))),
     [activePreset]
   );
 
@@ -283,9 +284,9 @@ export function CompareView({
       if (strictRelevance && !isStrictlyRelevantToQuery(i, activeQuery)) return false;
 
       if (storeFilter === "__FAVORITES__") {
-        if (!favoriteMerchantNamesSet.has(i.merchant.toLowerCase())) return false;
+        if (!favoriteMerchantNamesSet.has(merchantCanonicalKey(i.merchant))) return false;
       } else if (storeFilter.startsWith("preset:")) {
-        if (activePreset && !activePresetSet.has(i.merchant.toLowerCase())) return false;
+        if (activePreset && !activePresetSet.has(merchantCanonicalKey(i.merchant))) return false;
       } else if (storeFilter !== "Tous") {
         if (i.merchant !== storeFilter) return false;
       }

@@ -630,8 +630,13 @@ export function buildRefinementSteps(
     return map;
   };
 
+  // V3.5 (P1-8) : les questions viande (préparation, os, peau) ne s'affichent QUE si ≥ 60 % des
+  // résultats sont des viandes/volailles (fini « Avec os ou désossée ? » sur une recherche « beurre »).
+  const meatShare = classified.filter((c) => c.isMeatOrPoultry).length / classified.length;
+  const meatQuestionsAllowed = meatShare >= 0.6;
+
   // Step 1: Meat / Poultry preparation type (Viande fraîche vs Charcuterie tranchée vs Pané/surgelé)
-  if (!selections.prepForm) {
+  if (!selections.prepForm && meatQuestionsAllowed) {
     const counts = countBy((c) => (c.prepForm !== "other" ? c.prepForm : null));
     if (counts.size >= 2) {
       const meta: Record<string, { emoji: string; label: string }> = {
@@ -658,7 +663,7 @@ export function buildRefinementSteps(
   }
 
   // Step 2: Bone-in vs Boneless (whenever poultry/meat has both or explicit bone info)
-  if (!selections.boneStyle) {
+  if (!selections.boneStyle && meatQuestionsAllowed) {
     const counts = countBy((c) => (c.boneStyle !== "unknown" ? c.boneStyle : null));
     if (counts.size >= 2 || (counts.size === 1 && currentItems.length > (Array.from(counts.values())[0] ?? 0))) {
       const options: RefinementFacetOption[] = [];
@@ -689,7 +694,7 @@ export function buildRefinementSteps(
   }
 
   // Step 3: Skinless vs Skin-on
-  if (!selections.skinStyle) {
+  if (!selections.skinStyle && meatQuestionsAllowed) {
     const counts = countBy((c) => (c.skinStyle !== "unknown" ? c.skinStyle : null));
     if (counts.size >= 2 || (counts.get("skinless") && counts.get("skinless")! < currentItems.length)) {
       const options: RefinementFacetOption[] = [];

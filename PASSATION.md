@@ -86,6 +86,8 @@ circulaireQC/
     │   ├── barcode-lookup.ts          # ★ V3.5 : normalisation défensive de /api/barcode (offers toujours un tableau)
     │   ├── planner-engine.ts          # ★ V3.5 : moteur pur du Planificateur (filtre intention, dimension $/lb|$/100ml, coût de ligne, libellé d'unité)
     │   ├── deal-score.ts              # ★ V3.5 : note d'aubaine unifiée fiche ↔ grille ↔ Aubaines (computeUnifiedDealScore)
+    │   ├── dedupe.ts                  # ★ V3.5 : dédup articles (bannière canonique+nom+prix+format), circulaires, favoris
+    │   ├── flyer-title.ts             # ★ V3.5 : titres Flipp anglais → français (Weekly Flyer → Circulaire de la semaine…)
     │   ├── flyer-gestures.ts          # ★ NOUVEAU V3.4 : Logique pure pavé tactile MacBook (pincement-seulement zoom, pan 2 doigts, pinch tactile, clamp)
     │   ├── ai-key.ts                  # ★ NOUVEAU V3.4 : Génération/parsing/masquage clé API client+serveur (cqc_<SYNC>_<32hex>)
     │   ├── ai-auth.ts                 # ★ NOUVEAU V3.4 : Authentification serveur timingSafeEqual (Bearer / X-API-Key / ?apiKey) + lecture/écriture
@@ -206,7 +208,7 @@ circulaireQC/
 - [ ] **Plan complet documenté dans [`QA_PLAN_V35.md`](./QA_PLAN_V35.md)** suite au compte rendu QA exhaustif Bureau (Critique `#1`–`#6`, Majeur `#7`–`#18`, Moyen/Mineur `#19`–`#22`) + Mobile (`A1`–`A13`, `B14`–`B25`).
 - [x] **Lot 1 (P0)** ✅ : Crash scanneur « Nutella 725g » (`BarcodeScannerModal.tsx` + `/api/barcode/[code]` + `ErrorBoundary.tsx` + `error.tsx` / `global-error.tsx`), bug `$/lb` vs `/kg` facteur `2,2×` (`pricing.ts`), tri comparateur multi-unités + tri note `/10` (`compare-sort.ts`), garde non alimentaire (`food-guard.ts`) & intention de recherche (`query-relevance.ts`).
 - [x] **Lot 2 (P0)** ✅ : Fiabilité Planificateur (`planner-engine.ts` : intention souple, dimension `$/lb`/`$/100 ml`, enrichissement top 5, unités explicites, `Économie : +X $`, aperçu avant envoi) & note unifiée (`deal-score.ts` dans `analytics.ts`, Podium trié par note `/10`, Duel sur aubaines qualifiées).
-- [ ] **Lot 3 (P1)** : Déduplication (Maxi, Shoppers/Pharmaprix, double Costco Favoris, `SplitFlyerView`), refonte rayons `classifyAisle` (dont `œ → oe` pour `Œufs`, non-food prioritaire, suppression « Avec os » sur beurre), prix unitaires multipacks bière & exclusion `$/100ml` non-food.
+- [x] **Lot 3 (P1)** ✅ : Déduplication (`dedupe.ts` : recherche canonique, grille, `SplitFlyerView`, favoris), refonte `classifyAisle` (priorités + `œ → oe`), « Avec os ? » seulement ≥ 60 % viandes, multipacks bière & zéro `$/100ml` non-food.
 - [ ] **Lot 4 (P1)** : Articles sans prix (« Voir circulaire »), cohérence compteurs/signe économies (`+4,02 $` vert)/Budget multi-listes, bascule Halal ON/OFF + reset + alertes pertinentes + fallback vignettes.
 - [ ] **Lot 5 (P1)** : Lecteur circulaire responsive bureau (`ResizeObserver`) + préchargement P+1 + recherche mobile (`A1`), Imbattable non autoréférentiel, StatCan fenêtre/cycle honnête/Ritz vs Triscuit, navigation mobile `Favoris` + renommage `Panier → Tournée`, `TopDealsStrip` & `SplitFlyerView` alimentaires, gestionnaire listes de magasins dans `FavoritesView`.
 - [ ] **Lot 6 (P1/P2)** : Espace insécable `\u00A0$` (`formatCAD`), traduction titres Flipp anglais, collures JSX, confirmations destructrices, statut synchro honnête sur profil neuf, `aria-label` & renommage « Expert (Escalier) ».
@@ -246,6 +248,9 @@ circulaireQC/
 22. **Prix au poids (V3.5)** : `parseNormalizedUnit` arbitre `/lb` vs `/kg` PAR LA VALEUR quand le texte contient l'équivalent légal (`6,28 $/kg` ≈ `2,85 × 2,2046`) et traite un jeton `lb`/`lbs` isolé (non précédé d'un nombre) comme un prix à la livre. « 2 lb » précédé d'un nombre reste un poids. Garder le test d'invariant `perLb / per100g ≈ 4,5359`.
 24. **Note d'aubaine (V3.5)** : ne jamais réintroduire une formule de score parallèle dans `analytics.ts` — toujours partir de `estimateQuickDealScore10` via `computeUnifiedDealScore()` (`deal-score.ts`). Le Podium et le Top sont triés par `quickScore10` (note AFFICHÉE) en clé primaire.
 25. **Planificateur (V3.5)** : filtrer avec `filterPlannerOffers()` (garde + intention souple) et trier avec `sortPlannerOffers()` ; les intentions acceptent `requires` / `excludes` (ex. lait ≠ « lait de beurre », cheddar requis). Les descriptions Flipp peuvent contenir de vraies coquilles (« Beurre Compliments 545 g » chez Bonichoix) : ce n'est pas un bug de parsing.
+26. **Bannières canoniques (V3.5)** : `searchFlyerItems` renvoie désormais `merchant = canonicalizeQuebecMerchant(...)` (« Pharmaprix », « Club Entrepôt »). Toute comparaison de favoris / listes de magasins doit passer par `merchantCanonicalKey()` et non par `merchantId` ou `toLowerCase()`.
+27. **Rayons (V3.5)** : l'ordre de `classifyAisle` est volontaire (non-food → glacé → surgelés → beurre → garde-manger → boissons → laitiers → boulangerie → viandes → fruits & légumes). Ne jamais tester les fruits & légumes en premier ; « the » seul n'est PAS du thé (titres bilingues « … | THE BEST »).
+28. **Unités non alimentaires (V3.5)** : `NON_FOOD_UNIT_GUARD` (dans `pricing.ts`) court-circuite `parseNormalizedUnit` vers `parseCountUnit` ; ajouter ici tout nouvel article non alimentaire qui affiche un faux `$/100 ml`.
 23. **Tri comparateur (V3.5)** : ne jamais trier sur `a.price - b.price` brut ni sur `per100g ?? per100ml ?? perUnit` mélangés — toujours passer par `sortCompareItems()` (`compare-sort.ts`).
 20. **Pièges découverts par l'audit QA du 30 nov. 2026 (à corriger en V3.5 — voir `QA_PLAN_V35.md`)** :
     - `pricing.ts` (`parseNormalizedUnit`) : Flipp envoie `postPriceText = "LB"` sans `/`, ce qui faisait rater la branche `/lb` et tomber sur `/kg` dans `description` (erreur facteur `2,20462×`).
@@ -313,4 +318,9 @@ circulaireQC/
 - `src/lib/planner-engine.ts` (nouveau), `src/app/api/planner/route.ts` (filtre intention + enrichissement top 5 + dimension + `unitNote`/`bestLineCost`/`loyaltySavingsApplied`), `src/components/PlannerView.tsx` (`Économie : +X $`, bandeau avant-premières, aperçu à cocher avant envoi, transparence fidélité), `src/lib/types.ts`.
 - `src/lib/deal-score.ts` (nouveau) + `analytics.ts` (score unifié), `promos-engine.ts` (tri `quickScore10` primaire, moyenne Duel sur aubaines qualifiées), `PromosView.tsx` (textes honnêtes), `query-relevance.ts` (`detectQueryIntentLoose`, `requires`/`excludes`, intention cheddar), `product-matcher.ts` (burgers pluriels, lait frappé/aromatisé, crémier à café).
 - Tests `v35-lot2.test.ts` → 121/121, lint 0/0, build OK, rejeu live Pack Classique validé.
+
+### 2026-11-30 — Claude (Session 14 — V3.5 Lot 3 : Déduplication, rayons & multipacks)
+- `src/lib/dedupe.ts`, `src/lib/flyer-title.ts` (nouveaux) ; `flipp.ts` (bannières canoniques + dédup), `FlyerViewer.tsx` (grille dédupliquée + tris `compare-sort`), `SplitFlyerView.tsx` (libellés datés, dédup, défaut épicerie alimentaire), `AppShell.tsx` + `FavoritesView.tsx` (favoris canoniques), `CompareView.tsx` (clés canoniques).
+- `pricing.ts` : `classifyAisle` réécrit, multipacks, `NON_FOOD_UNIT_GUARD`, `guardBeveragePlausibility`, plages de poids `isEstimated`. `search-taxonomy.ts` : garde 60 % viandes. `product-matcher.ts` / `query-relevance.ts` : coupes de poulet anglaises, intention suffisante en mode strict.
+- Tests `v35-lot3.test.ts` → 149/149, lint 0/0, build OK ; vérif live « beurre » (Revlon, savon karité, St. Ives, guitare Les Paul retirés), « poulet » (Subway, aliments Home Hardware, plumeur retirés), « bière » (0 prix > 15 $/100 ml).
 

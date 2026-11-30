@@ -67,7 +67,7 @@ const QUERY_INTENTS: QueryIntent[] = [
     families: CHICKEN_FAMILIES,
     allowOther: (t, id) =>
       id.aisle === "Viandes & poissons" &&
-      /\bpoulets?\b/.test(t) &&
+      /\b(poulets?|chicken)\b/.test(t) &&
       !/\b(soupe|bouillon|sandwich|sous-marin|sauce|assaisonnement|plumeur|pizza|repas)\b/.test(t),
   },
   { id: "chicken_breast", test: /^poitrines? de poulet$/, families: ["chicken_breast_raw", "chicken_breaded_frozen", "chicken_deli"] },
@@ -176,6 +176,7 @@ export function matchesQueryIntent(
  */
 export function isStrictlyRelevantToQuery(item: RelevanceItem, query: string): boolean {
   if (!passesFoodGuard(item, query)) return false;
-  if (!matchesQueryTokens(item as FlyerItem, query)) return false;
-  return matchesQueryIntent(item, query);
+  // Requête à intention connue : la famille suffit (titres Flipp anglais « Fresh chicken drumstick »).
+  if (detectQueryIntent(query)) return matchesQueryIntent(item, query);
+  return matchesQueryTokens(item as FlyerItem, query);
 }

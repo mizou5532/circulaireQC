@@ -1,5 +1,7 @@
 "use client";
 
+import { dedupeFavoriteMerchants } from "@/lib/dedupe";
+import { merchantCanonicalKey } from "@/lib/product-matcher";
 import { useEffect, useMemo, useState } from "react";
 import {
   ArrowRight,
@@ -135,13 +137,14 @@ export function FavoritesView({
 
   // Suggest other popular Quebec banners the user hasn't favorited yet
   const suggestedBanners = useMemo(() => {
-    const favIds = new Set(favoriteMerchants.map((m) => m.merchantId));
-    const seen = new Set<number>();
+    const favKeys = new Set(favoriteMerchants.map((m) => merchantCanonicalKey(m.merchantName)));
+    const seen = new Set<string>();
     const list: FlyerSummary[] = [];
     for (const f of flyers) {
       if (!f.isMajorQuebecGrocery) continue;
-      if (favIds.has(f.merchantId) || seen.has(f.merchantId)) continue;
-      seen.add(f.merchantId);
+      const key = merchantCanonicalKey(f.merchant);
+      if (favKeys.has(key) || seen.has(key)) continue;
+      seen.add(key);
       list.push(f);
       if (list.length >= 6) break;
     }
@@ -217,8 +220,12 @@ export function FavoritesView({
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {favoriteMerchants.map((fav) => {
-                const matchingFlyers = flyers.filter((f) => f.merchantId === fav.merchantId);
+              {dedupeFavoriteMerchants(favoriteMerchants).map((fav) => {
+                // V3.5 (P1-7) : résolution par bannière canonique (Costco Flipp vs 990000001)
+                const favKey = merchantCanonicalKey(fav.merchantName);
+                const matchingFlyers = flyers.filter(
+                  (f) => f.merchantId === fav.merchantId || merchantCanonicalKey(f.merchant) === favKey
+                );
                 const primaryFlyer = matchingFlyers[0];
                 const hasPreview = matchingFlyers.some((f) => f.status === "preview");
                 const theme = getBannerTheme(fav.merchantName);

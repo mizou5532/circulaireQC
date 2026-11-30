@@ -45,6 +45,7 @@ import type {
   ShoppingListCollection,
   ShoppingListItem,
   UserProfileState,
+  FavoriteMerchant,
 } from "@/lib/types";
 import {
   buildNavUrlSearch,
@@ -53,6 +54,8 @@ import {
 } from "@/lib/url-nav";
 import { BarcodeScannerModal } from "./BarcodeScannerModal";
 import { ErrorBoundary } from "./ErrorBoundary";
+import { dedupeFavoriteMerchants } from "@/lib/dedupe";
+import { merchantCanonicalKey } from "@/lib/product-matcher";
 import { BudgetView } from "./BudgetView";
 import { CompareView } from "./CompareView";
 import { FavoritesView } from "./FavoritesView";
@@ -149,7 +152,8 @@ function mergeProfileDefaults(raw: Partial<UserProfileState>): UserProfileState 
     appearance: normalizeAppearance(raw.appearance),
     aiAccess: raw.aiAccess,
     customStoreFilters: raw.customStoreFilters ?? [],
-    favoriteMerchants: raw.favoriteMerchants ?? [],
+    // V3.5 (P1-7) : 1 seule entrée par bannière canonique (fini le double Costco)
+    favoriteMerchants: dedupeFavoriteMerchants(raw.favoriteMerchants ?? []),
     favoriteProducts: raw.favoriteProducts ?? [],
     shoppingLists: lists,
     activeListId: active.id,
@@ -863,11 +867,15 @@ export function AppShell() {
   const handleToggleFavoriteMerchant = useCallback(
     (flyer: FlyerSummary) => {
       updateProfile((prev) => {
-        const exists = prev.favoriteMerchants.some((m) => m.merchantId === flyer.merchantId);
+        // V3.5 (P1-7) : correspondance par bannière canonique (Costco Flipp vs 990000001, Shoppers/Pharmaprix)
+        const key = merchantCanonicalKey(flyer.merchant);
+        const sameBanner = (m: FavoriteMerchant) =>
+          m.merchantId === flyer.merchantId || merchantCanonicalKey(m.merchantName) === key;
+        const exists = prev.favoriteMerchants.some(sameBanner);
         return {
           ...prev,
           favoriteMerchants: exists
-            ? prev.favoriteMerchants.filter((m) => m.merchantId !== flyer.merchantId)
+            ? prev.favoriteMerchants.filter((m) => !sameBanner(m))
             : [
                 ...prev.favoriteMerchants,
                 {
@@ -1472,7 +1480,10 @@ export function AppShell() {
                   flyer={effectiveSelectedFlyer}
                   postalCode={profile.postalCode}
                   isFavoriteMerchant={profile.favoriteMerchants.some(
-                    (m) => m.merchantId === effectiveSelectedFlyer.merchantId
+                    (m) =>
+                      m.merchantId === effectiveSelectedFlyer.merchantId ||
+                      merchantCanonicalKey(m.merchantName) ===
+                        merchantCanonicalKey(effectiveSelectedFlyer.merchant)
                   )}
                   isInList={isInList}
                   defaultViewMode={appearance.defaultFlyerView}

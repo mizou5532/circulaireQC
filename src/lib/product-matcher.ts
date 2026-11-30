@@ -449,11 +449,11 @@ export function classifyProductIdentity(input: ProductMatchInput): ProductIdenti
       family = "chicken_wings";
     } else if (attrs.prepForm === "breaded_frozen") {
       family = "chicken_breaded_frozen";
-    } else if (/\b(poitrine|poitrines|escalope|escalopes|filet|filets|laniere|lanieres)\b/.test(full)) {
+    } else if (/\b(poitrine|poitrines|escalope|escalopes|filet|filets|laniere|lanieres|breasts?)\b/.test(full)) {
       family = "chicken_breast_raw";
-    } else if (/\b(cuisse|cuisses|pilon|pilons|hauts? de cuisse)\b/.test(full)) {
+    } else if (/\b(cuisse|cuisses|pilon|pilons|hauts? de cuisse|drumsticks?|thighs?|legs?)\b/.test(full)) {
       family = "chicken_dark_raw";
-    } else if (/\b(entier|entiere|entiers)\b/.test(full)) {
+    } else if (/\b(entier|entiere|entiers|whole)\b/.test(full)) {
       family = "chicken_whole_raw";
     }
   }

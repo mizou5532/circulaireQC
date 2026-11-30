@@ -112,6 +112,12 @@ export function parseNormalizedUnit(
     .replace(/\u00a0/g, " ")
     .toLowerCase();
 
+  // V3.5 (P1-9) : jamais de $/100 g ni de $/100 ml sur le non-alimentaire (friteuse « 3,5 L »,
+  // poêle, papier hygiénique, gobelets, cosmétiques) — seulement un prix à l'unité s'il est comptable.
+  if (NON_FOOD_UNIT_GUARD.test(normalizeSearchText(text))) {
+    return parseCountUnit(price, text);
+  }
+
   // V3.5 (P0-4) — Arbitrage /lb vs /kg par la VALEUR quand le texte contient l'équivalent légal
   // québécois (« 2,85 $ LB — 6,28 $/kg ») : si le montant /kg ≈ prix × 2,2046, le prix est à la livre.
   const amountPer = (unitRe: string): number[] =>
@@ -186,13 +192,20 @@ export function parseNormalizedUnit(
     };
   }
 
-  // Multipack weight/volume: e.g. "6 x 100 g", "12 x 355 ml", "4x125g"
-  const multiMass = text.match(/(\d+)\s*[x×]\s*(\d+(?:[.,]\d+)?)\s*(kg|g|ml|l|lb|oz)\b/);
+  // Multipack weight/volume: "6 x 100 g", "12 x 355 ml", "4x125g", "24/355 ml", "24 canettes de 355 ml",
+  // "12 bout. 341 ml", "caisse de 24 (355 ml)" — V3.5 (P1-9) : la caisse de bière n'est plus divisée par 355 ml !
+  const multiMass =
+    text.match(
+      /\b(\d{1,3})\s*(?:x|×|\/|canettes?|cannettes?|cans?|bouteilles?|bout\.?|btl\.?|bottles?|pk|pack|paquets?|emballages?|sachets?|boites?|boîtes?|contenants?|pots?|un\.?)\s*(?:de\s*|of\s*|x\s*|×\s*)?\(?\s*(\d+(?:[.,]\d+)?)\s*(kg|g|ml|l|oz)\b/
+    ) ??
+    text.match(/\b(?:caisse|paquet|emballage|boite|boîte)\s*de\s*(\d{1,3})\b[^\d]{0,24}?(\d+(?:[.,]\d+)?)\s*(ml|l|g|kg|oz)\b/);
   if (multiMass) {
     const mult = Number.parseInt(multiMass[1], 10);
     const val = Number.parseFloat(multiMass[2].replace(",", "."));
     const unit = multiMass[3];
-    return buildFromAmount(price, mult * val, unit);
+    if (mult >= 2 && mult <= 120 && val > 0) {
+      return guardBeveragePlausibility(buildFromAmount(price, mult * val, unit), text);
+    }
   }
 
   // Range weight/volume: e.g. "400 à 454 g" or "400-454g" -> take upper/typical value
@@ -201,7 +214,9 @@ export function parseNormalizedUnit(
     const v1 = Number.parseFloat(rangeMass[1].replace(",", "."));
     const v2 = Number.parseFloat(rangeMass[2].replace(",", "."));
     const unit = rangeMass[3];
-    return buildFromAmount(price, (v1 + v2) / 2, unit);
+    // V3.5 (P1-15) : point milieu d'une plage (« 162–212 g » → ~187 g) = TOUJOURS une estimation (« ~ »)
+    const ranged = buildFromAmount(price, (v1 + v2) / 2, unit);
+    return ranged ? { ...ranged, isEstimated: true } : null;
   }
 
   // Standard weight/volume: e.g. "454 g", "1,5 kg", "2 l", "750 ml", "2 lb"
@@ -210,13 +225,33 @@ export function parseNormalizedUnit(
     const val = Number.parseFloat(singleMass[1].replace(",", "."));
     const unit = singleMass[2].startsWith("livre") ? "lb" : singleMass[2];
     if (val > 0) {
-      return buildFromAmount(price, val, unit);
+      return guardBeveragePlausibility(buildFromAmount(price, val, unit), text);
     }
   }
 
-  // Unit counts: e.g. "12 rouleaux", "18 un.", "24 canettes", "6 muffins"
+  return parseCountUnit(price, text);
+}
+
+/** Mots non alimentaires pour lesquels un $/100 g ou $/100 ml n'a aucun sens. */
+const NON_FOOD_UNIT_GUARD =
+  /\b(friteuses?|poeles? (?:a frire|antiadhesives?|en fonte)|chaudrons?|casseroles? (?:en|antiadhesive)|mijoteuses?|bouilloires?|cafetieres?|grille[\s-]?pain|melangeurs?|robots? culinaires?|aspirateurs?|papier hygienique|essuie[\s-]?tout|mouchoirs?|gobelets?|assiettes?|sacs? a (?:ordures|dechets|sandwich)|contenants? (?:alimentaires|hermetiques)|papier aluminium|pellicule plastique|revlon|rimmel|maybelline|l'?oreal|nivea|aveeno|lotions?|shampo?o?ings?|revitalisant|gel douche|savons?|dentifrice|deodorants?|maquillage|cosmetiques?|levres|vernis|parfums? (?:pour|eau de)|eau de (?:toilette|cologne|parfum)|bougies?|guitares?|jouets?|lego)\b/;
+
+/** Une bière/boisson à plus de 15 $/100 ml = volume de caisse manquant : on refuse le prix unitaire. */
+function guardBeveragePlausibility(
+  info: NormalizedUnitInfo | null,
+  text: string
+): NormalizedUnitInfo | null {
+  if (!info || info.per100ml === null) return info;
+  if (info.per100ml > 15 && /\b(bieres?|beer|canettes?|cans?|bouteilles?|boissons?|biere|cidre|seltzer|vins?)\b/.test(normalizeSearchText(text))) {
+    return null;
+  }
+  return info;
+}
+
+function parseCountUnit(price: number, text: string): NormalizedUnitInfo | null {
+  // Unit counts: e.g. "12 rouleaux", "18 un.", "24 canettes", "6 muffins", "50 gobelets"
   const countMatch = text.match(
-    /\b(\d+)\s*(?:un\.?|unités?|roul\.?|rouleaux|sachets?|tranches?|canettes?|bouteilles?|capsules?|dosettes?|œufs?|oeufs?|barres?|emballages?|pk|pack)\b/
+    /\b(\d+)\s*(?:un\.?|unités?|roul\.?|rouleaux|sachets?|tranches?|canettes?|bouteilles?|capsules?|dosettes?|œufs?|oeufs?|barres?|emballages?|pk|pack|gobelets?|assiettes?|feuilles|mouchoirs|couches|lingettes|sacs|serviettes|brosses|piles)\b/
   );
   if (countMatch) {
     const count = Number.parseInt(countMatch[1], 10);
@@ -407,68 +442,53 @@ export function extractSearchQueryFromName(name: string): string {
   return cleaned.split(" ").filter((w) => w.length >= 2).slice(0, 3).join(" ") || name.slice(0, 24);
 }
 
-export function classifyAisle(name: string, description?: string | null): GroceryAisle {
-  const t = `${name} ${description ?? ""}`
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "");
+/**
+ * V3.5 (P1-8) — Rayons par ordre de priorité rigoureux (normalisation `œ → oe` incluse) :
+ * 1. Non-alimentaire / Maison & pharmacie  2. Surgelés explicites  3. Garde-manger (sauces, condiments,
+ * barres, croustilles)  4. Boissons  5. Produits laitiers & œufs  6. Boulangerie  7. Viandes & poissons
+ * 8. Fruits & légumes frais (en dernier : « ail », « tomates », « pommes », « orange » apparaissent
+ * dans des pizzas, ketchups, beurres, sauces et… chaussettes orange !).
+ */
+const AISLE_NON_FOOD =
+  /\b(papier (?:hygienique|essuie|mouchoir)|essuie[\s-]?tout|mouchoirs?|detergents?|lessive|assouplissant|javellisant|savons?|shampo?o?ings?|revitalisant|dentifrice|brosses? a dents|couches?|lingettes|nettoyants?|tide|cascade|charmin|cashmere|royale|vitamines?|tylenol|advil|medicaments?|pharmacie|deodorants?|antisudorifique|eau de javel|eau de toilette|eau de cologne|creme hydratante|lotions?|beaute|maquillage|cosmetiques?|levres|rouge a levres|vernis|buckley|rasoirs?|serviettes? (?:hygieniques|sanitaires)|tampons|piles|ampoules?|sacs? a (?:ordures|dechets)|papier aluminium|pellicule plastique|gobelets?|assiettes? (?:en papier|jetables?)|ustensiles|chaussettes|pyjamas?|t-shirts?|chandails?|manteaux?|tuques?|bottes|lego|duplo|play[\s-]?doh|pate a modeler|jouets?|poupees?|peluches?|casse[\s-]?tetes?|moulins? a (?:cafe|epices|poivre)|cafetieres?|machines? a (?:cafe|espresso)|friteuses?|poeles? (?:a frire|antiadhesives?)|chaudrons?|mijoteuses?|grille[\s-]?pain|bouilloires?|melangeurs?|litiere|nourriture pour (?:chats?|chiens?)|bougies?|guitares?|outils?|perceuses?|chaines? zinguees?)\b/;
+const AISLE_FROZEN =
+  /\b(surgelee?s?|congelee?s?|creme glacee|creme glacees|sorbets?|cornets? glaces?|batonnets? glaces?|frites|pizza|pizzas|pepites|nuggets|legumes surgeles|gaufres surgelees|pogos?|repas surgeles)\b/;
+const AISLE_ICED_DRINK = /\b(cafe glace|the glace|boissons? glacees?|cafe froid|latte glace)\b/;
+const AISLE_PANTRY =
+  /\b(ketchup|moutarde|mayonnaise|relish|vinaigrettes?|vinaigre|sauces?|soupes?|bouillons?|pates alimentaires|pates|spaghettis?|macaronis?|riz|farine|sucre|huiles?|cereales?|gruau|avoine|confitures?|beurre d'?arachides?|tartinades?|nutella|miel|sirops?|croustilles?|chips|craquelins?|biscuits?|barres? (?:granola|tendres|de cereales|proteinees?)|granola|chocolats?|bonbons?|noix|amandes|arachides|haricots?|conserves?|en conserve|epices?|assaisonnements?|ramen|nouilles|salsa|olives|cornichons|thon en conserve|mais souffle|popcorn|pouding|jell-?o|melange a gateau)\b/;
+const AISLE_DRINKS =
+  /\b(jus|eau|eaux|cola|pepsi|coca|boissons?|cafe|cafes|the (?:vert|noir|glace|chai|earl grey|orange pekoe|en sachets)|thes|tisanes?|red rose|lipton|salada|tetley|bieres?|vins?|limonade|kombucha|soda|gatorade|energisante?s?|lait d'amande|lait d'avoine|boisson vegetale|oasis|tropicana|red bull|capsules? de cafe|k-cup)\b/;
+const AISLE_DAIRY =
+  /\b(lait|beurres?|fromages?|yogourts?|yaourts?|cremes?|oeufs?|margarine|cheddar|mozzarella|brie|parmesan|kefir|cottage|ricotta|bocconcini|creme sure|babeurre)\b/;
+const AISLE_BAKERY =
+  /\b(pains?|bagels?|croissants?|muffins?|tortillas?|pitas?|baguettes?|brioches?|gateaux?|tartes?|patisseries?|boulangerie|beignes?|chocolatines?|naans?)\b/;
+const AISLE_MEAT =
+  /\b(poulets?|boeuf|porc|steaks?|biftecks?|hachee?s?|bacon|saucisses?|jambons?|dindes?|dindons?|agneaux?|veau|saumons?|truites?|crevettes?|poissons?|thon|morue|tilapia|aiglefin|viandes?|cotelettes?|rotis?|filets?|escalopes?|charcuteries?|pepperoni|salami|pilons?|cuisses?|ailes?|poitrines?|bavettes?|surlonge|contre-filet|cubes? a ragout|merguez|homard|petoncles)\b/;
+const AISLE_PRODUCE =
+  /\b(pommes?|bananes?|fraises?|bleuets?|framboises?|mures?|raisins?|oranges?|clementines?|mandarines?|citrons?|limes?|avocats?|tomates?|laitues?|salades?|carottes?|brocolis?|choux?|chou-fleur|concombres?|mini-concombres?|poivrons?|oignons?|ail|patates?|pommes? de terre|champignons?|celeris?|epinards?|melons?|cantaloups?|ananas|mangues?|poires?|peches?|nectarines?|courges?|courgettes?|zucchinis?|legumes?|fruits?|kiwis?|cerises?|asperges|haricots verts|raspberries|blackberries|strawberries|blueberries)\b/;
 
+export function classifyAisle(name: string, description?: string | null): GroceryAisle {
+  const t = normalizeSearchText(`${name} ${description ?? ""}`);
+  if (!t) return "Autres";
+
+  if (AISLE_NON_FOOD.test(t)) return "Pharmacie & maison";
+  if (AISLE_ICED_DRINK.test(t)) return "Boissons";
+  if (AISLE_FROZEN.test(t) && !/\b(jus|cafe|the)\b/.test(t)) return "Surgelés";
+  // Beurre (y compris beurre à l'ail) avant le garde-manger, sauf beurre d'arachide / biscuits au beurre…
   if (
-    /\b(pommes?|bananes?|fraises?|bleuets?|framboises?|mures?|raisins?|oranges?|clementines?|citrons?|limes?|avocats?|tomates?|laitues?|salades?|carottes?|brocolis?|choux?|concombres?|poivrons?|oignons?|ail|patates?|pommes? de terre|champignons?|celeris?|epinards?|melons?|ananas|mangues?|poires?|peches?|courges?|zucchinis?|legumes?|fruits?|raspberries|blackberries|strawberries|blueberries)\b/.test(
-      t
-    )
-  ) {
-    return "Fruits & légumes";
-  }
-  if (
-    /\b(poulets?|boeuf|porc|steaks?|biftecks?|hachee?s?|bacon|saucisses?|jambons?|dindes?|agneaux?|veau|saumons?|truites?|crevettes?|poissons?|thon|morue|tilapia|viandes?|cotelettes?|rotis?|filets?|escalopes?|charcuteries?|pepperoni|pilons?|cuisses?|ailes?|poitrines?)\b/.test(
-      t
-    )
-  ) {
-    return "Viandes & poissons";
-  }
-  if (
-    /\b(lait|beurre|fromages?|yogourts?|cremes?|oeufs?|margarine|cheddar|mozzarella|brie|parmesan|kefir|cottage|ricotta)\b/.test(
-      t
-    )
+    /\bbeurres?\b/.test(t) &&
+    !/\bbeurres? d'?(arachides?|amandes?|noix|cajou)\b/.test(t) &&
+    !/\b(biscuits?|croissants?|craquelins?|sables?|popcorn|mais souffle|poulet au beurre|butter chicken)\b/.test(t)
   ) {
     return "Produits laitiers & œufs";
   }
-  if (
-    /\b(pain|bagel|croissant|muffin|tortilla|pita|baguette|brioche|gateau|tarte|biscuit|patisserie|boulangerie)\b/.test(
-      t
-    )
-  ) {
-    return "Boulangerie";
-  }
-  if (
-    /\b(surgele|congele|glace|creme glacee|pizza|frites|nuggets|pepite|sorbet|legumes surgeles)\b/.test(
-      t
-    )
-  ) {
-    return "Surgelés";
-  }
-  if (
-    /\b(jus|eau|cola|pepsi|coca|boisson|cafe|the|tisane|biere|vin|limonade|kombucha|soda|gatorade|energisan|lait d'amande|lait d'avoine)\b/.test(
-      t
-    )
-  ) {
-    return "Boissons";
-  }
-  if (
-    /\b(papier|essuie|detergent|savon|shampooing|dentifrice|brosse|couche|mouchoir|nettoyant|lessive|tide|cascade|charmin|royale|scott|vitamine|tylenol|advil|medicament|pharmacie|deodorant|creme hydratante|beaute|maquillage|buckley)\b/.test(
-      t
-    )
-  ) {
-    return "Pharmacie & maison";
-  }
-  if (
-    /\b(pate|spaghetti|riz|farine|sucre|huile|sauce|soupe|cereale|avoine|confiture|beurre d'arachide|miel|sirop|croustille|chips|craquelin|chocolat|bonbon|noix|haricot|conserve|mayonnaise|ketchup|moutarde|vinaigre|epice|bouillon|ramen)\b/.test(
-      t
-    )
-  ) {
-    return "Garde-manger";
-  }
+  if (/\bcremes? (?:a cafe|sure|a fouetter|champetre|a cuisson|\d+ ?%)/.test(t)) return "Produits laitiers & œufs";
+  if (AISLE_PANTRY.test(t)) return "Garde-manger";
+  if (AISLE_DRINKS.test(t) && !/\bau jus\b/.test(t)) return "Boissons";
+  if (AISLE_DAIRY.test(t)) return "Produits laitiers & œufs";
+  if (AISLE_BAKERY.test(t)) return "Boulangerie";
+  if (AISLE_MEAT.test(t)) return "Viandes & poissons";
+  if (AISLE_PRODUCE.test(t)) return "Fruits & légumes";
   return "Autres";
 }
 

@@ -1,5 +1,7 @@
 "use client";
 
+import { dedupeFlyerItems } from "@/lib/dedupe";
+import { comparablePriceForSort, unitSortKey } from "@/lib/compare-sort";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -428,23 +430,30 @@ export function FlyerViewer({
       return true;
     });
 
-    return [...list].sort((a, b) => {
+    // V3.5 (P1-7) : doublons stricts (même nom + même prix + même format) masqués dans la grille ;
+    // les zones cliquables du circulaire visuel restent toutes présentes.
+    return dedupeFlyerItems(list).sort((a, b) => {
       if (sortBy === "score") {
         return (itemScores.get(b.id) ?? 0) - (itemScores.get(a.id) ?? 0);
       }
       if (sortBy === "price_asc") {
-        if (a.price === null && b.price === null) return 0;
-        if (a.price === null) return 1;
-        if (b.price === null) return -1;
-        return a.price - b.price;
+        const pa = comparablePriceForSort(a);
+        const pb = comparablePriceForSort(b);
+        if (pa === null && pb === null) return 0;
+        if (pa === null) return 1;
+        if (pb === null) return -1;
+        return pa - pb;
       }
       if (sortBy === "discount") {
         return (b.discountPercent ?? 0) - (a.discountPercent ?? 0);
       }
       if (sortBy === "unit") {
-        const ua = a.unitInfo?.per100g ?? a.unitInfo?.per100ml ?? a.unitInfo?.perUnit ?? 9999;
-        const ub = b.unitInfo?.per100g ?? b.unitInfo?.per100ml ?? b.unitInfo?.perUnit ?? 9999;
-        return ua - ub;
+        // V3.5 (P0-2) : jamais de $/100g, $/100ml et $/unité mélangés sur la même échelle
+        const ua = unitSortKey(a.unitInfo);
+        const ub = unitSortKey(b.unitInfo);
+        if (ua.rank !== ub.rank) return ua.rank - ub.rank;
+        if (ua.value !== ub.value) return ua.value - ub.value;
+        return (a.pageNumber ?? 1) - (b.pageNumber ?? 1);
       }
       return (a.pageNumber ?? 1) - (b.pageNumber ?? 1);
     });
