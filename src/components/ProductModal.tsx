@@ -88,6 +88,9 @@ export function ProductModal({
     percentOff: number | null;
     originalPrice: number | null;
     unitInfo: FlyerItem["unitInfo"];
+    dietaryTags?: FlyerItem["dietaryTags"];
+    loyaltyInfo?: FlyerItem["loyaltyInfo"];
+    shrinkflation?: FlyerItem["shrinkflation"];
   } | null>(null);
   const [targetPriceInput, setTargetPriceInput] = useState<string>(
     item?.price ? (item.price * 0.9).toFixed(2) : ""
@@ -116,6 +119,9 @@ export function ProductModal({
               percentOff: number | null;
               originalPrice: number | null;
               unitInfo: FlyerItem["unitInfo"];
+              dietaryTags?: FlyerItem["dietaryTags"];
+              loyaltyInfo?: FlyerItem["loyaltyInfo"];
+              shrinkflation?: FlyerItem["shrinkflation"];
             };
           } | null
         ) => {
@@ -244,6 +250,20 @@ export function ProductModal({
                   <span className="rounded-md bg-[#EFEAE0] px-2 py-0.5 text-xs font-medium text-[#535C57]">
                     {item.aisle}
                   </span>
+                  {Array.from(
+                    new Set([...(item.dietaryTags ?? []), ...(enriched?.dietaryTags ?? [])])
+                  ).includes("halal") && (
+                    <span className="rounded-md bg-[#114B3C] px-2 py-0.5 text-xs font-extrabold text-white">
+                      Halal
+                    </span>
+                  )}
+                  {Array.from(
+                    new Set([...(item.dietaryTags ?? []), ...(enriched?.dietaryTags ?? [])])
+                  ).includes("quebec") && (
+                    <span className="rounded-md bg-[#E6F2EE] px-2 py-0.5 text-xs font-bold text-[#114B3C]">
+                      Aliments du Québec
+                    </span>
+                  )}
                   {(enriched?.percentOff ?? item.discountPercent) &&
                     (enriched?.percentOff ?? item.discountPercent ?? 0) >= 10 && (
                       <span className="rounded-md bg-[#FCECE7] px-2 py-0.5 text-xs font-bold text-[#D94E28]">
@@ -271,7 +291,8 @@ export function ProductModal({
                   enriched?.disclaimerText) && (
                   <p className="mt-1 text-sm text-[#535C57]">
                     {[
-                      enriched?.brand && !item.name.toLowerCase().includes(enriched.brand.toLowerCase())
+                      enriched?.brand &&
+                      !item.name.toLowerCase().includes(enriched.brand.toLowerCase())
                         ? enriched.brand
                         : null,
                       enriched?.description || item.description,
@@ -281,6 +302,26 @@ export function ProductModal({
                       .filter(Boolean)
                       .join(" · ")}
                   </p>
+                )}
+
+                {(enriched?.loyaltyInfo ?? item.loyaltyInfo) && (
+                  <div className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-[#F3FAF7] border border-[#B6DDD0] px-2.5 py-1 text-xs font-bold text-[#114B3C]">
+                    {(enriched?.loyaltyInfo ?? item.loyaltyInfo)?.programLabel} :{" "}
+                    {(enriched?.loyaltyInfo ?? item.loyaltyInfo)?.points.toLocaleString("fr-CA")} pts
+                    (-{formatCAD((enriched?.loyaltyInfo ?? item.loyaltyInfo)?.dollarValue)}) → Prix net{" "}
+                    <span className="font-mono">
+                      {formatCAD((enriched?.loyaltyInfo ?? item.loyaltyInfo)?.netPrice)}
+                    </span>
+                  </div>
+                )}
+
+                {(enriched?.shrinkflation ?? analytics?.shrinkflation ?? item.shrinkflation)
+                  ?.detected && (
+                  <div className="mt-2 rounded-xl bg-[#FDF4E3] border border-[#ECD5A6] px-3 py-2 text-xs text-[#7D4F07]">
+                    <strong>Alerte Réduflation :</strong>{" "}
+                    {(enriched?.shrinkflation ?? analytics?.shrinkflation ?? item.shrinkflation)
+                      ?.message}
+                  </div>
                 )}
               </div>
 

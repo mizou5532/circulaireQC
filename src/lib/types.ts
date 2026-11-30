@@ -1,5 +1,27 @@
 export type FlyerStatus = "preview" | "new" | "active" | "ending_soon";
 
+export type DietaryTag = "halal" | "quebec" | "bio" | "sans_gluten";
+
+export type LoyaltyProgram = "pc_optimum" | "scene_plus" | "moi";
+
+export interface LoyaltyRewardInfo {
+  program: LoyaltyProgram;
+  programLabel: string;
+  points: number;
+  dollarValue: number;
+  netPrice: number | null;
+}
+
+export interface ShrinkflationAlert {
+  detected: boolean;
+  categoryLabel: string;
+  currentAmount: number;
+  referenceAmount: number;
+  unit: "g" | "ml";
+  shrinkPercent: number;
+  message: string;
+}
+
 export interface FlyerSummary {
   id: number;
   merchant: string;
@@ -68,6 +90,9 @@ export interface FlyerItem {
   normalizedKey: string;
   unitInfo: NormalizedUnitInfo | null;
   discountPercent: number | null;
+  dietaryTags?: DietaryTag[];
+  loyaltyInfo?: LoyaltyRewardInfo | null;
+  shrinkflation?: ShrinkflationAlert | null;
 }
 
 export interface FlyerDetailResponse {
@@ -120,6 +145,8 @@ export interface ComparableOffer {
   unitInfo: NormalizedUnitInfo | null;
   savingsVsCurrent: number | null;
   isCheaper: boolean;
+  dietaryTags?: DietaryTag[];
+  loyaltyInfo?: LoyaltyRewardInfo | null;
 }
 
 export interface ProductAnalyticsResponse {
@@ -140,6 +167,7 @@ export interface ProductAnalyticsResponse {
   realSnapshotCount: number;
   history: PriceHistoryPoint[];
   comparables: ComparableOffer[];
+  shrinkflation?: ShrinkflationAlert | null;
 }
 
 export interface FavoriteMerchant {
@@ -179,12 +207,64 @@ export interface ShoppingListItem {
   createdAt: string;
 }
 
+export interface StapleItem {
+  id: string;
+  query: string;
+  label: string;
+  halalOnly?: boolean;
+  quantity: number;
+}
+
+export interface BudgetEntry {
+  id: string;
+  date: string;
+  label: string;
+  totalSpent: number;
+  totalSavings: number;
+  priceMatchCount: number;
+  itemCount: number;
+}
+
 export interface UserProfileState {
   syncCode: string;
   postalCode: string;
   priceMatchStore: string; // e.g. "Maxi" or "Walmart"
+  loyaltyCards: LoyaltyProgram[];
+  halalPreference: boolean;
+  weeklyBudgetTarget: number;
+  familySyncEnabled: boolean;
   favoriteMerchants: FavoriteMerchant[];
   favoriteProducts: FavoriteProduct[];
   shoppingList: ShoppingListItem[];
+  staples: StapleItem[];
+  budgetHistory: BudgetEntry[];
   updatedAt: string;
+}
+
+export interface PlannerStapleResult {
+  staple: StapleItem;
+  bestActive: FlyerItem | null;
+  bestPreview: FlyerItem | null;
+  timingAdvice: "buy_now" | "wait_next_week" | "neutral";
+  timingMessage: string;
+  alternativeOffers: FlyerItem[];
+}
+
+export interface TripSimulationOption {
+  mode: "single_store" | "two_stores" | "price_match_one_stop";
+  title: string;
+  stores: string[];
+  estimatedTotal: number;
+  coveredItems: number;
+  totalItems: number;
+  priceMatchCount: number;
+  savingsVsWorst: number;
+}
+
+export interface PlannerResponse {
+  postalCode: string;
+  results: PlannerStapleResult[];
+  simulations: TripSimulationOption[];
+  hasPreviewFlyers: boolean;
+  estimatedOptimalTotal: number;
 }

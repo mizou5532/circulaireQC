@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getDatabaseSummaryStats } from "@/lib/db";
+import { getDatabaseSummaryStatsStore } from "@/lib/storage";
 import { fetchFlyersByPostalCode } from "@/lib/flipp";
 
 export const dynamic = "force-dynamic";
@@ -10,7 +10,7 @@ export async function GET(request: NextRequest) {
     const refresh = request.nextUrl.searchParams.get("refresh") === "1";
 
     const data = await fetchFlyersByPostalCode(postalCode, refresh);
-    const dbStats = getDatabaseSummaryStats();
+    const dbStats = await getDatabaseSummaryStatsStore();
 
     return NextResponse.json({
       ...data,

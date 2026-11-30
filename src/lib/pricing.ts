@@ -326,3 +326,225 @@ export function classifyAisle(name: string, description?: string | null): Grocer
   }
   return "Autres";
 }
+
+const HALAL_BRANDS_AND_KEYWORDS = [
+  "halal",
+  "zabiha",
+  "mina halal",
+  "al-safa",
+  "al safa",
+  "saffron road",
+  "al-kheir",
+  "al kheir",
+  "al-amine",
+  "al amine",
+  "boucherie halal",
+  "aures",
+  "aurès",
+  "soukra",
+  "boustan",
+  "cedar phoenicia",
+  "alwadi",
+  "al wadi",
+  "cortas",
+  "shan ",
+  "kashmir",
+  "suhoor",
+  "ramadan",
+];
+
+const HALAL_DEDICATED_STORES = [
+  "aures",
+  "aurès",
+  "al-kheir",
+  "al-amine",
+  "boucherie halal",
+  "marché orient",
+  "marche orient",
+  "marché istanbul",
+  "marche istanbul",
+  "berchicci",
+];
+
+const PORK_OR_ALCOHOL_EXCLUSION =
+  /\b(porc|pork|bacon|jambon|ham|saucisson de porc|lardon|pepperoni de porc|biere|bière|vin |wine|vodka|rhum|whisky|cidre alcoolise|alcool|sake|prosecco|champagne)\b/i;
+
+export function detectDietaryTags(
+  name: string,
+  merchant?: string | null,
+  description?: string | null,
+  saleStory?: string | null
+): Array<"halal" | "quebec" | "bio" | "sans_gluten"> {
+  const tags: Array<"halal" | "quebec" | "bio" | "sans_gluten"> = [];
+  const combined = `${name} ${description ?? ""} ${saleStory ?? ""}`
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+  const merchantLow = (merchant ?? "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+
+  const hasPorkOrAlcohol = PORK_OR_ALCOHOL_EXCLUSION.test(combined);
+  const explicitHalal =
+    !hasPorkOrAlcohol &&
+    (HALAL_BRANDS_AND_KEYWORDS.some((kw) => combined.includes(kw)) ||
+      HALAL_DEDICATED_STORES.some((st) => merchantLow.includes(st)) ||
+      (merchantLow.includes("adonis") &&
+        /\b(poulet|boeuf|agneau|veau|merguez|kefta|kafta|shawarma|shish|taouk|brochette|viande|hache)\b/.test(
+          combined
+        )));
+
+  if (explicitHalal) tags.push("halal");
+
+  if (
+    /\b(quebec|aliments du quebec|produit du quebec|fait au quebec|du quebec|d'ici|savourez le quebec)\b/.test(
+      combined
+    )
+  ) {
+    tags.push("quebec");
+  }
+
+  if (/\b(bio|biologique|organic)\b/.test(combined)) {
+    tags.push("bio");
+  }
+
+  if (/\b(sans gluten|gluten free|gluten-free)\b/.test(combined)) {
+    tags.push("sans_gluten");
+  }
+
+  return tags;
+}
+
+export function detectLoyaltyReward(
+  price: number | null,
+  merchant: string,
+  ...textParts: Array<string | null | undefined>
+): {
+  program: "pc_optimum" | "scene_plus" | "moi";
+  programLabel: string;
+  points: number;
+  dollarValue: number;
+  netPrice: number | null;
+} | null {
+  const m = merchant.toLowerCase();
+  const text = textParts.filter(Boolean).join(" ");
+  const ptsMatch = text.match(/(\d[\d\s,]{1,8})\s*(?:pts|points?)\b/i);
+  if (!ptsMatch) return null;
+
+  const points = Number.parseInt(ptsMatch[1].replace(/[\s,]/g, ""), 10);
+  if (!Number.isFinite(points) || points < 50 || points > 250000) return null;
+
+  // Determine Quebec loyalty program by banner or explicit mention
+  let program: "pc_optimum" | "scene_plus" | "moi" | null = null;
+  let programLabel = "";
+  let dollarValue = 0;
+
+  if (
+    /pc\s*optimum|optimum/i.test(text) ||
+    m.includes("maxi") ||
+    m.includes("provigo") ||
+    m.includes("pharmaprix") ||
+    m.includes("loblaws")
+  ) {
+    program = "pc_optimum";
+    programLabel = "PC Optimum";
+    // 1000 pts = 1.00 $
+    dollarValue = Math.round((points / 1000) * 100) / 100;
+  } else if (
+    /scene\+|scène\+/i.test(text) ||
+    m.includes("iga") ||
+    m.includes("rachelle") ||
+    m.includes("tradition") ||
+    m.includes("bonichoix")
+  ) {
+    program = "scene_plus";
+    programLabel = "Scène+";
+    // 100 pts = 1.00 $
+    dollarValue = Math.round((points / 100) * 100) / 100;
+  } else if (
+    /\bmoi\b/i.test(text) ||
+    m.includes("metro") ||
+    m.includes("super c") ||
+    m.includes("jean coutu") ||
+    m.includes("adonis") ||
+    m.includes("brunet")
+  ) {
+    program = "moi";
+    programLabel = "Programme Moi";
+    // 125 pts = 1.00 $ (500 pts = 4 $)
+    dollarValue = Math.round((points / 125) * 100) / 100;
+  }
+
+  if (!program || dollarValue <= 0 || dollarValue > 50) return null;
+  const netPrice =
+    price !== null ? Math.max(0, Math.round((price - dollarValue) * 100) / 100) : null;
+
+  return { program, programLabel, points, dollarValue, netPrice };
+}
+
+interface ShrinkRule {
+  pattern: RegExp;
+  categoryLabel: string;
+  referenceAmount: number;
+  unit: "g" | "ml";
+  minValid: number;
+}
+
+const QUEBEC_SHRINKFLATION_RULES: ShrinkRule[] = [
+  { pattern: /\bbeurre\b/, categoryLabel: "Beurre (format standard 454 g)", referenceAmount: 454, unit: "g", minValid: 250 },
+  { pattern: /\bbacon\b/, categoryLabel: "Bacon (ancien standard 500 g)", referenceAmount: 500, unit: "g", minValid: 250 },
+  { pattern: /\b(cheddar|mozzarella|fromage en bloc|brique de fromage)\b/, categoryLabel: "Bloc de fromage (ancien standard 450 g)", referenceAmount: 450, unit: "g", minValid: 250 },
+  { pattern: /\b(pates|spaghetti|macaroni|penne|fusilli)\b/, categoryLabel: "Pâtes sèches (format standard 500 g)", referenceAmount: 500, unit: "g", minValid: 300 },
+  { pattern: /\b(croustilles|chips|lays|doritos|ruffles)\b/, categoryLabel: "Croustilles (ancien standard 235 g)", referenceAmount: 235, unit: "g", minValid: 130 },
+  { pattern: /\b(creme glacee|crème glacée)\b/, categoryLabel: "Crème glacée (ancien standard 2 L)", referenceAmount: 2000, unit: "ml", minValid: 900 },
+  { pattern: /\b(jus d'orange|jus de pomme|tropicana|oasis)\b/, categoryLabel: "Jus réfrigéré (ancien standard 1,75 L)", referenceAmount: 1750, unit: "ml", minValid: 1000 },
+  { pattern: /\b(yogourt|yaourt)\b/, categoryLabel: "Yogourt pot (format standard 750 g)", referenceAmount: 750, unit: "g", minValid: 500 },
+  { pattern: /\b(beurre d'arachide|kraft)\b/, categoryLabel: "Beurre d'arachide (format 1 kg)", referenceAmount: 1000, unit: "g", minValid: 650 },
+  { pattern: /\bcafe\b/, categoryLabel: "Café moulu/grains (format 454 g)", referenceAmount: 454, unit: "g", minValid: 250 },
+];
+
+export function detectShrinkflation(
+  name: string,
+  unitInfo: NormalizedUnitInfo | null
+): {
+  detected: boolean;
+  categoryLabel: string;
+  currentAmount: number;
+  referenceAmount: number;
+  unit: "g" | "ml";
+  shrinkPercent: number;
+  message: string;
+} | null {
+  if (!unitInfo) return null;
+  if (unitInfo.rawUnit !== "g" && unitInfo.rawUnit !== "ml") return null;
+
+  const low = name
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+
+  for (const rule of QUEBEC_SHRINKFLATION_RULES) {
+    if (rule.unit !== unitInfo.rawUnit) continue;
+    if (!rule.pattern.test(low)) continue;
+    const current = unitInfo.quantity;
+    if (current < rule.minValid || current >= rule.referenceAmount * 0.96) continue;
+
+    const shrinkPercent = Math.round(((rule.referenceAmount - current) / rule.referenceAmount) * 100);
+    if (shrinkPercent >= 6 && shrinkPercent <= 40) {
+      return {
+        detected: true,
+        categoryLabel: rule.categoryLabel,
+        currentAmount: current,
+        referenceAmount: rule.referenceAmount,
+        unit: rule.unit,
+        shrinkPercent,
+        message: `Format réduit détecté : ${current} ${rule.unit} au lieu du format standard québécois de ${rule.referenceAmount} ${rule.unit} (-${shrinkPercent} % de quantité). Compare toujours au ${
+          rule.unit === "g" ? "$/100g" : "$/100ml"
+        } !`,
+      };
+    }
+  }
+  return null;
+}
+

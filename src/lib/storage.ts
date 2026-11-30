@@ -1,0 +1,312 @@
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import * as sqlite from "./db";
+import type { FlyerItem, UserProfileState } from "./types";
+
+let supabaseClient: SupabaseClient | null = null;
+
+export function isSupabaseConfigured(): boolean {
+  return Boolean(
+    process.env.NEXT_PUBLIC_SUPABASE_URL &&
+      (process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY)
+  );
+}
+
+export function getStorageBackend(): "supabase" | "sqlite" {
+  return isSupabaseConfigured() ? "supabase" : "sqlite";
+}
+
+function getSupabase(): SupabaseClient | null {
+  if (!isSupabaseConfigured()) return null;
+  if (supabaseClient) return supabaseClient;
+
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL!;
+  const key = (process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY)!;
+  supabaseClient = createClient(url, key, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+  return supabaseClient;
+}
+
+function getIsoWeekKey(dateStr?: string | null): string {
+  const d = dateStr ? new Date(dateStr) : new Date();
+  const safe = Number.isNaN(d.getTime()) ? new Date() : d;
+  const year = safe.getUTCFullYear();
+  const startOfYear = new Date(Date.UTC(year, 0, 1));
+  const days = Math.floor((safe.getTime() - startOfYear.getTime()) / 86400000);
+  const week = Math.ceil((days + startOfYear.getUTCDay() + 1) / 7);
+  return `${year}-W${String(week).padStart(2, "0")}`;
+}
+
+export async function recordPriceSnapshotsStore(
+  items: FlyerItem[],
+  postalCode: string
+): Promise<number> {
+  if (!items.length) return 0;
+  const sb = getSupabase();
+  if (!sb) {
+    return sqlite.recordPriceSnapshots(items, postalCode);
+  }
+
+  const nowIso = new Date().toISOString();
+  const cleanPostal = postalCode.toUpperCase().replace(/\s+/g, "");
+  const rows = items
+    .filter((it) => it.price !== null && it.price > 0)
+    .map((it) => ({
+      flyer_id: it.flyerId,
+      flyer_item_id: it.id,
+      merchant_id: it.merchantId ?? null,
+      merchant_name: it.merchant,
+      product_name: it.name,
+      normalized_key: it.normalizedKey,
+      brand: it.brand ?? null,
+      aisle: it.aisle,
+      price: it.price!,
+      original_price: it.originalPrice ?? null,
+      per_100g: it.unitInfo?.per100g ?? null,
+      per_lb: it.unitInfo?.perLb ?? null,
+      per_100ml: it.unitInfo?.per100ml ?? null,
+      unit_badge: it.unitInfo?.displayBadge ?? null,
+      sale_story: it.saleStory ?? null,
+      cutout_image_url: it.cutoutImageUrl ?? null,
+      valid_from: it.validFrom ?? null,
+      valid_to: it.validTo ?? null,
+      postal_code: cleanPostal,
+      observed_week: getIsoWeekKey(it.validFrom),
+      observed_at: nowIso,
+    }));
+
+  if (!rows.length) return 0;
+
+  // Deduplicate by (flyer_item_id, observed_week) in batch
+  const dedup = new Map<string, (typeof rows)[number]>();
+  for (const r of rows) {
+    dedup.set(`${r.flyer_item_id}:${r.observed_week}`, r);
+  }
+  const uniqueRows = Array.from(dedup.values());
+
+  const { error } = await sb
+    .from("price_snapshots")
+    .upsert(uniqueRows, { onConflict: "flyer_item_id,observed_week", ignoreDuplicates: true });
+
+  if (error) {
+    console.error("[Supabase recordPriceSnapshots]", error.message);
+    return sqlite.recordPriceSnapshots(items, postalCode);
+  }
+  return uniqueRows.length;
+}
+
+export async function getRealSnapshotsForKeyStore(
+  normalizedKey: string,
+  fallbackKeyword?: string
+): Promise<sqlite.RealSnapshotRow[]> {
+  const sb = getSupabase();
+  if (!sb) {
+    return sqlite.getRealSnapshotsForKey(normalizedKey, fallbackKeyword);
+  }
+
+  const { data: exact, error } = await sb
+    .from("price_snapshots")
+    .select("price, merchant_name, product_name, valid_from, observed_at, observed_week")
+    .eq("normalized_key", normalizedKey)
+    .order("observed_at", { ascending: true })
+    .limit(120);
+
+  if (error) {
+    console.error("[Supabase getRealSnapshotsForKey]", error.message);
+    return sqlite.getRealSnapshotsForKey(normalizedKey, fallbackKeyword);
+  }
+
+  const exactRows = (exact ?? []) as sqlite.RealSnapshotRow[];
+  if (exactRows.length >= 3 || !fallbackKeyword) return exactRows;
+
+  const token = fallbackKeyword
+    .toLowerCase()
+    .split(/\s+/)
+    .find((w) => w.length >= 3);
+  if (!token) return exactRows;
+
+  const { data: broad } = await sb
+    .from("price_snapshots")
+    .select("price, merchant_name, product_name, valid_from, observed_at, observed_week")
+    .ilike("product_name", `%${token}%`)
+    .order("observed_at", { ascending: true })
+    .limit(120);
+
+  const broadRows = (broad ?? []) as sqlite.RealSnapshotRow[];
+  return broadRows.length > exactRows.length ? broadRows : exactRows;
+}
+
+export async function getDatabaseSummaryStatsStore(): Promise<{
+  totalSnapshots: number;
+  distinctMerchants: number;
+  distinctWeeks: number;
+  lastObservedAt: string | null;
+  backend: "supabase" | "sqlite";
+}> {
+  const sb = getSupabase();
+  if (!sb) {
+    return { ...sqlite.getDatabaseSummaryStats(), backend: "sqlite" };
+  }
+
+  const [{ count }, { data: sample }] = await Promise.all([
+    sb.from("price_snapshots").select("*", { count: "exact", head: true }),
+    sb
+      .from("price_snapshots")
+      .select("merchant_name, observed_week, observed_at")
+      .order("observed_at", { ascending: false })
+      .limit(1000),
+  ]);
+
+  const rows = (sample ?? []) as Array<{
+    merchant_name: string;
+    observed_week: string;
+    observed_at: string;
+  }>;
+
+  return {
+    totalSnapshots: count ?? rows.length,
+    distinctMerchants: new Set(rows.map((r) => r.merchant_name)).size,
+    distinctWeeks: new Set(rows.map((r) => r.observed_week)).size,
+    lastObservedAt: rows[0]?.observed_at ?? null,
+    backend: "supabase",
+  };
+}
+
+export async function countSnapshotsForPostalCodeStore(postalCode: string): Promise<number> {
+  const sb = getSupabase();
+  if (!sb) return sqlite.countSnapshotsForPostalCode(postalCode);
+
+  const cleanPostal = postalCode.toUpperCase().replace(/\s+/g, "");
+  const { count, error } = await sb
+    .from("price_snapshots")
+    .select("*", { count: "exact", head: true })
+    .eq("postal_code", cleanPostal);
+
+  if (error) return sqlite.countSnapshotsForPostalCode(postalCode);
+  return count ?? 0;
+}
+
+export async function getTopWeeklyDealsStore(params: {
+  postalCode: string;
+  aisle?: string;
+  limit?: number;
+}): Promise<sqlite.SnapshotDealRow[]> {
+  const sb = getSupabase();
+  if (!sb) return sqlite.getTopWeeklyDeals(params);
+
+  const cleanPostal = params.postalCode.toUpperCase().replace(/\s+/g, "");
+  const limit = Math.min(Math.max(params.limit ?? 36, 1), 100);
+  const nowIso = new Date().toISOString();
+
+  let query = sb
+    .from("price_snapshots")
+    .select(
+      "flyer_id, flyer_item_id, merchant_id, merchant_name, product_name, normalized_key, brand, aisle, price, original_price, per_100g, per_lb, per_100ml, unit_badge, sale_story, cutout_image_url, valid_from, valid_to"
+    )
+    .eq("postal_code", cleanPostal)
+    .gte("price", 0.99)
+    .lte("price", 25)
+    .not("cutout_image_url", "is", null)
+    .or(`valid_to.is.null,valid_to.gte.${nowIso}`)
+    .order("price", { ascending: true })
+    .limit(250);
+
+  if (params.aisle && params.aisle !== "Tous") {
+    query = query.eq("aisle", params.aisle);
+  }
+
+  const { data, error } = await query;
+  if (error || !data) {
+    return sqlite.getTopWeeklyDeals(params);
+  }
+
+  const rawRows = data as sqlite.SnapshotDealRow[];
+  const seenKeys = new Set<string>();
+  const storeCounts = new Map<string, number>();
+  const diversified: sqlite.SnapshotDealRow[] = [];
+
+  for (const row of rawRows) {
+    if (seenKeys.has(row.normalized_key)) continue;
+    const sc = storeCounts.get(row.merchant_name) ?? 0;
+    if (sc >= 4 && rawRows.length > limit * 2) continue;
+    seenKeys.add(row.normalized_key);
+    storeCounts.set(row.merchant_name, sc + 1);
+    diversified.push(row);
+    if (diversified.length >= limit) break;
+  }
+
+  return diversified;
+}
+
+export async function getUserProfileStore(syncCode: string): Promise<UserProfileState | null> {
+  const sb = getSupabase();
+  if (!sb) return sqlite.getUserProfile(syncCode);
+
+  const code = syncCode.trim().toUpperCase();
+  const { data, error } = await sb
+    .from("user_profiles")
+    .select("*")
+    .eq("sync_code", code)
+    .maybeSingle();
+
+  if (error || !data) return null;
+
+  const extras = (data.extras_json ?? {}) as Partial<UserProfileState>;
+  return {
+    syncCode: data.sync_code,
+    postalCode: data.postal_code,
+    priceMatchStore: data.price_match_store,
+    loyaltyCards: extras.loyaltyCards ?? ["pc_optimum", "scene_plus", "moi"],
+    halalPreference: Boolean(extras.halalPreference),
+    weeklyBudgetTarget: Number(extras.weeklyBudgetTarget ?? 150),
+    familySyncEnabled: extras.familySyncEnabled ?? true,
+    favoriteMerchants: data.favorite_merchants_json ?? [],
+    favoriteProducts: data.favorite_products_json ?? [],
+    shoppingList: data.shopping_list_json ?? [],
+    staples: extras.staples ?? [],
+    budgetHistory: extras.budgetHistory ?? [],
+    updatedAt: data.updated_at,
+  };
+}
+
+export async function upsertUserProfileStore(profile: UserProfileState): Promise<UserProfileState> {
+  const sb = getSupabase();
+  if (!sb) return sqlite.upsertUserProfile(profile);
+
+  const code = (profile.syncCode || sqlite.generateSyncCode()).trim().toUpperCase();
+  const updatedAt = new Date().toISOString();
+
+  const { error } = await sb.from("user_profiles").upsert(
+    {
+      sync_code: code,
+      postal_code: profile.postalCode.toUpperCase().replace(/\s+/g, "") || "H2X1Y4",
+      price_match_store: profile.priceMatchStore || "Maxi",
+      favorite_merchants_json: profile.favoriteMerchants ?? [],
+      favorite_products_json: profile.favoriteProducts ?? [],
+      shopping_list_json: profile.shoppingList ?? [],
+      extras_json: {
+        loyaltyCards: profile.loyaltyCards ?? ["pc_optimum", "scene_plus", "moi"],
+        halalPreference: Boolean(profile.halalPreference),
+        weeklyBudgetTarget: Number(profile.weeklyBudgetTarget ?? 150),
+        familySyncEnabled: profile.familySyncEnabled ?? true,
+        staples: profile.staples ?? [],
+        budgetHistory: profile.budgetHistory ?? [],
+      },
+      updated_at: updatedAt,
+    },
+    { onConflict: "sync_code" }
+  );
+
+  if (error) {
+    console.error("[Supabase upsertUserProfile]", error.message);
+    return sqlite.upsertUserProfile(profile);
+  }
+
+  return {
+    ...profile,
+    syncCode: code,
+    updatedAt,
+  };
+}
+
+export { generateSyncCode } from "./db";

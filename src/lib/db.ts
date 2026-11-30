@@ -9,7 +9,7 @@ import type {
   UserProfileState,
 } from "./types";
 
-const DATA_DIR = path.join(process.cwd(), "data");
+const DATA_DIR = process.env.VERCEL ? "/tmp" : path.join(process.cwd(), "data");
 const DB_PATH = path.join(DATA_DIR, "circulaireqc.db");
 
 let dbInstance: DatabaseSync | null = null;
@@ -64,9 +64,17 @@ function getDb(): DatabaseSync {
       favorite_merchants_json TEXT NOT NULL DEFAULT '[]',
       favorite_products_json TEXT NOT NULL DEFAULT '[]',
       shopping_list_json TEXT NOT NULL DEFAULT '[]',
+      extras_json TEXT NOT NULL DEFAULT '{}',
       updated_at TEXT NOT NULL
     );
   `);
+
+  // Safe migration for existing SQLite databases created in V1
+  try {
+    db.exec(`ALTER TABLE user_profiles ADD COLUMN extras_json TEXT NOT NULL DEFAULT '{}'`);
+  } catch {
+    // Column already exists
+  }
 
   dbInstance = db;
   return db;
@@ -309,6 +317,15 @@ export function generateSyncCode(): string {
   return `QC-${part(4)}-${part(4)}`;
 }
 
+interface ProfileExtras {
+  loyaltyCards?: UserProfileState["loyaltyCards"];
+  halalPreference?: boolean;
+  weeklyBudgetTarget?: number;
+  familySyncEnabled?: boolean;
+  staples?: UserProfileState["staples"];
+  budgetHistory?: UserProfileState["budgetHistory"];
+}
+
 export function getUserProfile(syncCode: string): UserProfileState | null {
   const db = getDb();
   const code = syncCode.trim().toUpperCase();
@@ -322,19 +339,28 @@ export function getUserProfile(syncCode: string): UserProfileState | null {
         favorite_merchants_json: string;
         favorite_products_json: string;
         shopping_list_json: string;
+        extras_json?: string;
         updated_at: string;
       }
     | undefined;
 
   if (!row) return null;
 
+  const extras = safeJsonParse<ProfileExtras>(row.extras_json ?? "{}", {});
+
   return {
     syncCode: row.sync_code,
     postalCode: row.postal_code,
     priceMatchStore: row.price_match_store,
+    loyaltyCards: extras.loyaltyCards ?? ["pc_optimum", "scene_plus", "moi"],
+    halalPreference: Boolean(extras.halalPreference),
+    weeklyBudgetTarget: Number(extras.weeklyBudgetTarget ?? 150),
+    familySyncEnabled: extras.familySyncEnabled ?? true,
     favoriteMerchants: safeJsonParse<FavoriteMerchant[]>(row.favorite_merchants_json, []),
     favoriteProducts: safeJsonParse<FavoriteProduct[]>(row.favorite_products_json, []),
     shoppingList: safeJsonParse<ShoppingListItem[]>(row.shopping_list_json, []),
+    staples: extras.staples ?? [],
+    budgetHistory: extras.budgetHistory ?? [],
     updatedAt: row.updated_at,
   };
 }
@@ -344,17 +370,27 @@ export function upsertUserProfile(profile: UserProfileState): UserProfileState {
   const code = (profile.syncCode || generateSyncCode()).trim().toUpperCase();
   const updatedAt = new Date().toISOString();
 
+  const extras: ProfileExtras = {
+    loyaltyCards: profile.loyaltyCards ?? ["pc_optimum", "scene_plus", "moi"],
+    halalPreference: Boolean(profile.halalPreference),
+    weeklyBudgetTarget: Number(profile.weeklyBudgetTarget ?? 150),
+    familySyncEnabled: profile.familySyncEnabled ?? true,
+    staples: profile.staples ?? [],
+    budgetHistory: profile.budgetHistory ?? [],
+  };
+
   db.prepare(
     `INSERT INTO user_profiles (
       sync_code, postal_code, price_match_store,
-      favorite_merchants_json, favorite_products_json, shopping_list_json, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+      favorite_merchants_json, favorite_products_json, shopping_list_json, extras_json, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(sync_code) DO UPDATE SET
       postal_code = excluded.postal_code,
       price_match_store = excluded.price_match_store,
       favorite_merchants_json = excluded.favorite_merchants_json,
       favorite_products_json = excluded.favorite_products_json,
       shopping_list_json = excluded.shopping_list_json,
+      extras_json = excluded.extras_json,
       updated_at = excluded.updated_at`
   ).run(
     code,
@@ -363,6 +399,7 @@ export function upsertUserProfile(profile: UserProfileState): UserProfileState {
     JSON.stringify(profile.favoriteMerchants ?? []),
     JSON.stringify(profile.favoriteProducts ?? []),
     JSON.stringify(profile.shoppingList ?? []),
+    JSON.stringify(extras),
     updatedAt
   );
 

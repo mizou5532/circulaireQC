@@ -1,5 +1,8 @@
 import {
   classifyAisle,
+  detectDietaryTags,
+  detectLoyaltyReward,
+  detectShrinkflation,
   formatPriceDisplay,
   normalizeHttpsUrl,
   normalizeProductKey,
@@ -329,6 +332,17 @@ export async function fetchFlyerDetail(
         normalizedKey: normalizeProductKey(name),
         unitInfo,
         discountPercent,
+        dietaryTags: detectDietaryTags(name, flyer.merchant, it.description, it.sale_story),
+        loyaltyInfo: detectLoyaltyReward(
+          price,
+          flyer.merchant,
+          name,
+          it.description,
+          it.sale_story,
+          it.pre_price_text,
+          it.post_price_text
+        ),
+        shrinkflation: detectShrinkflation(name, unitInfo),
       };
     });
 
@@ -421,6 +435,16 @@ export async function searchFlyerItems(
         normalizedKey: normalizeProductKey(name),
         unitInfo,
         discountPercent,
+        dietaryTags: detectDietaryTags(name, it.merchant_name, null, it.sale_story),
+        loyaltyInfo: detectLoyaltyReward(
+          price,
+          it.merchant_name ?? "",
+          name,
+          it.sale_story,
+          it.pre_price_text,
+          it.post_price_text
+        ),
+        shrinkflation: detectShrinkflation(name, unitInfo),
       };
     });
 
@@ -443,11 +467,15 @@ export interface EnrichedItemDetail {
   validFrom: string | null;
   validTo: string | null;
   unitInfo: ReturnType<typeof parseNormalizedUnit>;
+  dietaryTags: ReturnType<typeof detectDietaryTags>;
+  loyaltyInfo: ReturnType<typeof detectLoyaltyReward>;
+  shrinkflation: ReturnType<typeof detectShrinkflation>;
 }
 
 interface RawItemDetailWrapper {
   item?: {
     id?: number;
+    merchant?: string | null;
     name?: string;
     brand?: string | null;
     description?: string | null;
@@ -502,6 +530,7 @@ export async function fetchItemDetail(
     it.post_price_text,
     it.sale_story
   );
+  const merchantName = it.merchant ?? "";
 
   const enriched: EnrichedItemDetail = {
     id: it.id ?? itemId,
@@ -521,6 +550,18 @@ export async function fetchItemDetail(
     validFrom: it.valid_from ?? null,
     validTo: it.valid_to ?? null,
     unitInfo,
+    dietaryTags: detectDietaryTags(it.name, merchantName, it.description, it.sale_story),
+    loyaltyInfo: detectLoyaltyReward(
+      price,
+      merchantName,
+      it.name,
+      it.description,
+      it.sale_story,
+      it.disclaimer_text,
+      it.pre_price_text,
+      it.post_price_text
+    ),
+    shrinkflation: detectShrinkflation(`${it.name} ${it.description ?? ""}`, unitInfo),
   };
 
   setCached(cacheKey, enriched, 30 * 60 * 1000);

@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { generateSyncCode, getUserProfile, upsertUserProfile } from "@/lib/db";
+import {
+  generateSyncCode,
+  getStorageBackend,
+  getUserProfileStore,
+  upsertUserProfileStore,
+} from "@/lib/storage";
 import type { UserProfileState } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -10,34 +15,45 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({
       syncCode: generateSyncCode(),
       exists: false,
+      backend: getStorageBackend(),
     });
   }
 
-  const profile = getUserProfile(code);
+  const profile = await getUserProfileStore(code);
   if (!profile) {
     return NextResponse.json(
-      { error: "Aucun profil trouvé pour ce code de synchro.", exists: false },
+      {
+        error: "Aucun profil trouvé pour ce code de synchro.",
+        exists: false,
+        backend: getStorageBackend(),
+      },
       { status: 404 }
     );
   }
 
-  return NextResponse.json({ exists: true, profile });
+  return NextResponse.json({ exists: true, profile, backend: getStorageBackend() });
 }
 
 export async function PUT(request: NextRequest) {
   try {
     const body = (await request.json()) as Partial<UserProfileState>;
-    const saved = upsertUserProfile({
+    const saved = await upsertUserProfileStore({
       syncCode: body.syncCode || generateSyncCode(),
       postalCode: body.postalCode || "H2X1Y4",
       priceMatchStore: body.priceMatchStore || "Maxi",
+      loyaltyCards: body.loyaltyCards ?? ["pc_optimum", "scene_plus", "moi"],
+      halalPreference: Boolean(body.halalPreference),
+      weeklyBudgetTarget: Number(body.weeklyBudgetTarget ?? 150),
+      familySyncEnabled: body.familySyncEnabled ?? true,
       favoriteMerchants: body.favoriteMerchants ?? [],
       favoriteProducts: body.favoriteProducts ?? [],
       shoppingList: body.shoppingList ?? [],
+      staples: body.staples ?? [],
+      budgetHistory: body.budgetHistory ?? [],
       updatedAt: new Date().toISOString(),
     });
 
-    return NextResponse.json({ ok: true, profile: saved });
+    return NextResponse.json({ ok: true, profile: saved, backend: getStorageBackend() });
   } catch (error) {
     console.error("[API /profile PUT]", error);
     return NextResponse.json(

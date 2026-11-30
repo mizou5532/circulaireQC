@@ -1,6 +1,7 @@
-import { getRealSnapshotsForKey, recordPriceSnapshots } from "./db";
+import { getRealSnapshotsForKeyStore, recordPriceSnapshotsStore } from "./storage";
 import { searchFlyerItems } from "./flipp";
 import {
+  detectShrinkflation,
   extractSearchQueryFromName,
   formatCAD,
   normalizeProductKey,
@@ -55,7 +56,7 @@ export async function buildProductAnalytics(params: {
   // 1. Live cross-store comparison across Quebec flyers
   const rawMatches = await searchFlyerItems(searchQuery, postalCode).catch(() => []);
   if (rawMatches.length > 0) {
-    recordPriceSnapshots(rawMatches, postalCode);
+    await recordPriceSnapshotsStore(rawMatches, postalCode);
   }
 
   // Deduplicate comparables per merchant (keep cheapest per store)
@@ -84,6 +85,8 @@ export async function buildProductAnalytics(params: {
         unitInfo: m.unitInfo,
         savingsVsCurrent,
         isCheaper: savingsVsCurrent !== null && savingsVsCurrent > 0.05,
+        dietaryTags: m.dietaryTags,
+        loyaltyInfo: m.loyaltyInfo,
       });
     }
   }
@@ -95,8 +98,8 @@ export async function buildProductAnalytics(params: {
     return a.price - b.price;
   });
 
-  // 2. Real historical snapshots from SQLite
-  const realRows = getRealSnapshotsForKey(normalizedKey, searchQuery);
+  // 2. Real historical snapshots from Supabase or SQLite
+  const realRows = await getRealSnapshotsForKeyStore(normalizedKey, searchQuery);
   const distinctRealWeeks = new Set(realRows.map((r) => r.observed_week)).size;
 
   const targetWeeks = RANGE_WEEKS[range] ?? 13;
@@ -218,12 +221,15 @@ export async function buildProductAnalytics(params: {
         : "Prix proche du tarif régulier : ce produit revient souvent moins cher en circulaire.";
   }
 
+  const computedUnitInfo = parseNormalizedUnit(price, name, description);
+  const shrinkflation = detectShrinkflation(`${name} ${description ?? ""}`, computedUnitInfo);
+
   return {
     queryKey: normalizedKey,
     productName: name,
     currentPrice: price,
     merchant,
-    unitInfo: parseNormalizedUnit(price, name, description),
+    unitInfo: computedUnitInfo,
     dealScore,
     verdict,
     verdictSummary,
@@ -236,5 +242,6 @@ export async function buildProductAnalytics(params: {
     realSnapshotCount: realRows.length,
     history,
     comparables: comparables.slice(0, 12),
+    shrinkflation,
   };
 }

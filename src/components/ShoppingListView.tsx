@@ -6,7 +6,9 @@ import {
   CheckCircle2,
   ListChecks,
   Minus,
+  PiggyBank,
   Plus,
+  ScanBarcode,
   ShieldCheck,
   ShoppingBasket,
   Sparkles,
@@ -28,6 +30,8 @@ interface ShoppingListViewProps {
   onClearChecked: () => void;
   onAddManualItem: (name: string, aisle: GroceryAisle) => void;
   onOpenPriceMatch: (proof: PriceMatchProofData) => void;
+  onOpenScanner?: () => void;
+  onArchiveBasket?: () => void;
 }
 
 export function ShoppingListView({
@@ -41,6 +45,8 @@ export function ShoppingListView({
   onClearChecked,
   onAddManualItem,
   onOpenPriceMatch,
+  onOpenScanner,
+  onArchiveBasket,
 }: ShoppingListViewProps) {
   const [groupBy, setGroupBy] = useState<"store" | "aisle" | "pricematch">("store");
   const [manualText, setManualText] = useState("");
@@ -112,7 +118,7 @@ export function ShoppingListView({
     <div className="space-y-4">
       {/* Header & Progress (optimized for fast mobile in-store glances) */}
       <div className="qc-card p-4 bg-white space-y-3">
-        <div className="flex items-start justify-between gap-2">
+        <div className="flex flex-wrap items-start justify-between gap-2">
           <div>
             <h2
               className={`${
@@ -130,14 +136,37 @@ export function ShoppingListView({
                   )}`}
             </p>
           </div>
-          {stats.checkedCount > 0 && (
-            <button
-              onClick={onClearChecked}
-              className="rounded-lg border border-[#E5DFD3] px-2.5 py-1 text-[11px] font-semibold text-[#535C57] hover:bg-[#FCECE7] hover:text-[#D94E28] cursor-pointer"
-            >
-              Retirer cochés
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {onOpenScanner && !compact && (
+              <button
+                type="button"
+                onClick={onOpenScanner}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#114B3C] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#0C392D] cursor-pointer"
+              >
+                <ScanBarcode className="h-4 w-4" />
+                Scanner un produit
+              </button>
+            )}
+            {onArchiveBasket && !compact && items.length > 0 && (
+              <button
+                type="button"
+                onClick={onArchiveBasket}
+                className="inline-flex items-center gap-1 rounded-xl border border-[#114B3C]/30 bg-[#F3FAF7] px-2.5 py-1.5 text-xs font-bold text-[#114B3C] hover:bg-[#E6F2EE] cursor-pointer"
+                title="Enregistrer cette tournée dans le suivi Budget"
+              >
+                <PiggyBank className="h-3.5 w-3.5" />
+                Clôturer
+              </button>
+            )}
+            {stats.checkedCount > 0 && (
+              <button
+                onClick={onClearChecked}
+                className="rounded-lg border border-[#E5DFD3] px-2.5 py-1.5 text-[11px] font-semibold text-[#535C57] hover:bg-[#FCECE7] hover:text-[#D94E28] cursor-pointer"
+              >
+                Retirer cochés
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Progress Bar */}

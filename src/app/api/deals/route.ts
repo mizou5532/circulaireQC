@@ -1,12 +1,22 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
-  countSnapshotsForPostalCode,
-  getDatabaseSummaryStats,
-  getTopWeeklyDeals,
-  recordPriceSnapshots,
-} from "@/lib/db";
-import { fetchFlyerDetail, fetchFlyersByPostalCode, sanitizePostalCode } from "@/lib/flipp";
-import { formatCAD } from "@/lib/pricing";
+  countSnapshotsForPostalCodeStore,
+  getDatabaseSummaryStatsStore,
+  getTopWeeklyDealsStore,
+  recordPriceSnapshotsStore,
+} from "@/lib/storage";
+import {
+  fetchFlyerDetail,
+  fetchFlyersByPostalCode,
+  sanitizePostalCode,
+  searchFlyerItems,
+} from "@/lib/flipp";
+import {
+  detectDietaryTags,
+  detectLoyaltyReward,
+  detectShrinkflation,
+  formatCAD,
+} from "@/lib/pricing";
 import type { FlyerItem, GroceryAisle } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -14,7 +24,7 @@ export const dynamic = "force-dynamic";
 const inflightSeedByPostal = new Map<string, Promise<void>>();
 
 async function ensurePostalCodeSeeded(postalCode: string): Promise<void> {
-  if (countSnapshotsForPostalCode(postalCode) >= 120) return;
+  if ((await countSnapshotsForPostalCodeStore(postalCode)) >= 120) return;
 
   const existing = inflightSeedByPostal.get(postalCode);
   if (existing) {
@@ -25,22 +35,23 @@ async function ensurePostalCodeSeeded(postalCode: string): Promise<void> {
   const job = (async () => {
     try {
       const { flyers } = await fetchFlyersByPostalCode(postalCode);
-      // Pick distinct major Quebec grocery banners (Maxi, Super C, IGA, Metro, Provigo, Walmart, Adonis...)
       const seenMerchants = new Set<string>();
-      const targets = flyers.filter((f) => {
-        if (!f.isMajorQuebecGrocery) return false;
-        const mKey = f.merchant.toLowerCase();
-        if (seenMerchants.has(mKey)) return false;
-        seenMerchants.add(mKey);
-        return true;
-      }).slice(0, 6);
+      const targets = flyers
+        .filter((f) => {
+          if (!f.isMajorQuebecGrocery) return false;
+          const mKey = f.merchant.toLowerCase();
+          if (seenMerchants.has(mKey)) return false;
+          seenMerchants.add(mKey);
+          return true;
+        })
+        .slice(0, 7);
 
       const results = await Promise.allSettled(
         targets.map((f) => fetchFlyerDetail(f.id, postalCode))
       );
       for (const r of results) {
         if (r.status === "fulfilled") {
-          recordPriceSnapshots(r.value.items, postalCode);
+          await recordPriceSnapshotsStore(r.value.items, postalCode);
         }
       }
     } finally {
@@ -57,16 +68,54 @@ export async function GET(request: NextRequest) {
     const sp = request.nextUrl.searchParams;
     const postalCode = sanitizePostalCode(sp.get("postalCode"));
     const aisle = sp.get("aisle") || "Tous";
+    const halalOnly = sp.get("halal") === "1";
     const limit = Math.min(Math.max(Number(sp.get("limit") ?? 24), 1), 60);
+
+    // Dedicated live Halal specials mode (combines explicit halal search + Adonis/Aurès/Zabiha/Mina)
+    if (halalOnly) {
+      const [halalItems, zabihaItems] = await Promise.all([
+        searchFlyerItems("halal", postalCode).catch(() => []),
+        searchFlyerItems("zabiha", postalCode).catch(() => []),
+      ]);
+      const merged = new Map<number, FlyerItem>();
+      for (const it of [...halalItems, ...zabihaItems]) {
+        if (aisle !== "Tous" && it.aisle !== aisle) continue;
+        if (!merged.has(it.id)) {
+          merged.set(it.id, {
+            ...it,
+            dietaryTags: Array.from(new Set([...(it.dietaryTags ?? []), "halal"])),
+          });
+        }
+      }
+      const deals = Array.from(merged.values())
+        .sort((a, b) => (a.price ?? 999) - (b.price ?? 999))
+        .slice(0, limit);
+      const dbStats = await getDatabaseSummaryStatsStore();
+      return NextResponse.json({ postalCode, aisle, halalOnly: true, deals, dbStats });
+    }
 
     await ensurePostalCodeSeeded(postalCode);
 
-    const rows = getTopWeeklyDeals({ postalCode, aisle, limit });
+    const rows = await getTopWeeklyDealsStore({ postalCode, aisle, limit });
     const deals: FlyerItem[] = rows.map((r) => {
       const discountPercent =
         r.original_price && r.original_price > r.price
           ? Math.round(((r.original_price - r.price) / r.original_price) * 100)
           : null;
+
+      const unitInfo = r.unit_badge
+        ? {
+            quantity: 100,
+            rawUnit: r.unit_badge.includes("ml") ? "ml" : "g",
+            per100g: r.per_100g,
+            perLb: r.per_lb,
+            per100ml: r.per_100ml,
+            perUnit: null,
+            displayBadge: r.unit_badge,
+            secondaryBadge:
+              r.per_lb && !r.unit_badge.includes("/lb") ? `${formatCAD(r.per_lb)}/lb` : null,
+          }
+        : null;
 
       return {
         id: r.flyer_item_id,
@@ -92,25 +141,16 @@ export async function GET(request: NextRequest) {
         bottom: 0,
         aisle: (r.aisle as GroceryAisle) || "Autres",
         normalizedKey: r.normalized_key,
-        unitInfo: r.unit_badge
-          ? {
-              quantity: 100,
-              rawUnit: "g",
-              per100g: r.per_100g,
-              perLb: r.per_lb,
-              per100ml: r.per_100ml,
-              perUnit: null,
-              displayBadge: r.unit_badge,
-              secondaryBadge:
-                r.per_lb && !r.unit_badge.includes("/lb") ? `${formatCAD(r.per_lb)}/lb` : null,
-            }
-          : null,
+        unitInfo,
         discountPercent,
+        dietaryTags: detectDietaryTags(r.product_name, r.merchant_name, null, r.sale_story),
+        loyaltyInfo: detectLoyaltyReward(r.price, r.merchant_name, r.product_name, r.sale_story),
+        shrinkflation: detectShrinkflation(r.product_name, unitInfo),
       };
     });
 
-    const dbStats = getDatabaseSummaryStats();
-    return NextResponse.json({ postalCode, aisle, deals, dbStats });
+    const dbStats = await getDatabaseSummaryStatsStore();
+    return NextResponse.json({ postalCode, aisle, halalOnly: false, deals, dbStats });
   } catch (error) {
     console.error("[API /deals]", error);
     return NextResponse.json(

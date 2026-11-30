@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getDatabaseSummaryStats, recordPriceSnapshots } from "@/lib/db";
+import { getDatabaseSummaryStatsStore, recordPriceSnapshotsStore } from "@/lib/storage";
 import { fetchFlyerDetail, fetchFlyersByPostalCode, sanitizePostalCode } from "@/lib/flipp";
 
 export const dynamic = "force-dynamic";
@@ -20,7 +20,6 @@ export async function POST(request: NextRequest) {
     let itemsRecorded = 0;
     const syncedMerchants: string[] = [];
 
-    // Fetch sequentially in small batches to stay polite with upstream API
     for (let i = 0; i < majorFlyers.length; i += 3) {
       const batch = majorFlyers.slice(i, i + 3);
       const results = await Promise.allSettled(
@@ -28,7 +27,7 @@ export async function POST(request: NextRequest) {
       );
       for (const res of results) {
         if (res.status === "fulfilled") {
-          const inserted = recordPriceSnapshots(res.value.items, postalCode);
+          const inserted = await recordPriceSnapshotsStore(res.value.items, postalCode);
           itemsRecorded += inserted;
           flyersSynced += 1;
           syncedMerchants.push(res.value.flyer.merchant);
@@ -36,7 +35,7 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    const dbStats = getDatabaseSummaryStats();
+    const dbStats = await getDatabaseSummaryStatsStore();
 
     return NextResponse.json({
       ok: true,

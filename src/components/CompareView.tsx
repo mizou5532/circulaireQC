@@ -13,34 +13,46 @@ import {
   Store,
 } from "lucide-react";
 import { formatCAD } from "@/lib/pricing";
-import type { FlyerItem } from "@/lib/types";
+import type { DietaryTag, FlyerItem, LoyaltyProgram } from "@/lib/types";
 
 interface CompareViewProps {
   postalCode: string;
   initialQuery?: string;
   priceMatchStore: string;
+  loyaltyCards?: LoyaltyProgram[];
   isInList: (flyerItemId: number) => boolean;
   onSelectItem: (item: FlyerItem) => void;
   onAddToList: (item: FlyerItem, options?: { isPriceMatch?: boolean }) => void;
 }
 
 const QUICK_CHIPS = [
+  "Poulet halal",
+  "Bœuf halal",
+  "Halal",
   "Beurre",
   "Poitrine de poulet",
   "Fromage cheddar",
   "Café",
   "Fraises",
   "Œufs",
-  "Bacon",
   "Lait",
   "Pain",
   "Papier hygiénique",
+];
+
+const DIETARY_FILTERS: Array<{ id: DietaryTag | "all"; label: string }> = [
+  { id: "all", label: "Tous" },
+  { id: "halal", label: "Halal" },
+  { id: "quebec", label: "Aliments du QC" },
+  { id: "bio", label: "Bio" },
+  { id: "sans_gluten", label: "Sans gluten" },
 ];
 
 export function CompareView({
   postalCode,
   initialQuery = "",
   priceMatchStore,
+  loyaltyCards = [],
   isInList,
   onSelectItem,
   onAddToList,
@@ -54,6 +66,7 @@ export function CompareView({
   });
   const [sortBy, setSortBy] = useState<"price" | "unit" | "discount">("price");
   const [storeFilter, setStoreFilter] = useState<string>("Tous");
+  const [dietaryFilter, setDietaryFilter] = useState<DietaryTag | "all">("all");
 
   const items = useMemo(
     () => (searchState.key === searchKey ? searchState.items : []),
@@ -92,9 +105,11 @@ export function CompareView({
   }, [items]);
 
   const sortedItems = useMemo(() => {
-    const filtered = items.filter((i) =>
-      storeFilter === "Tous" ? true : i.merchant === storeFilter
-    );
+    const filtered = items.filter((i) => {
+      if (storeFilter !== "Tous" && i.merchant !== storeFilter) return false;
+      if (dietaryFilter !== "all" && !(i.dietaryTags ?? []).includes(dietaryFilter)) return false;
+      return true;
+    });
     return [...filtered].sort((a, b) => {
       if (sortBy === "unit") {
         const ua = a.unitInfo?.per100g ?? a.unitInfo?.per100ml ?? a.unitInfo?.perUnit ?? 99999;
@@ -111,7 +126,7 @@ export function CompareView({
       if (b.price === null) return -1;
       return a.price - b.price;
     });
-  }, [items, storeFilter, sortBy]);
+  }, [items, storeFilter, dietaryFilter, sortBy]);
 
   const cheapestPrice = useMemo(() => {
     const valid = sortedItems.map((i) => i.price).filter((p): p is number => p !== null);
@@ -179,6 +194,25 @@ export function CompareView({
           ))}
         </div>
 
+        {/* Dietary filter bar (Halal, Aliments du QC, Bio, Sans gluten) */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[11px] font-semibold text-[#7F8782] mr-1">Filtre :</span>
+          {DIETARY_FILTERS.map((df) => (
+            <button
+              key={df.id}
+              type="button"
+              onClick={() => setDietaryFilter(df.id)}
+              className={`rounded-lg px-2.5 py-1 text-xs font-bold transition cursor-pointer ${
+                dietaryFilter === df.id
+                  ? "bg-[#114B3C] text-white"
+                  : "bg-[#FAF8F4] border border-[#E5DFD3] text-[#535C57] hover:border-[#114B3C]"
+              }`}
+            >
+              {df.label}
+            </button>
+          ))}
+        </div>
+
         {/* Sort & Store Filters */}
         {items.length > 0 && (
           <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-[#EFEAE0]">
@@ -232,8 +266,7 @@ export function CompareView({
         </div>
       ) : sortedItems.length === 0 ? (
         <div className="qc-card p-12 text-center text-sm text-[#535C57]">
-          Aucun article trouvé pour « <strong>{activeQuery}</strong> » cette semaine. Essaie un mot
-          plus général (ex. <em>poulet</em>, <em>fromage</em>, <em>café</em>).
+          Aucun article trouvé pour « <strong>{activeQuery}</strong> » avec ce filtre cette semaine.
         </div>
       ) : (
         <div className="space-y-2.5">
@@ -242,6 +275,8 @@ export function CompareView({
             const isBest = idx === 0 && it.price !== null;
             const canPriceMatch =
               it.merchant.toLowerCase() !== priceMatchStore.toLowerCase();
+            const hasActiveLoyalty =
+              it.loyaltyInfo && loyaltyCards.includes(it.loyaltyInfo.program);
 
             return (
               <div
@@ -272,7 +307,7 @@ export function CompareView({
                   </div>
 
                   <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2 mb-0.5">
+                    <div className="flex flex-wrap items-center gap-1.5 mb-0.5">
                       <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#114B3C]">
                         {it.merchantLogo && (
                           // eslint-disable-next-line @next/next/no-img-element
@@ -285,6 +320,21 @@ export function CompareView({
                         {it.merchant}
                       </span>
                       <span className="text-[11px] text-[#7F8782]">{it.aisle}</span>
+                      {(it.dietaryTags ?? []).includes("halal") && (
+                        <span className="rounded bg-[#114B3C] px-1.5 py-0.5 text-[10px] font-extrabold text-white">
+                          Halal
+                        </span>
+                      )}
+                      {(it.dietaryTags ?? []).includes("quebec") && (
+                        <span className="rounded bg-[#E6F2EE] px-1.5 py-0.5 text-[10px] font-bold text-[#114B3C]">
+                          Québec
+                        </span>
+                      )}
+                      {it.shrinkflation?.detected && (
+                        <span className="rounded bg-[#FDF4E3] px-1.5 py-0.5 text-[10px] font-bold text-[#8F5D0B]">
+                          Format -{it.shrinkflation.shrinkPercent}%
+                        </span>
+                      )}
                       {it.discountPercent && it.discountPercent >= 10 && (
                         <span className="rounded bg-[#FCECE7] px-1.5 py-0.5 text-[10px] font-bold text-[#D94E28]">
                           -{it.discountPercent}%
@@ -302,6 +352,11 @@ export function CompareView({
                           <Scale className="h-3 w-3" />
                           {it.unitInfo.displayBadge}
                           {it.unitInfo.secondaryBadge ? ` · ${it.unitInfo.secondaryBadge}` : ""}
+                        </span>
+                      )}
+                      {hasActiveLoyalty && it.loyaltyInfo && (
+                        <span className="rounded-md bg-[#F3FAF7] border border-[#B6DDD0] px-2 py-0.5 font-mono text-[11px] font-bold text-[#114B3C]">
+                          Net {it.loyaltyInfo.programLabel} : {formatCAD(it.loyaltyInfo.netPrice)}
                         </span>
                       )}
                       {it.saleStory && (

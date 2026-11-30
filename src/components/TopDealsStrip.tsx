@@ -15,6 +15,7 @@ import type { FlyerItem, GroceryAisle } from "@/lib/types";
 
 interface TopDealsStripProps {
   postalCode: string;
+  defaultHalal?: boolean;
   isInList: (flyerItemId: number) => boolean;
   onSelectItem: (item: FlyerItem) => void;
   onAddToList: (item: FlyerItem) => void;
@@ -23,6 +24,7 @@ interface TopDealsStripProps {
     distinctMerchants: number;
     distinctWeeks: number;
     lastObservedAt: string | null;
+    backend?: "supabase" | "sqlite";
   }) => void;
 }
 
@@ -39,14 +41,16 @@ const AISLE_TABS: Array<{ id: GroceryAisle | "Tous"; label: string }> = [
 
 export function TopDealsStrip({
   postalCode,
+  defaultHalal = false,
   isInList,
   onSelectItem,
   onAddToList,
   onStatsUpdated,
 }: TopDealsStripProps) {
   const [aisle, setAisle] = useState<GroceryAisle | "Tous">("Tous");
+  const [halalOnly, setHalalOnly] = useState<boolean>(defaultHalal);
   const [expanded, setExpanded] = useState(false);
-  const requestKey = `${postalCode}:${aisle}`;
+  const requestKey = `${postalCode}:${aisle}:${halalOnly ? "1" : "0"}`;
   const [state, setState] = useState<{ key: string; deals: FlyerItem[] }>({
     key: "",
     deals: [],
@@ -60,7 +64,7 @@ export function TopDealsStrip({
     fetch(
       `/api/deals?postalCode=${encodeURIComponent(postalCode)}&aisle=${encodeURIComponent(
         aisle
-      )}&limit=24`
+      )}${halalOnly ? "&halal=1" : ""}&limit=24`
     )
       .then((r) => r.json())
       .then(
@@ -71,6 +75,7 @@ export function TopDealsStrip({
             distinctMerchants: number;
             distinctWeeks: number;
             lastObservedAt: string | null;
+            backend?: "supabase" | "sqlite";
           };
         }) => {
           if (cancelled) return;
@@ -87,7 +92,7 @@ export function TopDealsStrip({
     return () => {
       cancelled = true;
     };
-  }, [postalCode, aisle, requestKey, onStatsUpdated]);
+  }, [postalCode, aisle, halalOnly, requestKey, onStatsUpdated]);
 
   const visibleDeals = expanded ? deals : deals.slice(0, 10);
 
@@ -97,31 +102,47 @@ export function TopDealsStrip({
         <div>
           <h2 className="text-base sm:text-lg font-extrabold text-[#181C1A] flex items-center gap-2">
             <Flame className="h-5 w-5 text-[#D94E28]" />
-            Vedettes de la semaine dans tes épiceries
+            {halalOnly ? "Aubaines Halal de la semaine au Québec" : "Vedettes de la semaine dans tes épiceries"}
           </h2>
           <p className="text-xs text-[#535C57] mt-0.5">
-            Articles réels collectés automatiquement chez Maxi, Super C, IGA, Metro, Provigo et
-            Walmart — clique sur un produit pour voir ses statistiques.
+            {halalOnly
+              ? "Sélection certifiée Halal (Zabiha, Mina, Adonis, Aurès, Al-Safa et circulaires QC)."
+              : "Articles réels collectés automatiquement chez Maxi, Super C, IGA, Metro, Provigo et Walmart."}
           </p>
         </div>
 
-        {deals.length > 10 && (
+        <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => setExpanded((v) => !v)}
-            className="inline-flex items-center gap-1 rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] px-3 py-1.5 text-xs font-bold text-[#114B3C] hover:bg-[#E6F2EE] cursor-pointer"
+            onClick={() => setHalalOnly((v) => !v)}
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-extrabold transition cursor-pointer ${
+              halalOnly
+                ? "border-[#114B3C] bg-[#114B3C] text-white"
+                : "border-[#114B3C]/30 bg-[#F3FAF7] text-[#114B3C] hover:bg-[#E6F2EE]"
+            }`}
           >
-            {expanded ? (
-              <>
-                Réduire <ChevronUp className="h-3.5 w-3.5" />
-              </>
-            ) : (
-              <>
-                Voir tout ({deals.length}) <ChevronDown className="h-3.5 w-3.5" />
-              </>
-            )}
+            <span className="h-2 w-2 rounded-full bg-[#A7E5CE]" />
+            Halal uniquement
           </button>
-        )}
+
+          {deals.length > 10 && (
+            <button
+              type="button"
+              onClick={() => setExpanded((v) => !v)}
+              className="inline-flex items-center gap-1 rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] px-3 py-1.5 text-xs font-bold text-[#114B3C] hover:bg-[#E6F2EE] cursor-pointer"
+            >
+              {expanded ? (
+                <>
+                  Réduire <ChevronUp className="h-3.5 w-3.5" />
+                </>
+              ) : (
+                <>
+                  Voir tout ({deals.length}) <ChevronDown className="h-3.5 w-3.5" />
+                </>
+              )}
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Aisle filter chips */}

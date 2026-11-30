@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { recordPriceSnapshots } from "@/lib/db";
+import { recordPriceSnapshotsStore } from "@/lib/storage";
 import { sanitizePostalCode, searchFlyerItems } from "@/lib/flipp";
 
 export const dynamic = "force-dynamic";
@@ -15,7 +15,7 @@ export async function GET(request: NextRequest) {
 
     const items = await searchFlyerItems(q, postalCode);
     if (items.length > 0) {
-      recordPriceSnapshots(items, postalCode);
+      await recordPriceSnapshotsStore(items, postalCode);
     }
 
     return NextResponse.json({

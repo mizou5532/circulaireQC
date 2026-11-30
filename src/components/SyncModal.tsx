@@ -27,7 +27,10 @@ interface SyncModalProps {
     distinctMerchants: number;
     distinctWeeks: number;
     lastObservedAt: string | null;
+    backend?: "supabase" | "sqlite";
   };
+  familySyncEnabled: boolean;
+  onToggleFamilySync: () => void;
   onClose: () => void;
   onChangePostalCode: (postalCode: string) => void;
   onChangePriceMatchStore: (store: string) => void;
@@ -55,6 +58,8 @@ export function SyncModal({
   postalCode,
   priceMatchStore,
   dbStats,
+  familySyncEnabled,
+  onToggleFamilySync,
   onClose,
   onChangePostalCode,
   onChangePriceMatchStore,
@@ -298,11 +303,46 @@ export function SyncModal({
             </div>
           </div>
 
-          {/* SQLite Price History Database Ingestion */}
+          {/* Family Collaborative Real-time Sync (#9) */}
+          <div className="qc-card p-4 flex items-center justify-between gap-3">
+            <div>
+              <div className="font-extrabold text-sm text-[#181C1A]">
+                Liste familiale partagée en temps réel
+              </div>
+              <p className="text-xs text-[#535C57] mt-0.5">
+                Actualise automatiquement ta liste toutes les 6 secondes : cochez les articles à
+                deux dans le magasin ou ajoutez un oubli depuis la maison.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onToggleFamilySync}
+              className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-extrabold transition cursor-pointer ${
+                familySyncEnabled
+                  ? "bg-[#114B3C] text-white"
+                  : "bg-[#EFEAE0] text-[#535C57]"
+              }`}
+            >
+              {familySyncEnabled ? "Actif ✓" : "Off"}
+            </button>
+          </div>
+
+          {/* Supabase / SQLite Price History Database Ingestion */}
           <div className="qc-card p-4 space-y-3">
-            <div className="flex items-center gap-2 font-extrabold text-sm text-[#181C1A]">
-              <Database className="h-4 w-4 text-[#114B3C]" />
-              Historique SQLite des prix québécois
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 font-extrabold text-sm text-[#181C1A]">
+                <Database className="h-4 w-4 text-[#114B3C]" />
+                Base d&apos;historique des prix québécois
+              </div>
+              <span
+                className={`rounded-full px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wide ${
+                  dbStats.backend === "supabase"
+                    ? "bg-[#E6F2EE] text-[#114B3C]"
+                    : "bg-[#EFEAE0] text-[#535C57]"
+                }`}
+              >
+                {dbStats.backend === "supabase" ? "Supabase Cloud ✓" : "SQLite local (prêt Supabase)"}
+              </span>
             </div>
             <div className="grid grid-cols-3 gap-2 text-center">
               <div className="rounded-xl bg-[#FAF8F4] p-2.5 border border-[#EFEAE0]">
