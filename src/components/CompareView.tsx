@@ -36,6 +36,7 @@ import {
 import { getMonthlyQcHighlights } from "@/lib/seasonality-qc";
 import { isStrictlyRelevantToQuery, passesFoodGuard } from "@/lib/query-relevance";
 import { merchantCanonicalKey } from "@/lib/product-matcher";
+import { isNonFoodMerchant } from "@/lib/food-guard";
 import { addToListLabel, isPriceMatchEligible, isUnpricedItem } from "@/lib/item-actions";
 import {
   COMPARE_SORT_OPTIONS,
@@ -250,6 +251,7 @@ export function CompareView({
       }
     }
     for (const it of rawItems) {
+      if (isNonFoodMerchant(it.merchant)) continue;
       if (!map.has(it.merchant)) {
         map.set(it.merchant, {
           name: it.merchant,
@@ -337,9 +339,10 @@ export function CompareView({
   );
 
   const stores = useMemo(() => {
-    const s = new Set(rawItems.map((i) => i.merchant));
+    // V3.5 (P0-3) : les bannières non alimentaires (Subway, Home Hardware…) ne sont plus proposées
+    const s = new Set(rawItems.filter((i) => passesFoodGuard(i, activeQuery)).map((i) => i.merchant));
     return Array.from(s).sort((a, b) => a.localeCompare(b, "fr-CA"));
-  }, [rawItems]);
+  }, [rawItems, activeQuery]);
 
   // V3.5 (P0-2) : tri sans mélange d'unités ($/lb vs $/100 g vs emballage) + tri par note /10
   const sortedItems = useMemo(() => sortCompareItems(refinedItems, sortBy), [refinedItems, sortBy]);

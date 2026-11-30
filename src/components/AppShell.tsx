@@ -120,6 +120,21 @@ function defaultProfile(): UserProfileState {
   };
 }
 
+/** Empreinte du contenu synchronisé (hors horodatages) — V3.5 (P1-17). */
+function profileContentFingerprint(p: Partial<UserProfileState>): string {
+  return JSON.stringify([
+    p.shoppingLists ?? p.shoppingList ?? [],
+    p.favoriteMerchants ?? [],
+    p.favoriteProducts ?? [],
+    p.staples ?? [],
+    p.budgetHistory ?? [],
+    p.customStoreFilters ?? [],
+    p.loyaltyWallet ?? [],
+    p.postalCode ?? "",
+    p.priceMatchStore ?? "",
+  ]);
+}
+
 function mergeProfileDefaults(raw: Partial<UserProfileState>): UserProfileState {
   const base = defaultProfile();
   const legacyItems = raw.shoppingList ?? [];
@@ -265,9 +280,15 @@ export function AppShell() {
     setActiveTab(tab);
   }, []);
 
+  // V3.5 (P1-17) : empreinte du contenu local pour distinguer l'écho de NOTRE propre sauvegarde
+  // (même contenu, `updatedAt` serveur plus récent) d'une vraie modification venue d'un autre appareil.
+  const profileFingerprintRef = useRef<string>("");
+  const profileSyncLinkedAtRef = useRef<string | null | undefined>(null);
   useEffect(() => {
     profileUpdatedAtRef.current = profile.updatedAt;
-  }, [profile.updatedAt]);
+    profileFingerprintRef.current = profileContentFingerprint(profile);
+    profileSyncLinkedAtRef.current = profile.syncLinkedAt;
+  }, [profile]);
 
   // Apply live appearance settings (surface, accent palette, radius, density, font scale)
   useEffect(() => {
@@ -512,10 +533,15 @@ export function AppShell() {
           data.profile &&
           Date.parse(data.profile.updatedAt) > Date.parse(profileUpdatedAtRef.current) + 1500
         ) {
-          // Une modification venue d'un AUTRE appareil (ou d'une IA connectée) prouve la synchro
+          // Une modification au CONTENU différent (autre appareil ou IA connectée) prouve la synchro ;
+          // l'écho de notre propre sauvegarde (contenu identique) ne compte pas.
+          const remoteDiffers =
+            profileContentFingerprint(data.profile) !== profileFingerprintRef.current;
           const merged = {
             ...mergeProfileDefaults(data.profile),
-            syncLinkedAt: data.profile.syncLinkedAt ?? new Date().toISOString(),
+            syncLinkedAt:
+              data.profile.syncLinkedAt ??
+              (remoteDiffers ? new Date().toISOString() : profileSyncLinkedAtRef.current ?? null),
           };
           setProfile(merged);
           localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));

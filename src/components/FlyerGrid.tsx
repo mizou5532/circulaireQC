@@ -333,7 +333,7 @@ export function FlyerGrid({
             ))}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
             {onOpenSplitView && flyers.length >= 2 && (
               <button
                 type="button"
@@ -361,7 +361,7 @@ export function FlyerGrid({
               onChange={(e) => setFilterText(e.target.value)}
               aria-label="Filtrer les bannières par nom"
               placeholder="Filtrer bannière…"
-              className="w-40 rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] px-3 py-1.5 text-xs focus:border-[#114B3C] focus:bg-white focus:outline-none"
+              className="w-32 sm:w-40 min-w-0 rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] px-3 py-1.5 text-xs focus:border-[#114B3C] focus:bg-white focus:outline-none"
             />
             <button
               onClick={onRefresh}
