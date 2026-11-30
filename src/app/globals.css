@@ -1,0 +1,79 @@
+@import "tailwindcss";
+
+:root {
+  --bg-paper: #f7f5f0;
+  --bg-card: #ffffff;
+  --bg-subtle: #efeae0;
+  --border-warm: #e5dfd3;
+  --ink-primary: #181c1a;
+  --ink-secondary: #535c57;
+  --ink-muted: #7f8782;
+  --brand-forest: #114b3c;
+  --brand-forest-hover: #0c392d;
+  --brand-forest-soft: #e6f2ee;
+  --accent-maple: #d94e28;
+  --accent-maple-soft: #fcece7;
+  --accent-amber: #b87a14;
+  --accent-amber-soft: #fdf4e3;
+}
+
+@theme inline {
+  --color-background: var(--bg-paper);
+  --color-foreground: var(--ink-primary);
+  --font-sans: var(--font-jakarta), system-ui, -apple-system, sans-serif;
+  --font-mono: var(--font-mono), ui-monospace, monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  background-color: var(--bg-paper);
+  color: var(--ink-primary);
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Editorial card surface with subtle tactile paper border */
+.qc-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-warm);
+  border-radius: 14px;
+  box-shadow: 0 1px 2px rgba(24, 28, 26, 0.04);
+  transition: border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease;
+}
+
+.qc-card-interactive:hover {
+  border-color: #cfc6b5;
+  box-shadow: 0 8px 24px rgba(17, 75, 60, 0.08);
+  transform: translateY(-1px);
+}
+
+/* Clean custom scrollbars for desktop flyer viewer & side list */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #d5cec0;
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #b9b09e;
+}
+
+/* Safe area padding for iOS PWA bottom nav */
+.pb-safe {
+  padding-bottom: max(0.65rem, env(safe-area-inset-bottom));
+}

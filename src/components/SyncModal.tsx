@@ -1,0 +1,291 @@
+"use client";
+
+import { useState } from "react";
+import {
+  Check,
+  Cloud,
+  Copy,
+  Database,
+  Loader2,
+  MapPin,
+  RefreshCw,
+  ShieldCheck,
+  Smartphone,
+  X,
+} from "lucide-react";
+
+interface SyncModalProps {
+  open: boolean;
+  syncCode: string;
+  postalCode: string;
+  priceMatchStore: string;
+  dbStats: {
+    totalSnapshots: number;
+    distinctMerchants: number;
+    distinctWeeks: number;
+    lastObservedAt: string | null;
+  };
+  onClose: () => void;
+  onChangePostalCode: (postalCode: string) => void;
+  onChangePriceMatchStore: (store: string) => void;
+  onLinkSyncCode: (code: string) => Promise<{ ok: boolean; message: string }>;
+  onRunBatchSync: () => Promise<{
+    ok: boolean;
+    message: string;
+  }>;
+}
+
+const QC_PRESETS = [
+  { label: "Montréal", code: "H2X1Y4" },
+  { label: "Québec", code: "G1R4P5" },
+  { label: "Laval", code: "H7T2Z7" },
+  { label: "Longueuil", code: "J4K2T4" },
+  { label: "Sherbrooke", code: "J1H1R4" },
+  { label: "Gatineau", code: "J8X3X5" },
+  { label: "Trois-Rivières", code: "G9A5E1" },
+  { label: "Saguenay", code: "G7H5A9" },
+];
+
+export function SyncModal({
+  open,
+  syncCode,
+  postalCode,
+  priceMatchStore,
+  dbStats,
+  onClose,
+  onChangePostalCode,
+  onChangePriceMatchStore,
+  onLinkSyncCode,
+  onRunBatchSync,
+}: SyncModalProps) {
+  const [postalInput, setPostalInput] = useState(postalCode);
+  const [linkInput, setLinkInput] = useState("");
+  const [copied, setCopied] = useState(false);
+  const [linkStatus, setLinkStatus] = useState<string | null>(null);
+  const [linking, setLinking] = useState(false);
+  const [syncingFlyers, setSyncingFlyers] = useState(false);
+  const [syncFeedback, setSyncFeedback] = useState<string | null>(null);
+
+  if (!open) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-[2px] p-0 sm:p-4"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-xl max-h-[92vh] overflow-y-auto rounded-t-2xl sm:rounded-2xl bg-[#F7F5F0] border border-[#E5DFD3] shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between border-b border-[#E5DFD3] bg-white px-5 py-4">
+          <div className="flex items-center gap-2">
+            <Cloud className="h-5 w-5 text-[#114B3C]" />
+            <h2 className="font-extrabold text-base text-[#181C1A]">
+              Réglages, Synchro Téléphone & Base d&apos;historique
+            </h2>
+          </div>
+          <button
+            onClick={onClose}
+            className="rounded-lg p-1.5 text-[#535C57] hover:bg-[#EFEAE0] cursor-pointer"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        <div className="p-5 space-y-4">
+          {/* Desktop <-> Phone Cloud Sync */}
+          <div className="qc-card p-4 space-y-3">
+            <div className="flex items-center gap-2 font-extrabold text-sm text-[#181C1A]">
+              <Smartphone className="h-4 w-4 text-[#114B3C]" />
+              Synchroniser ton ordinateur et ton téléphone
+            </div>
+            <p className="text-xs text-[#535C57] leading-relaxed">
+              Prépare ta liste d&apos;achats sur ordinateur, puis entre ce code sur ton téléphone
+              pour retrouver instantanément ta liste, tes favoris et tes preuves Imbattable au
+              magasin.
+            </p>
+
+            <div className="flex items-center justify-between gap-2 rounded-xl bg-[#F3FAF7] border border-[#B6DDD0] px-3.5 py-2.5">
+              <div>
+                <div className="text-[10px] font-bold uppercase tracking-wider text-[#114B3C]">
+                  Ton code de synchro actif
+                </div>
+                <div className="font-mono text-lg font-extrabold text-[#114B3C] tracking-wider">
+                  {syncCode}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard?.writeText(syncCode);
+                  setCopied(true);
+                  setTimeout(() => setCopied(false), 1800);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#114B3C] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#0C392D] cursor-pointer"
+              >
+                {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                {copied ? "Copié !" : "Copier"}
+              </button>
+            </div>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!linkInput.trim()) return;
+                setLinking(true);
+                setLinkStatus(null);
+                const res = await onLinkSyncCode(linkInput.trim().toUpperCase());
+                setLinkStatus(res.message);
+                setLinking(false);
+                if (res.ok) setLinkInput("");
+              }}
+              className="flex gap-2"
+            >
+              <input
+                type="text"
+                value={linkInput}
+                onChange={(e) => setLinkInput(e.target.value.toUpperCase())}
+                placeholder="Charger un code existant (ex. QC-XXXX-XXXX)"
+                className="flex-1 rounded-xl border border-[#D5CEC0] bg-[#FAF8F4] px-3 py-2 font-mono text-xs uppercase focus:border-[#114B3C] focus:bg-white focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={linking}
+                className="rounded-xl border border-[#114B3C] px-3.5 py-2 text-xs font-bold text-[#114B3C] hover:bg-[#114B3C] hover:text-white transition cursor-pointer"
+              >
+                {linking ? "…" : "Lier"}
+              </button>
+            </form>
+            {linkStatus && <p className="text-xs font-semibold text-[#114B3C]">{linkStatus}</p>}
+          </div>
+
+          {/* Quebec Postal Code */}
+          <div className="qc-card p-4 space-y-3">
+            <div className="flex items-center gap-2 font-extrabold text-sm text-[#181C1A]">
+              <MapPin className="h-4 w-4 text-[#114B3C]" />
+              Code postal (région du Québec)
+            </div>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                onChangePostalCode(postalInput);
+              }}
+              className="flex gap-2"
+            >
+              <input
+                type="text"
+                value={postalInput}
+                onChange={(e) => setPostalInput(e.target.value.toUpperCase())}
+                placeholder="H2X1Y4"
+                maxLength={7}
+                className="w-36 rounded-xl border border-[#D5CEC0] bg-[#FAF8F4] px-3 py-2 font-mono text-sm font-bold uppercase focus:border-[#114B3C] focus:bg-white focus:outline-none"
+              />
+              <button
+                type="submit"
+                className="rounded-xl bg-[#114B3C] px-4 py-2 text-xs font-bold text-white hover:bg-[#0C392D] cursor-pointer"
+              >
+                Appliquer
+              </button>
+            </form>
+            <div className="flex flex-wrap gap-1.5">
+              {QC_PRESETS.map((p) => (
+                <button
+                  key={p.code}
+                  type="button"
+                  onClick={() => {
+                    setPostalInput(p.code);
+                    onChangePostalCode(p.code);
+                  }}
+                  className={`rounded-full px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${
+                    postalCode === p.code
+                      ? "bg-[#114B3C] text-white"
+                      : "bg-[#EFEAE0] text-[#535C57] hover:bg-[#E5DFD3]"
+                  }`}
+                >
+                  {p.label} ({p.code})
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Preferred Price Match Store */}
+          <div className="qc-card p-4 space-y-2.5">
+            <div className="flex items-center gap-2 font-extrabold text-sm text-[#181C1A]">
+              <ShieldCheck className="h-4 w-4 text-[#114B3C]" />
+              Magasin principal pour les Imbattables (Price Match)
+            </div>
+            <div className="flex gap-2">
+              {["Maxi", "Walmart", "Super C"].map((store) => (
+                <button
+                  key={store}
+                  type="button"
+                  onClick={() => onChangePriceMatchStore(store)}
+                  className={`flex-1 rounded-xl border py-2 text-xs font-bold transition cursor-pointer ${
+                    priceMatchStore === store
+                      ? "border-[#114B3C] bg-[#E6F2EE] text-[#114B3C]"
+                      : "border-[#E5DFD3] bg-white text-[#535C57] hover:bg-[#FAF8F4]"
+                  }`}
+                >
+                  {store}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* SQLite Price History Database Ingestion */}
+          <div className="qc-card p-4 space-y-3">
+            <div className="flex items-center gap-2 font-extrabold text-sm text-[#181C1A]">
+              <Database className="h-4 w-4 text-[#114B3C]" />
+              Historique SQLite des prix québécois
+            </div>
+            <div className="grid grid-cols-3 gap-2 text-center">
+              <div className="rounded-xl bg-[#FAF8F4] p-2.5 border border-[#EFEAE0]">
+                <div className="font-mono text-lg font-extrabold text-[#114B3C]">
+                  {dbStats.totalSnapshots}
+                </div>
+                <div className="text-[10px] text-[#535C57]">Relevés enregistrés</div>
+              </div>
+              <div className="rounded-xl bg-[#FAF8F4] p-2.5 border border-[#EFEAE0]">
+                <div className="font-mono text-lg font-extrabold text-[#181C1A]">
+                  {dbStats.distinctMerchants}
+                </div>
+                <div className="text-[10px] text-[#535C57]">Bannières suivies</div>
+              </div>
+              <div className="rounded-xl bg-[#FAF8F4] p-2.5 border border-[#EFEAE0]">
+                <div className="font-mono text-lg font-extrabold text-[#181C1A]">
+                  {dbStats.distinctWeeks}
+                </div>
+                <div className="text-[10px] text-[#535C57]">Semaines d&apos;historique</div>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              disabled={syncingFlyers}
+              onClick={async () => {
+                setSyncingFlyers(true);
+                setSyncFeedback(null);
+                const res = await onRunBatchSync();
+                setSyncFeedback(res.message);
+                setSyncingFlyers(false);
+              }}
+              className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#181C1A] py-2.5 text-xs font-bold text-white hover:bg-[#114B3C] transition cursor-pointer disabled:opacity-60"
+            >
+              {syncingFlyers ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <RefreshCw className="h-4 w-4" />
+              )}
+              {syncingFlyers
+                ? "Collecte des circulaires majeurs en cours…"
+                : "Collecter tous les circulaires majeurs QC dans l'historique"}
+            </button>
+            {syncFeedback && (
+              <p className="text-xs font-semibold text-[#114B3C]">{syncFeedback}</p>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

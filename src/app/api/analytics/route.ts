@@ -1,0 +1,46 @@
+import { NextRequest, NextResponse } from "next/server";
+import { buildProductAnalytics } from "@/lib/analytics";
+import { sanitizePostalCode } from "@/lib/flipp";
+import type { TimeRangeKey } from "@/lib/types";
+
+export const dynamic = "force-dynamic";
+
+const VALID_RANGES = new Set<TimeRangeKey>(["30d", "90d", "180d", "365d"]);
+
+export async function GET(request: NextRequest) {
+  try {
+    const sp = request.nextUrl.searchParams;
+    const name = (sp.get("name") ?? "").trim();
+    if (!name) {
+      return NextResponse.json({ error: "Paramètre 'name' requis." }, { status: 400 });
+    }
+
+    const priceRaw = sp.get("price");
+    const origRaw = sp.get("originalPrice");
+    const price = priceRaw ? Number.parseFloat(priceRaw) : null;
+    const originalPrice = origRaw ? Number.parseFloat(origRaw) : null;
+    const merchant = (sp.get("merchant") ?? "Épicerie QC").trim();
+    const description = sp.get("description");
+    const postalCode = sanitizePostalCode(sp.get("postalCode"));
+    const rangeParam = (sp.get("range") ?? "90d") as TimeRangeKey;
+    const range: TimeRangeKey = VALID_RANGES.has(rangeParam) ? rangeParam : "90d";
+
+    const analytics = await buildProductAnalytics({
+      name,
+      price: price !== null && Number.isFinite(price) ? price : null,
+      originalPrice: originalPrice !== null && Number.isFinite(originalPrice) ? originalPrice : null,
+      merchant,
+      description,
+      postalCode,
+      range,
+    });
+
+    return NextResponse.json(analytics);
+  } catch (error) {
+    console.error("[API /analytics]", error);
+    return NextResponse.json(
+      { error: "Impossible de calculer les statistiques de ce produit." },
+      { status: 500 }
+    );
+  }
+}

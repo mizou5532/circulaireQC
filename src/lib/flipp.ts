@@ -1,0 +1,428 @@
+import {
+  classifyAisle,
+  formatPriceDisplay,
+  normalizeHttpsUrl,
+  normalizeProductKey,
+  parseNormalizedUnit,
+  parseNumericPrice,
+} from "./pricing";
+import type { FlyerItem, FlyerPage, FlyerStatus, FlyerSummary } from "./types";
+
+const FLIPP_BASE = "https://backflipp.wishabi.com/flipp";
+
+const MAJOR_QUEBEC_BANNERS = [
+  "maxi",
+  "super c",
+  "iga",
+  "metro",
+  "provigo",
+  "walmart",
+  "adonis",
+  "costco",
+  "jean coutu",
+  "pharmaprix",
+  "avril",
+  "rachelle bery",
+  "rachelle béry",
+  "tigre geant",
+  "tigre géant",
+  "canadian tire",
+  "marché tradition",
+  "marche tradition",
+  "bonichoix",
+  "brunet",
+  "familiprix",
+  "pasquier",
+  "kim phat",
+  "mayrand",
+];
+
+interface CacheEntry<T> {
+  expiresAt: number;
+  data: T;
+}
+
+const memoryCache = new Map<string, CacheEntry<unknown>>();
+const CACHE_TTL_MS = 15 * 60 * 1000;
+
+function getCached<T>(key: string): T | null {
+  const entry = memoryCache.get(key);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    memoryCache.delete(key);
+    return null;
+  }
+  return entry.data as T;
+}
+
+function setCached<T>(key: string, data: T, ttlMs = CACHE_TTL_MS): void {
+  memoryCache.set(key, { data, expiresAt: Date.now() + ttlMs });
+}
+
+export function sanitizePostalCode(input?: string | null): string {
+  const clean = (input ?? "H2X1Y4").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (/^[A-Z]\d[A-Z]\d[A-Z]\d$/.test(clean)) return clean;
+  return "H2X1Y4";
+}
+
+async function fetchJson<T>(url: string): Promise<T> {
+  const res = await fetch(url, {
+    headers: {
+      "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) CirculaireQC/1.0",
+      Accept: "application/json",
+    },
+    next: { revalidate: 900 },
+  });
+  if (!res.ok) {
+    throw new Error(`Flipp API error ${res.status} on ${url}`);
+  }
+  return (await res.json()) as T;
+}
+
+function computeFlyerStatus(validFrom: string, validTo: string, availableFrom: string): FlyerStatus {
+  const now = Date.now();
+  const vf = Date.parse(validFrom);
+  const vt = Date.parse(validTo);
+  const af = Date.parse(availableFrom);
+
+  // Published ahead of valid_from -> Quebec "Avant-première"!
+  if (!Number.isNaN(vf) && vf > now) {
+    return "preview";
+  }
+  // Became available within the last 36 hours
+  if (!Number.isNaN(af) && now - af <= 36 * 3600 * 1000) {
+    return "new";
+  }
+  // Ending within 36 hours
+  if (!Number.isNaN(vt) && vt - now <= 36 * 3600 * 1000 && vt > now) {
+    return "ending_soon";
+  }
+  return "active";
+}
+
+function getBannerRank(merchant: string): number {
+  const low = merchant.toLowerCase();
+  const idx = MAJOR_QUEBEC_BANNERS.findIndex((b) => low.includes(b));
+  return idx === -1 ? 999 : idx;
+}
+
+interface RawFlippFlyer {
+  id: number;
+  merchant?: string;
+  merchant_id?: number;
+  merchant_logo?: string;
+  name?: string;
+  valid_from?: string;
+  valid_to?: string;
+  available_from?: string;
+  categories?: string[];
+  thumbnail_url?: string;
+  path?: string;
+  width?: number;
+  height?: number;
+  resolutions?: number[];
+  postal_code?: string;
+}
+
+export async function fetchFlyersByPostalCode(
+  postalCodeRaw?: string | null,
+  forceRefresh = false
+): Promise<{ postalCode: string; refreshedAt: string; flyers: FlyerSummary[] }> {
+  const postalCode = sanitizePostalCode(postalCodeRaw);
+  const cacheKey = `flyers:${postalCode}`;
+
+  if (!forceRefresh) {
+    const cached = getCached<{ postalCode: string; refreshedAt: string; flyers: FlyerSummary[] }>(
+      cacheKey
+    );
+    if (cached) return cached;
+  }
+
+  const raw = await fetchJson<{ refreshed_at?: string; flyers?: RawFlippFlyer[] }>(
+    `${FLIPP_BASE}/flyers?locale=fr-ca&postal_code=${encodeURIComponent(postalCode)}`
+  );
+
+  const flyers: FlyerSummary[] = (raw.flyers ?? [])
+    .filter((f) => Boolean(f.id && f.merchant))
+    .map((f) => {
+      const merchant = (f.merchant ?? "").trim();
+      const validFrom = f.valid_from ?? new Date().toISOString();
+      const validTo = f.valid_to ?? new Date().toISOString();
+      const availableFrom = f.available_from ?? validFrom;
+      const categories = (f.categories ?? []).filter((c) => c !== "All Flyers");
+      const rank = getBannerRank(merchant);
+
+      return {
+        id: f.id,
+        merchant,
+        merchantId: f.merchant_id ?? 0,
+        merchantLogo: normalizeHttpsUrl(f.merchant_logo),
+        name: (f.name ?? "Circulaire de la semaine").trim(),
+        validFrom,
+        validTo,
+        availableFrom,
+        categories,
+        thumbnailUrl: normalizeHttpsUrl(f.thumbnail_url),
+        path: f.path ?? null,
+        width: Number(f.width ?? 2048),
+        height: Number(f.height ?? 2560),
+        resolutions: Array.isArray(f.resolutions) ? f.resolutions : [],
+        postalCode,
+        status: computeFlyerStatus(validFrom, validTo, availableFrom),
+        isMajorQuebecGrocery: rank < 999 || categories.includes("Groceries"),
+      };
+    })
+    .sort((a, b) => {
+      // Preview flyers first, then major Quebec grocery banners, then alphabetical
+      if (a.status === "preview" && b.status !== "preview") return -1;
+      if (b.status === "preview" && a.status !== "preview") return 1;
+      const ra = getBannerRank(a.merchant);
+      const rb = getBannerRank(b.merchant);
+      if (ra !== rb) return ra - rb;
+      return a.merchant.localeCompare(b.merchant, "fr-CA");
+    });
+
+  const payload = {
+    postalCode,
+    refreshedAt: raw.refreshed_at ?? new Date().toISOString(),
+    flyers,
+  };
+  setCached(cacheKey, payload);
+  return payload;
+}
+
+interface RawFlyerDetail {
+  pages?: Array<{
+    id: number;
+    page: number;
+    name?: string;
+    left: number;
+    right: number;
+    top: number;
+    bottom: number;
+  }>;
+  items?: Array<{
+    id: number;
+    flyer_id?: number;
+    name?: string;
+    brand?: string | null;
+    description?: string | null;
+    sale_story?: string | null;
+    price?: string | number | null;
+    original_price?: string | number | null;
+    pre_price_text?: string | null;
+    post_price_text?: string | null;
+    cutout_image_url?: string | null;
+    valid_from?: string | null;
+    valid_to?: string | null;
+    left?: number;
+    right?: number;
+    top?: number;
+    bottom?: number;
+    discount?: number | null;
+  }>;
+}
+
+export async function fetchFlyerDetail(
+  flyerId: number,
+  postalCodeRaw?: string | null
+): Promise<{ flyer: FlyerSummary; pages: FlyerPage[]; items: FlyerItem[] }> {
+  const postalCode = sanitizePostalCode(postalCodeRaw);
+  const cacheKey = `flyer_detail:${postalCode}:${flyerId}`;
+  const cached = getCached<{ flyer: FlyerSummary; pages: FlyerPage[]; items: FlyerItem[] }>(
+    cacheKey
+  );
+  if (cached) return cached;
+
+  const [{ flyers }, rawDetail] = await Promise.all([
+    fetchFlyersByPostalCode(postalCode),
+    fetchJson<RawFlyerDetail>(
+      `${FLIPP_BASE}/flyers/${flyerId}?locale=fr-ca&postal_code=${encodeURIComponent(postalCode)}`
+    ),
+  ]);
+
+  const foundFlyer = flyers.find((f) => f.id === flyerId);
+  const flyer: FlyerSummary = foundFlyer ?? {
+    id: flyerId,
+    merchant: "Circulaire",
+    merchantId: 0,
+    merchantLogo: null,
+    name: "Circulaire de la semaine",
+    validFrom: new Date().toISOString(),
+    validTo: new Date().toISOString(),
+    availableFrom: new Date().toISOString(),
+    categories: ["Groceries"],
+    thumbnailUrl: null,
+    path: null,
+    width: 2048,
+    height: 2560,
+    resolutions: [],
+    postalCode,
+    status: "active",
+    isMajorQuebecGrocery: true,
+  };
+
+  const pages: FlyerPage[] = (rawDetail.pages ?? [])
+    .map((p, idx) => ({
+      id: p.id,
+      page: p.page ?? idx + 1,
+      name: p.name ?? `Page ${p.page ?? idx + 1}`,
+      left: Number(p.left ?? 0),
+      right: Number(p.right ?? flyer.width),
+      top: Number(p.top ?? 0),
+      bottom: Number(p.bottom ?? -flyer.height),
+    }))
+    .sort((a, b) => a.page - b.page);
+
+  const items: FlyerItem[] = (rawDetail.items ?? [])
+    .filter((it) => Boolean(it.id && it.name))
+    .map((it) => {
+      const name = (it.name ?? "").trim();
+      const price = parseNumericPrice(it.price, it.pre_price_text, it.sale_story);
+      const originalPrice = parseNumericPrice(it.original_price);
+      const unitInfo = parseNormalizedUnit(
+        price,
+        name,
+        it.description,
+        it.post_price_text,
+        it.sale_story
+      );
+      const left = Number(it.left ?? 0);
+      const right = Number(it.right ?? 0);
+      const top = Number(it.top ?? 0);
+      const bottom = Number(it.bottom ?? 0);
+      const cx = (left + right) / 2;
+
+      const matchedPage = pages.find((p) => cx >= p.left && cx <= p.right);
+      const discountPercent =
+        it.discount && it.discount > 0
+          ? Math.round(it.discount)
+          : price && originalPrice && originalPrice > price
+            ? Math.round(((originalPrice - price) / originalPrice) * 100)
+            : null;
+
+      return {
+        id: it.id,
+        flyerId,
+        merchant: flyer.merchant,
+        merchantId: flyer.merchantId,
+        merchantLogo: flyer.merchantLogo,
+        name,
+        brand: it.brand ?? null,
+        description: it.description ?? null,
+        saleStory: it.sale_story ?? null,
+        price,
+        originalPrice,
+        priceDisplay: formatPriceDisplay(price, it.pre_price_text, it.post_price_text, it.sale_story),
+        prePriceText: it.pre_price_text ?? null,
+        postPriceText: it.post_price_text ?? null,
+        cutoutImageUrl: normalizeHttpsUrl(it.cutout_image_url),
+        validFrom: it.valid_from ?? flyer.validFrom,
+        validTo: it.valid_to ?? flyer.validTo,
+        left,
+        right,
+        top,
+        bottom,
+        pageNumber: matchedPage?.page ?? 1,
+        aisle: classifyAisle(name, it.description),
+        normalizedKey: normalizeProductKey(name),
+        unitInfo,
+        discountPercent,
+      };
+    });
+
+  const payload = { flyer, pages, items };
+  setCached(cacheKey, payload);
+  return payload;
+}
+
+interface RawSearchItem {
+  id: number;
+  flyer_item_id?: number;
+  flyer_id?: number;
+  merchant_id?: number;
+  merchant_name?: string;
+  merchant_logo?: string;
+  name?: string;
+  current_price?: number | string | null;
+  original_price?: number | string | null;
+  pre_price_text?: string | null;
+  post_price_text?: string | null;
+  sale_story?: string | null;
+  clean_image_url?: string | null;
+  clipping_image_url?: string | null;
+  valid_from?: string | null;
+  valid_to?: string | null;
+  left?: number;
+  right?: number;
+  top?: number;
+  bottom?: number;
+}
+
+export async function searchFlyerItems(
+  query: string,
+  postalCodeRaw?: string | null
+): Promise<FlyerItem[]> {
+  const q = query.trim();
+  if (!q) return [];
+
+  const postalCode = sanitizePostalCode(postalCodeRaw);
+  const cacheKey = `search:${postalCode}:${q.toLowerCase()}`;
+  const cached = getCached<FlyerItem[]>(cacheKey);
+  if (cached) return cached;
+
+  const raw = await fetchJson<{ items?: RawSearchItem[] }>(
+    `${FLIPP_BASE}/items/search?locale=fr-ca&postal_code=${encodeURIComponent(
+      postalCode
+    )}&q=${encodeURIComponent(q)}`
+  );
+
+  const items: FlyerItem[] = (raw.items ?? [])
+    .filter((it) => Boolean(it.name && it.merchant_name))
+    .map((it) => {
+      const name = (it.name ?? "").trim();
+      const price = parseNumericPrice(it.current_price, it.pre_price_text, it.sale_story);
+      const originalPrice = parseNumericPrice(it.original_price);
+      const unitInfo = parseNormalizedUnit(
+        price,
+        name,
+        it.post_price_text,
+        it.sale_story
+      );
+      const discountPercent =
+        price && originalPrice && originalPrice > price
+          ? Math.round(((originalPrice - price) / originalPrice) * 100)
+          : null;
+
+      return {
+        id: it.flyer_item_id ?? it.id,
+        flyerId: it.flyer_id ?? 0,
+        merchant: (it.merchant_name ?? "").trim(),
+        merchantId: it.merchant_id,
+        merchantLogo: normalizeHttpsUrl(it.merchant_logo),
+        name,
+        brand: null,
+        description: null,
+        saleStory: it.sale_story ?? null,
+        price,
+        originalPrice,
+        priceDisplay: formatPriceDisplay(price, it.pre_price_text, it.post_price_text, it.sale_story),
+        prePriceText: it.pre_price_text ?? null,
+        postPriceText: it.post_price_text ?? null,
+        cutoutImageUrl: normalizeHttpsUrl(it.clean_image_url ?? it.clipping_image_url),
+        validFrom: it.valid_from ?? null,
+        validTo: it.valid_to ?? null,
+        left: Number(it.left ?? 0),
+        right: Number(it.right ?? 0),
+        top: Number(it.top ?? 0),
+        bottom: Number(it.bottom ?? 0),
+        aisle: classifyAisle(name, it.sale_story),
+        normalizedKey: normalizeProductKey(name),
+        unitInfo,
+        discountPercent,
+      };
+    });
+
+  setCached(cacheKey, items, 10 * 60 * 1000);
+  return items;
+}

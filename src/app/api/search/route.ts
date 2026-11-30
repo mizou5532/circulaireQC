@@ -1,0 +1,33 @@
+import { NextRequest, NextResponse } from "next/server";
+import { recordPriceSnapshots } from "@/lib/db";
+import { sanitizePostalCode, searchFlyerItems } from "@/lib/flipp";
+
+export const dynamic = "force-dynamic";
+
+export async function GET(request: NextRequest) {
+  try {
+    const q = (request.nextUrl.searchParams.get("q") ?? "").trim();
+    const postalCode = sanitizePostalCode(request.nextUrl.searchParams.get("postalCode"));
+
+    if (!q) {
+      return NextResponse.json({ query: "", postalCode, items: [] });
+    }
+
+    const items = await searchFlyerItems(q, postalCode);
+    if (items.length > 0) {
+      recordPriceSnapshots(items, postalCode);
+    }
+
+    return NextResponse.json({
+      query: q,
+      postalCode,
+      items,
+    });
+  } catch (error) {
+    console.error("[API /search]", error);
+    return NextResponse.json(
+      { error: "Erreur lors de la recherche multi-magasins." },
+      { status: 502 }
+    );
+  }
+}
