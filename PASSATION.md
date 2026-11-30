@@ -207,15 +207,15 @@ circulaireQC/
     - Onglet **`🤖 Connexion IA (MCP)`** dans `SettingsModal.tsx` (raccourci dans `Plus ▾` bureau & mobile) : activation 1 clic + flush immédiat Supabase, copie JSON MCP / commande `claude mcp add` / OpenAPI / Prompt universel, et bouton **« Tester la connexion IA »** en direct.
   - [x] **Validation complète** : 85/85 tests unitaires (`npm test`, 23 suites), 0 erreur/warning ESLint, build Next.js 16 OK, tests E2E live MCP/REST/sécurité et tests E2E Chrome headless (`0` exception JS, pavé tactile + UI Connexion IA vérifiés).
 
-### 🟡 En cours / Planifié (V3.5 — Plan QA complet en attente d'accord utilisateur)
-- [ ] **Plan complet documenté dans [`QA_PLAN_V35.md`](./QA_PLAN_V35.md)** suite au compte rendu QA exhaustif Bureau (Critique `#1`–`#6`, Majeur `#7`–`#18`, Moyen/Mineur `#19`–`#22`) + Mobile (`A1`–`A13`, `B14`–`B25`).
+### ✅ V3.5 — Plan QA complet exécuté (Lots 1 → 7, en production le 30 nov. 2026)
+- [x] **Plan complet documenté et coché dans [`QA_PLAN_V35.md`](./QA_PLAN_V35.md)** suite au compte rendu QA exhaustif Bureau (Critique `#1`–`#6`, Majeur `#7`–`#18`, Moyen/Mineur `#19`–`#22`) + Mobile (`A1`–`A13`, `B14`–`B25`).
 - [x] **Lot 1 (P0)** ✅ : Crash scanneur « Nutella 725g » (`BarcodeScannerModal.tsx` + `/api/barcode/[code]` + `ErrorBoundary.tsx` + `error.tsx` / `global-error.tsx`), bug `$/lb` vs `/kg` facteur `2,2×` (`pricing.ts`), tri comparateur multi-unités + tri note `/10` (`compare-sort.ts`), garde non alimentaire (`food-guard.ts`) & intention de recherche (`query-relevance.ts`).
 - [x] **Lot 2 (P0)** ✅ : Fiabilité Planificateur (`planner-engine.ts` : intention souple, dimension `$/lb`/`$/100 ml`, enrichissement top 5, unités explicites, `Économie : +X $`, aperçu avant envoi) & note unifiée (`deal-score.ts` dans `analytics.ts`, Podium trié par note `/10`, Duel sur aubaines qualifiées).
 - [x] **Lot 3 (P1)** ✅ : Déduplication (`dedupe.ts` : recherche canonique, grille, `SplitFlyerView`, favoris), refonte `classifyAisle` (priorités + `œ → oe`), « Avec os ? » seulement ≥ 60 % viandes, multipacks bière & zéro `$/100ml` non-food.
 - [x] **Lot 4 (P1)** ✅ : Articles sans prix (`item-actions.ts`, `+ Rappel`), `formatSavings` `+4,02 $` vert, compteurs `restants/total`, Budget liste active / toutes, Aubaines « Voir tout », Halal ON/OFF + reset + bandeau, alertes pertinentes (`alert-matching.ts`) + vignettes `SafeThumb`.
 - [x] **Lot 5 (P1)** ✅ : Lecteur responsive (`computeFlyerFitBox` + `ResizeObserver`), zoom conservé, préchargement P+1, repère zones, recherche mobile pleine largeur, `X / Y`, `↺ 100 %` ; StatCan 3 mois, cycle honnête, `/lb` ; nav mobile `Tournée` + `Plus` ; dégradés de défilement ; Vedettes alimentaires ; `StoreListsManager` dans Favoris.
 - [x] **Lot 6 (P1/P2)** ✅ : `formatCAD` `\u00A0$`, titres Flipp traduits (`flyer-title.ts`), tri `FlyerGrid`, confirmations destructrices, `syncLinkedAt` (statut synchro honnête), `aria-label` (~45 boutons) & « Expert (Courbe escalier) ».
-- [ ] **Lot 7 (Validation)** : Rejeu E2E complet Chrome Bureau & Mobile + déploiement production.
+- [x] **Lot 7 (Validation)** ✅ : Rejeu E2E Playwright Bureau 1440×920 + Mobile iPhone 13 (47 vérifications) en local puis sur https://circulaire-qc.vercel.app/ ; 3 constats corrigés (`235e4ce`) : statut synchro faussement « lié » sur profil neuf, Subway dans les filtres, débordement horizontal mobile.
 
 ### 📋 Pistes d'amélioration ultérieures (V4)
 - [ ] **Nettoyage SQL ponctuel dans Supabase** : exécuter le `DELETE` mentionné en §3.4 pour purger définitivement les anciennes lignes Costco `$5` antérieures à V3.3 (déjà filtrées côté code, mais plus propre en base).
@@ -258,8 +258,10 @@ circulaireQC/
 30. **Lecteur (V3.5)** : `baseFitW/H` viennent de `computeFlyerFitBox()` (ResizeObserver) — ne jamais remettre de tailles figées. Hors plein écran, une page étroite peut dépasser la hauteur visible (la page HTML défile naturellement à 100 %, comportement V3.4 de `shouldCaptureWheelPan`). Le zoom est conservé entre pages via `initialZoom` + alignement haut dans un `requestAnimationFrame` (jamais de `setState` synchrone dans l'effet). Le préchargement P+1 crée des `new Image()` après 1,2 s, sans état React.
 31. **Typographie (V3.5)** : `formatCAD` renvoie `4,77\u00A0$` (espace INSÉCABLE). Les tests doivent attendre `\u00A0` ; ne jamais construire un montant à la main avec `" $"` (test de garde dans `v35-lot6.test.ts`).
 32. **Synchro (V3.5)** : `syncLinkedAt` (extras_json) est la seule source du statut « Synchronisé multi-appareils ✓ ». Tout nouveau champ de profil doit être ajouté à `storage.ts` (lecture + écriture), `db.ts` (`ProfileExtras` + lecture + écriture) ET `/api/profile` PUT, sinon il est perdu au prochain aller-retour.
+33. **Synchro — écho de sa propre sauvegarde (V3.5 Lot 7)** : le serveur réécrit `updatedAt` à chaque `PUT /api/profile`, donc le sondage 6 s voit TOUJOURS un profil « plus récent » après sa propre sauvegarde. Ne jamais en déduire une modification distante sans comparer `profileContentFingerprint()` (AppShell).
+34. **Largeur mobile (V3.5 Lot 7)** : toute nouvelle rangée d'outils doit être `flex-wrap` (un `<select>` ajouté dans `FlyerGrid` rendait la page large de 481 px sur un écran de 390 px). Vérifier `document.documentElement.scrollWidth === clientWidth` à 390 px.
 23. **Tri comparateur (V3.5)** : ne jamais trier sur `a.price - b.price` brut ni sur `per100g ?? per100ml ?? perUnit` mélangés — toujours passer par `sortCompareItems()` (`compare-sort.ts`).
-20. **Pièges découverts par l'audit QA du 30 nov. 2026 (à corriger en V3.5 — voir `QA_PLAN_V35.md`)** :
+20. **Pièges découverts par l'audit QA du 30 nov. 2026 (✅ tous corrigés en V3.5 — voir `QA_PLAN_V35.md`)** :
     - `pricing.ts` (`parseNormalizedUnit`) : Flipp envoie `postPriceText = "LB"` sans `/`, ce qui faisait rater la branche `/lb` et tomber sur `/kg` dans `description` (erreur facteur `2,20462×`).
     - `pricing.ts` (`classifyAisle`) : normalisait NFD sans `œ → oe` (classait `Œufs` en `Autres`) et testait `Fruits & légumes` avant `Pharmacie & maison` / `Garde-manger`.
     - `BarcodeScannerModal.tsx` : accédait à `result.offers.length` même quand `/api/barcode/[code]` renvoyait une erreur `{ error }` sans champ `offers`.
@@ -347,4 +349,10 @@ circulaireQC/
 - `ShoppingListView.tsx` & `BudgetView.tsx` (confirmations 2 étapes), `types.ts` / `storage.ts` / `db.ts` / `api/profile` (`syncLinkedAt`), `AppShell.tsx` (pose de `syncLinkedAt`), `SettingsModal.tsx` (statut honnête, code postal « défaut »), `LoyaltyWalletModal.tsx`.
 - `aria-label` ajoutés dans `BarcodeScannerModal`, `CompareView`, `FavoritesView`, `FlyerViewer`, `LoyaltyWalletModal`, `ProductModal`, `PromosView`, `RecordsStrip`, `ShoppingListView`, `SplitFlyerView`, `TopDealsStrip` ; « Expert (Courbe escalier) ».
 - Tests `v35-lot6.test.ts` (+ mise à jour des attentes `\u00A0` dans 8 fichiers de tests) → 173/173, lint 0/0, build OK.
+
+### 2026-11-30 — Claude (Session 14 — V3.5 Lot 7 : Validation E2E & production)
+- Script Playwright (Chrome headless) Bureau 1440×920 + Mobile iPhone 13 : Nutella 725g, Comparer « poulet » / « beurre », Planificateur Pack Classique & Halal, lecteur & grille Maxi, Aubaines, Favoris (+ « Plus » mobile), Budget, Réglages, 0 exception JS.
+- Constats corrigés (`235e4ce`) : `AppShell.tsx` (`profileContentFingerprint` → plus de faux « Synchronisé multi-appareils »), `CompareView.tsx` (bannières non alimentaires hors filtres), `FlyerGrid.tsx` (`flex-wrap`, 0 débordement horizontal sur 8 onglets à 390 px).
+- Résultats : local 47/47 (le contrôle Réglages mobile vérifié sur l'onglet « Synchro », la carte de statut étant réservée à la barre latérale bureau) ; production Vercel (`235e4ce`, READY) 46/47 avec le même artefact de test. Open Food Facts injoignable depuis Vercel pendant le test → secours par nom `?hint=` opérationnel en production.
+- Bilan V3.5 : 173 tests unitaires (+88), lint 0/0, build OK, 8 commits sur `main` (`61ee6e9` → `235e4ce`).
 
