@@ -64,9 +64,21 @@ export function formatPriceDisplay(
     return "Voir circulaire";
   }
   const base = formatCAD(price);
-  const post = (postText ?? "").trim();
-  if (post && post.length <= 16) {
-    return `${base} ${post}`;
+  const rawPost = (postText ?? "").trim();
+  if (rawPost) {
+    // Normalize verbose suffixes like "/lb - 16,51$/kg" or "LBS" -> "/lb"
+    if (/^\/?\s*(?:lb|lbs|livre|livres)\b/i.test(rawPost) || /\/\s*(?:lb|lbs)\b/i.test(rawPost)) {
+      return `${base}/lb`;
+    }
+    if (/^\/?\s*kg\b/i.test(rawPost) || /\/\s*kg\b/i.test(rawPost)) {
+      return `${base}/kg`;
+    }
+    if (/^\/?\s*(?:ch\.?|ea\.?|un\.?|unité)\b/i.test(rawPost)) {
+      return `${base}/ch.`;
+    }
+    if (rawPost.length <= 8) {
+      return `${base} ${rawPost}`;
+    }
   }
   if (preText && /(\d+)\s*(?:\/|pour)/i.test(preText)) {
     return `${base} / u.`;

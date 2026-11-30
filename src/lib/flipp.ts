@@ -470,6 +470,10 @@ export interface EnrichedItemDetail {
   dietaryTags: ReturnType<typeof detectDietaryTags>;
   loyaltyInfo: ReturnType<typeof detectLoyaltyReward>;
   shrinkflation: ReturnType<typeof detectShrinkflation>;
+  storeUrl: string | null;
+  storeUrlLabel: string | null;
+  isDirectStoreLink: boolean;
+  inStoreOnly: boolean;
 }
 
 interface RawItemDetailWrapper {
@@ -491,6 +495,9 @@ interface RawItemDetailWrapper {
     cutout_image_url?: string | null;
     valid_from?: string | null;
     valid_to?: string | null;
+    ttm_url?: string | null;
+    ttm_label?: string | null;
+    in_store_only?: boolean | null;
   };
 }
 
@@ -499,7 +506,7 @@ export async function fetchItemDetail(
   postalCodeRaw?: string | null
 ): Promise<EnrichedItemDetail | null> {
   const postalCode = sanitizePostalCode(postalCodeRaw);
-  const cacheKey = `item_detail:${postalCode}:${itemId}`;
+  const cacheKey = `item_detail:v2:${postalCode}:${itemId}`;
   const cached = getCached<EnrichedItemDetail | null>(cacheKey);
   if (cached !== null) return cached;
 
@@ -531,6 +538,8 @@ export async function fetchItemDetail(
     it.sale_story
   );
   const merchantName = it.merchant ?? "";
+  const { resolveStoreProductUrl } = await import("./search-taxonomy");
+  const resolvedLink = resolveStoreProductUrl(merchantName, it.name, it.ttm_url);
 
   const enriched: EnrichedItemDetail = {
     id: it.id ?? itemId,
@@ -562,6 +571,10 @@ export async function fetchItemDetail(
       it.post_price_text
     ),
     shrinkflation: detectShrinkflation(`${it.name} ${it.description ?? ""}`, unitInfo),
+    storeUrl: resolvedLink?.url ?? null,
+    storeUrlLabel: resolvedLink?.label ?? null,
+    isDirectStoreLink: Boolean(resolvedLink?.isDirect),
+    inStoreOnly: Boolean(it.in_store_only),
   };
 
   setCached(cacheKey, enriched, 30 * 60 * 1000);

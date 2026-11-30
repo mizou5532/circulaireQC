@@ -155,5 +155,16 @@ circulaireQC/
   4. Supprimer les rechargements répétés lors du changement de période (`30 jours` ↔ `3 mois` ↔ `6 mois` ↔ `1 an`) et de navigation.
   5. Offrir un contrôle complet multi-listes illimitées (nom, couleur, masquer, supprimer, déplacer).
   6. Corriger les statistiques aberrantes (`2,59 $` / `59,99 $` sur ailes Flamingo), passer en fiche **Produit-First** comparant tous les magasins (du moins cher au plus cher) et ajouter plusieurs styles d'affichage configurables dans les paramètres.
-- **Fichiers créés / modifiés** : `src/lib/client-cache.ts`, `src/lib/types.ts`, `src/lib/db.ts`, `src/lib/storage.ts`, `src/lib/analytics.ts`, `src/app/api/profile/route.ts`, `src/components/FlyerGrid.tsx`, `src/components/FlyerViewer.tsx`, `src/components/CompareView.tsx`, `src/components/TopDealsStrip.tsx`, `src/components/FavoritesView.tsx`, `src/components/ShoppingListView.tsx`, `src/components/PriceChart.tsx`, `src/components/ProductModal.tsx`, `src/components/SyncModal.tsx`, `src/components/AppShell.tsx`, `PASSATION.md`.
+- **Fichiers créés / modifiés** : `src/lib/client-cache.ts`, `src/lib/types.ts`, `src/lib/db.ts`, `src/lib/storage.ts`, `src/lib/analytics.ts`, `src/app/api/profile/route.ts`, `src/components/FlyerGrid.tsx`, `src/components/FlyerViewer.tsx`, `src/components/CompareView.tsx`, `src/components/TopDealsStrip.tsx`, `src/components/FavoritesView.tsx`, `src/components/ShoppingListView.tsx`, `src/components/PriceChart.tsx`, `src/components/ProductModal.tsx`, `src/components/SyncModal.tsx`, `src/components/AppShell.tsx`, `PASSATION.md`. Commit `bf1dbbf`.
+
+### 2026-11-29 — Antigravity (Session 5 — V2.2 Correctifs Affichage, Favoris Vibrants, Arbre d'Affinage, Liens Magasins & Plein Écran Cinéma)
+- **Demandes utilisateur (avec 4 nouvelles captures)** :
+  1. Corriger le chevauchement texte/prix sur les cartes quand `priceDisplay` était long (ex. `7,49 $ /lb - 16,51$/kg` qui écrasait le titre).
+  2. Rendre la page **Favoris** beaucoup plus vivante, colorée, ludique et directement cliquable (grandes cartes bannières teintées aux couleurs de la marque + ouverture au clic + ajout rapide).
+  3. Améliorer fortement la recherche et la classification (**Arbre d'affinage interactif** étape par étape : Viande fraîche vs Charcuterie tranchée vs Pané/surgelé, Désossée vs Avec os, Sans peau, Au poids vs Emballage, etc.) + emojis alimentaires.
+  4. Corriger le bug empêchant la fiche produit de s'ouvrir en **mode plein écran** (`createPortal` dans `document.fullscreenElement ?? document.body` pour `ProductModal` et `PriceMatchSheet`).
+  5. Ajouter un bouton **« Ouvrir sur le site »** sur la fiche produit (utilisant `ttm_url` direct de Flipp quand disponible + liens officiels des catalogues QC majeurs).
+  6. Refonte complète du **mode plein écran circulaire** : suppression des 3 grosses bandes blanches, fond assorti à la couleur du circulaire / Noir pur / Blanc pur, contrôles flottants en verre dépoli très discrets, **zoom direct à la molette** (centré sur le curseur, sans `Ctrl`) et **déplacement libre au clic-glisser**.
+- **Fichiers créés / modifiés** : `src/lib/search-taxonomy.ts`, `src/lib/pricing.ts`, `src/lib/flipp.ts`, `src/components/CompareView.tsx`, `src/components/FavoritesView.tsx`, `src/components/FlyerViewer.tsx`, `src/components/ProductModal.tsx`, `src/components/PriceMatchSheet.tsx`, `src/components/TopDealsStrip.tsx`, `src/components/AppShell.tsx`, `PASSATION.md`.
+
 

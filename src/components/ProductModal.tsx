@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   ArrowDownRight,
   ArrowUpDown,
@@ -10,6 +11,7 @@ import {
   Calendar,
   Check,
   CheckCircle2,
+  ExternalLink,
   Filter,
   Gauge,
   Info,
@@ -18,13 +20,17 @@ import {
   Plus,
   Scale,
   ShieldCheck,
-  Sparkles,
   Store,
   TrendingDown,
   X,
 } from "lucide-react";
 import { getClientCache, setClientCache } from "@/lib/client-cache";
 import { formatCAD } from "@/lib/pricing";
+import {
+  getAisleEmoji,
+  getFoodEmoji,
+  resolveStoreProductUrl,
+} from "@/lib/search-taxonomy";
 import type {
   AnalyticsViewStyle,
   ComparableOffer,
@@ -90,6 +96,10 @@ interface EnrichedDetailPayload {
   dietaryTags?: FlyerItem["dietaryTags"];
   loyaltyInfo?: FlyerItem["loyaltyInfo"];
   shrinkflation?: FlyerItem["shrinkflation"];
+  storeUrl?: string | null;
+  storeUrlLabel?: string | null;
+  isDirectStoreLink?: boolean;
+  inStoreOnly?: boolean;
 }
 
 function formatDateFr(iso: string | null | undefined): string {
@@ -125,7 +135,7 @@ export function ProductModal({
   const [showWatchForm, setShowWatchForm] = useState(false);
 
   const requestKey = item ? `analytics:v2:${item.id}:${postalCode}:${range}` : "";
-  const detailKey = item ? `item_detail:${item.id}:${postalCode}` : "";
+  const detailKey = item ? `item_detail:v2:${item.id}:${postalCode}` : "";
 
   // Read synchronously from memory cache (0 ms switching between time ranges!)
   void analyticsCacheTick;
@@ -337,9 +347,20 @@ export function ProductModal({
     };
   })();
 
-  return (
+  const storeLink = enriched?.storeUrl
+    ? {
+        url: enriched.storeUrl,
+        isDirect: Boolean(enriched.isDirectStoreLink),
+        label: enriched.storeUrlLabel || `Ouvrir sur ${item.merchant}`,
+      }
+    : resolveStoreProductUrl(item.merchant, item.name);
+
+  if (typeof document === "undefined") return null;
+  const portalTarget = document.fullscreenElement ?? document.body;
+
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-[2px] p-0 sm:p-4"
+      className="fixed inset-0 z-[65] flex items-end sm:items-center justify-center bg-black/55 backdrop-blur-[2px] p-0 sm:p-4"
       onClick={onClose}
     >
       <div
@@ -350,7 +371,7 @@ export function ProductModal({
         <div className="flex items-center justify-between gap-3 border-b border-[#E5DFD3] bg-white px-5 py-3.5">
           <div className="flex items-center gap-2.5 min-w-0 flex-wrap">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-[#114B3C] px-2.5 py-1 text-[11px] font-extrabold text-white">
-              <Sparkles className="h-3 w-3" />
+              <span>{getFoodEmoji(item.name, item.aisle)}</span>
               Fiche produit QC
             </span>
             <div className="flex items-center gap-1.5 text-xs text-[#535C57] min-w-0">
@@ -474,20 +495,20 @@ export function ProductModal({
                     </span>
                   )}
                   <span className="rounded-md bg-[#EFEAE0] px-2 py-0.5 text-xs font-medium text-[#535C57]">
-                    {item.aisle}
+                    {getAisleEmoji(item.aisle)} {item.aisle}
                   </span>
                   {Array.from(
                     new Set([...(item.dietaryTags ?? []), ...(enriched?.dietaryTags ?? [])])
                   ).includes("halal") && (
                     <span className="rounded-md bg-[#114B3C] px-2 py-0.5 text-xs font-extrabold text-white">
-                      Halal
+                      🌙 Halal
                     </span>
                   )}
                   {Array.from(
                     new Set([...(item.dietaryTags ?? []), ...(enriched?.dietaryTags ?? [])])
                   ).includes("quebec") && (
                     <span className="rounded-md bg-[#E6F2EE] px-2 py-0.5 text-xs font-bold text-[#114B3C]">
-                      Aliments du Québec
+                      🍁 Aliments du Québec
                     </span>
                   )}
                   {discountPctAbs !== null && discountPctAbs >= 10 && (
@@ -543,7 +564,7 @@ export function ProductModal({
                 {(enriched?.shrinkflation ?? analytics?.shrinkflation ?? item.shrinkflation)
                   ?.detected && (
                   <div className="mt-2 rounded-xl bg-[#FDF4E3] border border-[#ECD5A6] px-3 py-2 text-xs text-[#7D4F07]">
-                    <strong>Alerte Réduflation :</strong>{" "}
+                    <strong>⚠️ Alerte Réduflation :</strong>{" "}
                     {(enriched?.shrinkflation ?? analytics?.shrinkflation ?? item.shrinkflation)
                       ?.message}
                   </div>
@@ -600,6 +621,23 @@ export function ProductModal({
                     <ShieldCheck className="h-4 w-4 text-[#114B3C]" />
                     Imbattable
                   </button>
+
+                  {storeLink && (
+                    <a
+                      href={storeLink.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-[#114B3C]/25 bg-[#F3FAF7] px-3.5 py-2.5 text-sm font-semibold text-[#114B3C] hover:bg-[#114B3C] hover:text-white transition"
+                      title={
+                        storeLink.isDirect
+                          ? `Ouvrir la fiche directe sur le site de ${item.merchant}`
+                          : `Rechercher ce produit sur le site officiel de ${item.merchant}`
+                      }
+                    >
+                      <ExternalLink className="h-4 w-4" />
+                      {storeLink.isDirect ? "Ouvrir sur le site" : `Site ${item.merchant}`}
+                    </a>
+                  )}
 
                   <button
                     onClick={() => setShowWatchForm((v) => !v)}
@@ -825,6 +863,22 @@ export function ProductModal({
                             </div>
                           )}
                         </div>
+
+                        {(() => {
+                          const offerLink = resolveStoreProductUrl(offer.merchant, offer.name);
+                          if (!offerLink) return null;
+                          return (
+                            <a
+                              href={offerLink.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="rounded-lg border border-[#E5DFD3] bg-white p-1.5 text-[#535C57] hover:bg-[#F3FAF7] hover:text-[#114B3C] transition"
+                              title={`Ouvrir sur le site de ${offer.merchant}`}
+                            >
+                              <ExternalLink className="h-4 w-4" />
+                            </a>
+                          );
+                        })()}
 
                         <button
                           type="button"
@@ -1261,6 +1315,7 @@ export function ProductModal({
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    portalTarget
   );
 }

@@ -1051,6 +1051,7 @@ export function AppShell() {
                   setSelectedFlyer(f);
                   setActiveTab("circulaires");
                 }}
+                onToggleFavoriteMerchant={handleToggleFavoriteMerchant}
                 onRemoveFavoriteMerchant={(merchantId) =>
                   updateProfile((prev) => ({
                     ...prev,

@@ -30,14 +30,14 @@ interface TopDealsStripProps {
 }
 
 const AISLE_TABS: Array<{ id: GroceryAisle | "Tous"; label: string }> = [
-  { id: "Tous", label: "Top aubaines" },
-  { id: "Viandes & poissons", label: "Viandes" },
-  { id: "Fruits & légumes", label: "Fruits & légumes" },
-  { id: "Produits laitiers & œufs", label: "Laitiers & œufs" },
-  { id: "Boulangerie", label: "Boulangerie" },
-  { id: "Garde-manger", label: "Garde-manger" },
-  { id: "Boissons", label: "Boissons" },
-  { id: "Pharmacie & maison", label: "Maison & pharma" },
+  { id: "Tous", label: "🔥 Top aubaines" },
+  { id: "Viandes & poissons", label: "🥩 Viandes" },
+  { id: "Fruits & légumes", label: "🥦 Fruits & légumes" },
+  { id: "Produits laitiers & œufs", label: "🧈 Laitiers & œufs" },
+  { id: "Boulangerie", label: "🥖 Boulangerie" },
+  { id: "Garde-manger", label: "🥫 Garde-manger" },
+  { id: "Boissons", label: "☕ Boissons" },
+  { id: "Pharmacie & maison", label: "🧻 Maison & pharma" },
 ];
 
 export function TopDealsStrip({
@@ -210,21 +210,22 @@ export function TopDealsStrip({
                 </div>
 
                 <div className="p-3 flex flex-col flex-1 gap-2">
-                  <div className="flex items-end justify-between gap-2 flex-1">
-                    <div className="min-w-0 flex-1">
-                      <h3 className="text-xs sm:text-sm font-bold text-[#181C1A] line-clamp-2 leading-snug">
-                        {it.name}
-                      </h3>
+                  <h3 className="text-xs sm:text-sm font-bold text-[#181C1A] line-clamp-2 leading-snug">
+                    {it.name}
+                  </h3>
+
+                  <div className="mt-auto pt-1 flex flex-wrap items-end justify-between gap-2">
+                    <div className="min-w-0">
                       {it.unitInfo?.displayBadge && (
-                        <div className="mt-1 inline-flex items-center gap-0.5 font-mono text-[10px] font-semibold text-[#114B3C] truncate">
+                        <div className="inline-flex items-center gap-0.5 rounded-md bg-[#E6F2EE] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#114B3C]">
                           <Scale className="h-2.5 w-2.5 shrink-0" />
-                          {it.unitInfo.displayBadge}
+                          <span>{it.unitInfo.displayBadge}</span>
                         </div>
                       )}
                     </div>
 
-                    <div className="flex flex-col items-end gap-1.5 shrink-0">
-                      <div className="font-mono text-lg font-black text-[#D94E28] tabular-nums leading-none">
+                    <div className="flex items-center gap-1.5 ml-auto shrink-0">
+                      <div className="font-mono text-base sm:text-lg font-black text-[#D94E28] tabular-nums leading-none whitespace-nowrap">
                         {it.priceDisplay}
                       </div>
                       <button

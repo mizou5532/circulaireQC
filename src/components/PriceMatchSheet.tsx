@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { createPortal } from "react-dom";
 import { Calendar, ShieldCheck, Store, X } from "lucide-react";
 
 export interface PriceMatchProofData {
@@ -42,11 +43,13 @@ export function PriceMatchSheet({ proof, targetStore, onClose }: PriceMatchSheet
     return () => window.removeEventListener("keydown", onKey);
   }, [proof, onClose]);
 
-  if (!proof) return null;
+  if (!proof || typeof document === "undefined") return null;
 
-  return (
+  const portalTarget = document.fullscreenElement ?? document.body;
+
+  return createPortal(
     <div
-      className="fixed inset-0 z-[60] flex flex-col bg-white text-[#181C1A]"
+      className="fixed inset-0 z-[70] flex flex-col bg-white text-[#181C1A]"
       role="dialog"
       aria-modal="true"
       aria-label="Preuve circulaire Imbattable"
@@ -129,6 +132,7 @@ export function PriceMatchSheet({ proof, targetStore, onClose }: PriceMatchSheet
           Retour à ma liste d&apos;épicerie
         </button>
       </div>
-    </div>
+    </div>,
+    portalTarget
   );
 }
