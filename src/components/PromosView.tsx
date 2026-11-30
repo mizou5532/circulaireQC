@@ -616,7 +616,10 @@ export function PromosView({
 
         {/* Compact Quick Banner Filter Chips */}
         {data && data.bannerLeaderboard.length > 0 && aspect !== "duel" && (
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+          <div className="relative">
+          {/* V3.5 (A6) : dégradé à droite = rangée défilante */}
+          <div className="pointer-events-none absolute inset-y-0 right-0 z-10 w-8 bg-gradient-to-l from-white to-transparent sm:hidden" />
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 pr-8 sm:pr-0">
             <span className="text-[11px] font-semibold text-[#7F8782] shrink-0 mr-0.5">
               Bannière :
             </span>
@@ -660,6 +663,7 @@ export function PromosView({
                 </button>
               );
             })}
+          </div>
           </div>
         )}
       </div>

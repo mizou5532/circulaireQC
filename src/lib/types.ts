@@ -237,7 +237,8 @@ export interface ProductAnalyticsResponse {
   minPrice: number | null;
   medianPrice: number | null;
   maxPrice: number | null;
-  estimatedPromoCycleWeeks: number;
+  /** V3.5 (P1-15) : `null` tant qu'il n'y a pas au moins 4 semaines de vrais relevés. */
+  estimatedPromoCycleWeeks: number | null;
   dataSourceMode: "verified" | "statcan_augmented" | "market_snapshot" | "building";
   realSnapshotCount: number;
   rejectedOutlierCount: number;

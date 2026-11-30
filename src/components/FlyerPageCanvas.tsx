@@ -15,6 +15,7 @@ import {
   classifyWheelGesture,
   computePinchGeometry,
   computePinchTransform,
+  computePageTileUrls,
   computeWheelZoomFactor,
   normalizeWheelDelta,
   shouldCaptureWheelPan,
@@ -52,6 +53,10 @@ interface FlyerPageCanvasProps {
   onZoomChange?: (zoom: number, pan: { x: number; y: number }) => void;
   onPageItemsCount?: (count: number) => void;
   minHeightClass?: string;
+  /** V3.5 (P1-13) : zoom conservé d'une page à l'autre (la nouvelle page s'ouvre en haut). */
+  initialZoom?: number;
+  /** V3.5 (P1-13) : page suivante dont les tuiles sont préchargées en silence (P+1). */
+  prefetchPage?: FlyerPage | null;
 }
 
 const TILE_SIZE = 256;
@@ -86,13 +91,16 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
       onRemoveFromListByFlyerItemId,
       onZoomChange,
       minHeightClass = "min-h-[68vh]",
+      initialZoom = 1,
+      prefetchPage = null,
     },
     ref
   ) {
     const viewportRef = useRef<HTMLDivElement | null>(null);
-    const [zoom, setZoomState] = useState(1);
+    const startZoom = Math.max(MIN_FLYER_ZOOM, Math.min(MAX_FLYER_ZOOM, initialZoom || 1));
+    const [zoom, setZoomState] = useState(startZoom);
     const [pan, setPanState] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-    const zoomRef = useRef<number>(1);
+    const zoomRef = useRef<number>(startZoom);
     const panRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
     const canvasDimsRef = useRef<{ displayW: number; displayH: number }>({
       displayW: baseFitW,
@@ -301,6 +309,41 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
         displayH: visualCanvas.baseDisplayH,
       };
     }, [visualCanvas]);
+
+    // V3.5 (P1-13) : zoom conservé au changement de page → on aligne la nouvelle page EN HAUT
+    // (dans un rAF : jamais de setState synchrone dans l'effet, règle React 19).
+    const initialZoomRef = useRef(startZoom);
+    useEffect(() => {
+      if (initialZoomRef.current <= 1.02) return;
+      const raf = requestAnimationFrame(() => {
+        const topAligned = clampPan({ x: 0, y: Number.MAX_SAFE_INTEGER / 4 });
+        panRef.current = topAligned;
+        setPanState(topAligned);
+        emitCamera(zoomRef.current, topAligned);
+      });
+      return () => cancelAnimationFrame(raf);
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
+    // V3.5 (P1-13) : préchargement silencieux des tuiles de la page suivante (après ~1,2 s)
+    useEffect(() => {
+      if (!prefetchPage) return;
+      const urls = computePageTileUrls(detail.flyer, prefetchPage, TILE_SIZE);
+      if (!urls.length) return;
+      const imgs: HTMLImageElement[] = [];
+      const timer = window.setTimeout(() => {
+        for (const url of urls) {
+          const img = new Image();
+          img.decoding = "async";
+          img.src = url;
+          imgs.push(img);
+        }
+      }, 1200);
+      return () => {
+        window.clearTimeout(timer);
+        for (const img of imgs) img.src = "";
+      };
+    }, [detail.flyer, prefetchPage]);
 
     const centerOnItem = useCallback(
       (item: FlyerItem) => {
@@ -652,7 +695,7 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
             width: `${visualCanvas.displayW}px`,
             height: `${visualCanvas.displayH}px`,
           }}
-          className="relative bg-white shadow-[0_24px_70px_rgba(0,0,0,0.55)] rounded-md overflow-hidden shrink-0"
+          className="relative bg-[#E9E4DA] shadow-[0_24px_70px_rgba(0,0,0,0.55)] rounded-md overflow-hidden shrink-0"
         >
           {/* Rendered ULTRA-HD Native Wishabi TMS Tiles directly at true display pixels */}
           {visualCanvas.tiles.map((tile) => (
@@ -724,7 +767,9 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
                 }
               };
 
-              let ringClasses = "hover:ring-2 hover:ring-white/90";
+              // V3.5 (P1-13) : repère discret au repos (fin pointillé doux) → on voit que c'est cliquable
+              let ringClasses =
+                "outline outline-1 outline-dashed outline-[#114B3C]/35 hover:outline-none hover:ring-2 hover:ring-white/90";
               if (hovered) {
                 ringClasses = quickCircleMode
                   ? "scale-[1.02] bg-[#114B3C]/12 ring-[3px] ring-[#114B3C] shadow-[0_0_0_5px_rgba(255,255,255,0.9),0_14px_34px_rgba(0,0,0,0.42)]"

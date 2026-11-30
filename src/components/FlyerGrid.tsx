@@ -288,13 +288,21 @@ export function FlyerGrid({
               [
                 { id: "epicerie", label: "Épiceries QC" },
                 { id: "halal_special", label: "Halal & Marchés" },
+                // V3.5 (A13 / P1-11) : jamais de « (0) » trompeur pendant le chargement ;
+                // « Toutes » précise bannières vs circulaires.
                 {
                   id: "avant_premiere",
-                  label: `Nouveaux (${previewGroupCount})`,
+                  label: loading && merchantGroups.length === 0 ? "Nouveaux (…)" : `Nouveaux (${previewGroupCount})`,
                 },
                 { id: "favoris", label: `Favoris (${favoriteMerchants.length})` },
                 { id: "pharmacie", label: "Pharmacies" },
-                { id: "tous", label: `Toutes (${merchantGroups.length})` },
+                {
+                  id: "tous",
+                  label:
+                    loading && merchantGroups.length === 0
+                      ? "Toutes (…)"
+                      : `Toutes (${merchantGroups.length} bannières · ${flyers.length} circulaires)`,
+                },
               ] as Array<{ id: CategoryTab; label: string }>
             ).map((tab) => (
               <button

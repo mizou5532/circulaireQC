@@ -38,11 +38,12 @@
 - [x] Tests : `src/lib/__tests__/v35-lot4.test.ts` (9 tests) — `npm test` 158/158, lint 0/0, build OK.
 
 ### Lot 5 — Lecteur Circulaire, Fiche Produit & Ergonomie Mobile
-- [ ] `[P1-13]` Lecteur responsive (`ResizeObserver`), zoom conservé, préchargement P+1, repère zones, recherche mobile pleine largeur, `Page X / Y`, bouton `↺ 100 %`.
-- [ ] `[P1-15]` Imbattable non autoréférentiel, StatCan `90d = 3 mois`, cycle honnête, plages de poids `~`, `priceDisplay` dans « Meilleur prix ».
-- [ ] `[P1-M1]` Mobile Complet : `Favoris` accessible + `Panier → Tournée`.
-- [ ] `[P1-M2]` Indices de défilement horizontaux + réglages « Ordinateur uniquement ».
-- [ ] `[P1-M3]` États de chargement honnêtes, `TopDealsStrip` & `SplitFlyerView` alimentaires, listes de magasins dans `FavoritesView`.
+- [x] `[P1-13]` Lecteur : boîte d'ajustement mesurée en direct (`ResizeObserver` + `computeFlyerFitBox`, page Maxi p.1 bureau 310 px → 720 px de large, vérifié en Chrome headless 1440×920 & 390×844), zoom CONSERVÉ au changement de page (nouvelle page alignée en haut via `requestAnimationFrame`), préchargement silencieux des tuiles P+1 (`computePageTileUrls`, après 1,2 s), fond `#E9E4DA` au lieu du flash blanc, repère discret en pointillé sur les zones cliquables, recherche du lecteur sur sa propre ligne pleine largeur sur mobile (`A1`), indicateur `X / Y` + dégradé de défilement + défilement auto de la pastille active (`A4`), pourcentage non cliquable + bouton dédié `↺ 100 %` (`A5`). **Aucun changement** au moteur de gestes V3.4 (pincement seulement, pan 2 doigts, `overscroll-none`, `res = 1.0` + `translate3d`).
+- [x] `[P1-15]` Imbattable non autoréférentiel (`item-actions.ts`, Lot 4), `RANGE_TO_MONTHS` exporté (`90d = 3`, `180d = 6`) + mention « N derniers mois publiés par StatCan (mois → mois) », cycle promo honnête (`estimatePromoCycleWeeks` : `null` → « cycle en cours d'observation » sous 4 semaines réelles), plages de poids `isEstimated` (Lot 3), Ritz ≠ Triscuit (Lot 1), statistiques « Plus bas / Médiane / Plus haut » suffixées `/lb` pour le vendu à la livre (le bandeau « Moins cher ailleurs » utilisait déjà `priceDisplay`).
+- [x] `[P1-M1]` Mobile Complet : `Panier` → **`Tournée`** + bouton **`Plus`** (Favoris & alertes, Budget, Cartes, Scanner, Connexion IA) ; feuille « Plus » : « Tournée ».
+- [x] `[P1-M2]` Dégradés de défilement sur les onglets `SettingsModal` (`A7`), les bannières `PromosView` (`A6`) et la pagination du lecteur (`A4`) ; bloc « Largeur de l'interface / Position du panneau » masqué sur mobile avec étiquette « Ordinateur uniquement » (`A12`).
+- [x] `[P1-M3]` `FavoritesView` : « Chargement des circulaires… » au lieu de « En attente » (`A8`) ; `FlyerGrid` : `(…)` pendant le chargement et `Toutes (N bannières · M circulaires)` (`A13`) ; `/api/deals` (Vedettes) : aliments d'épiceries seulement (garde non alimentaire + reclassement rayon) triés par note `/10`, texte `TopDealsStrip` honnête (`B22`) ; `SplitFlyerView` : 2 épiceries alimentaires par défaut (Lot 3) ; nouveau `StoreListsManager.tsx` « Mes listes de magasins favoris » (créer / modifier / supprimer avec confirmation) dans Favoris, handlers partagés avec Comparer.
+- [x] Tests : `src/lib/__tests__/v35-lot5.test.ts` (8 tests) — `npm test` 166/166, lint 0/0, build OK, 0 exception JS (Chrome headless bureau + mobile).
 
 ### Lot 6 — Langue, Typographie, Confirmations, Synchro & Accessibilité
 - [ ] `[P1-14]` `formatCAD` `\u00A0$`, titres Flipp traduits, collures JSX, filtre Avant-première + tri `FlyerGrid`.

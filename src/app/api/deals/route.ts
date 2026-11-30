@@ -18,6 +18,22 @@ import {
   formatCAD,
 } from "@/lib/pricing";
 import type { FlyerItem, GroceryAisle } from "@/lib/types";
+import { classifyAisle, estimateQuickDealScore10 } from "@/lib/pricing";
+import { passesFoodGuard } from "@/lib/query-relevance";
+
+/**
+ * V3.5 (B22) — « Vedettes de la semaine » : UNIQUEMENT des aliments vendus par des épiceries
+ * (plus jamais de chaîne zinguée Princess Auto à 0,99 $), triés par note d'aubaine /10.
+ */
+function keepFoodDealsOnly(items: FlyerItem[], limit: number): FlyerItem[] {
+  return items
+    .map((it) => ({ ...it, aisle: classifyAisle(it.name, it.description) }))
+    .filter((it) => it.aisle !== "Pharmacie & maison" && passesFoodGuard(it, ""))
+    .map((it) => ({ it, score: it.price === null ? 0 : estimateQuickDealScore10(it) }))
+    .sort((a, b) => b.score - a.score || (a.it.price ?? 999) - (b.it.price ?? 999) || a.it.id - b.it.id)
+    .slice(0, limit)
+    .map((x) => x.it);
+}
 
 export const dynamic = "force-dynamic";
 
@@ -87,17 +103,16 @@ export async function GET(request: NextRequest) {
           });
         }
       }
-      const deals = Array.from(merged.values())
-        .sort((a, b) => (a.price ?? 999) - (b.price ?? 999))
-        .slice(0, limit);
+      const deals = keepFoodDealsOnly(Array.from(merged.values()), limit);
       const dbStats = await getDatabaseSummaryStatsStore();
       return NextResponse.json({ postalCode, aisle, halalOnly: true, deals, dbStats });
     }
 
     await ensurePostalCodeSeeded(postalCode);
 
-    const rows = await getTopWeeklyDealsStore({ postalCode, aisle, limit });
-    const deals: FlyerItem[] = rows.map((r) => {
+    // Sur-échantillonnage ×3 puis filtre alimentaire (les lignes non alimentaires sont écartées)
+    const rows = await getTopWeeklyDealsStore({ postalCode, aisle, limit: Math.min(180, limit * 3) });
+    const rawDeals: FlyerItem[] = rows.map((r) => {
       const discountPercent =
         r.original_price && r.original_price > r.price
           ? Math.round(((r.original_price - r.price) / r.original_price) * 100)
@@ -149,6 +164,7 @@ export async function GET(request: NextRequest) {
       };
     });
 
+    const deals = keepFoodDealsOnly(rawDeals, limit);
     const dbStats = await getDatabaseSummaryStatsStore();
     return NextResponse.json({ postalCode, aisle, halalOnly: false, deals, dbStats });
   } catch (error) {

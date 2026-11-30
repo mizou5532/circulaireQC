@@ -335,8 +335,10 @@ export function SettingsModal({
           </button>
         </div>
 
-        {/* Mobile Horizontal Tabs */}
-        <div className="flex sm:hidden items-center gap-1.5 overflow-x-auto border-b border-[#E5DFD3] bg-white px-3 py-2 shrink-0">
+        {/* Mobile Horizontal Tabs — V3.5 (A7) : dégradé à droite = « ça défile » */}
+        <div className="relative sm:hidden shrink-0 border-b border-[#E5DFD3] bg-white">
+        <div className="pointer-events-none absolute inset-y-0 right-0 z-10 w-8 bg-gradient-to-l from-white to-transparent" />
+        <div className="flex items-center gap-1.5 overflow-x-auto px-3 py-2 pr-8" role="tablist" aria-label="Sections des réglages">
           {SECTIONS.map((s) => {
             const Icon = s.icon;
             const active = section === s.id;
@@ -356,6 +358,7 @@ export function SettingsModal({
               </button>
             );
           })}
+        </div>
         </div>
 
         {/* Main Body: Desktop Left Sidebar + Right Scrollable Pane */}
@@ -808,8 +811,11 @@ export function SettingsModal({
                   </div>
                 </div>
 
-                {/* Desktop Width & Shopping List Sidebar Position */}
-                <div className="qc-card p-4 space-y-4">
+                {/* Desktop Width & Shopping List Sidebar Position — V3.5 (A12) : masqué sur mobile */}
+                <div className="qc-card p-4 space-y-4 hidden lg:block">
+                  <div className="rounded-lg bg-[#F3EFE6] px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-[#535C57] inline-block">
+                    Ordinateur uniquement
+                  </div>
                   <div className="space-y-2">
                     <div className="flex items-center gap-2 font-extrabold text-sm text-[#181C1A]">
                       <Monitor className="h-4 w-4 text-[#114B3C]" />

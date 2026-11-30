@@ -29,6 +29,7 @@ import { getClientCache, setClientCache } from "@/lib/client-cache";
 import { estimateQuickDealScore10, normalizeSearchText } from "@/lib/pricing";
 import { getAisleEmoji, getBannerTheme, getFoodEmoji } from "@/lib/search-taxonomy";
 import type { FlyerDetailResponse, FlyerItem, FlyerSummary, GroceryAisle } from "@/lib/types";
+import { computeFlyerFitBox } from "@/lib/flyer-gestures";
 import {
   FlyerPageCanvas,
   type FlyerPageCanvasHandle,
@@ -168,6 +169,33 @@ export function FlyerViewer({
     };
   }, [flyer.id, postalCode, fetchKey]);
 
+  // V3.5 (P1-13) : taille réelle disponible mesurée en direct (ResizeObserver) au lieu de 840×680 figés
+  const [fitBox, setFitBox] = useState<{ w: number; h: number } | null>(null);
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const measure = () => {
+      const fs = Boolean(document.fullscreenElement);
+      setFitBox(
+        computeFlyerFitBox({
+          containerW: el.getBoundingClientRect().width,
+          viewportW: window.innerWidth,
+          viewportH: window.innerHeight,
+          isFullscreen: fs,
+        })
+      );
+    };
+    const ro = new ResizeObserver(() => measure());
+    ro.observe(el);
+    window.addEventListener("resize", measure);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, []);
+
+  const pageStripRef = useRef<HTMLDivElement | null>(null);
+
   const toggleFullscreen = useCallback(async () => {
     const el = containerRef.current;
     if (!el) return;
@@ -288,8 +316,11 @@ export function FlyerViewer({
       const clamped = Math.max(0, Math.min(Math.max(0, pages.length - 1), idx));
       setCurrentPageIdx(clamped);
       setPagePopoverOpen(false);
-      setZoom(1);
+      // V3.5 (P1-13) : le zoom est CONSERVÉ (la nouvelle page s'ouvre alignée en haut)
       setPanOffset({ x: 0, y: 0 });
+      const strip = pageStripRef.current;
+      const pill = strip?.querySelector<HTMLElement>(`[data-page-idx="${clamped}"]`);
+      pill?.scrollIntoView({ block: "nearest", inline: "center", behavior: "smooth" });
     },
     [pages.length]
   );
@@ -592,23 +623,36 @@ export function FlyerViewer({
                     onClick={() => canvasRef.current?.zoomBy(-0.25)}
                     className="rounded-lg p-1 text-[#535C57] hover:bg-white hover:text-[#181C1A] cursor-pointer"
                     title="Dézoomer (-)"
+                    aria-label="Dézoomer"
                   >
                     <ZoomOut className="h-4 w-4" />
                   </button>
-                  <button
-                    onClick={resetCamera}
-                    className="min-w-[2.75rem] text-center font-mono text-xs font-bold text-[#181C1A] hover:text-[#114B3C] cursor-pointer"
-                    title="Réinitialiser le zoom (0)"
+                  <span
+                    className="min-w-[2.75rem] text-center font-mono text-xs font-bold text-[#181C1A]"
+                    aria-live="polite"
+                    title="Niveau de zoom actuel"
                   >
-                    {Math.round(zoom * 100)}%
-                  </button>
+                    {Math.round(zoom * 100)} %
+                  </span>
                   <button
                     onClick={() => canvasRef.current?.zoomBy(0.25)}
                     className="rounded-lg p-1 text-[#535C57] hover:bg-white hover:text-[#181C1A] cursor-pointer"
                     title="Zoomer (+)"
+                    aria-label="Zoomer"
                   >
                     <ZoomIn className="h-4 w-4" />
                   </button>
+                  {/* V3.5 (A5) : bouton dédié distinct de l'indicateur de pourcentage */}
+                  {Math.abs(zoom - 1) > 0.01 && (
+                    <button
+                      onClick={resetCamera}
+                      className="rounded-lg px-1.5 py-0.5 font-mono text-[11px] font-bold text-[#114B3C] hover:bg-white cursor-pointer whitespace-nowrap"
+                      title="Revenir à 100 % (touche 0)"
+                      aria-label="Revenir au zoom 100 %"
+                    >
+                      ↺ 100 %
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -649,7 +693,7 @@ export function FlyerViewer({
 
           {/* V3 #2 & #3 Sub-Toolbar: Visual Filter Pills (Tous / Aubaines 8/10+ / Halal) + Instant In-Flyer Search */}
           {detail && viewMode === "visual" && (
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#EFEAE0] bg-[#FAF8F4] px-3 sm:px-5 py-2">
+            <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2 border-t border-[#EFEAE0] bg-[#FAF8F4] px-3 sm:px-5 py-2">
               <div className="flex flex-wrap items-center gap-1.5">
                 {(
                   [
@@ -676,8 +720,9 @@ export function FlyerViewer({
               </div>
 
               {/* #3 Instant In-Flyer Search Bar */}
-              <div className="flex flex-wrap items-center gap-2 flex-1 sm:flex-initial justify-end">
-                <div className="relative w-full sm:w-64">
+              {/* V3.5 (A1) : recherche sur sa propre ligne pleine largeur sur mobile */}
+              <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:flex-initial justify-end">
+                <div className="relative w-full sm:w-64 min-w-0">
                   <Search className="absolute left-2.5 top-2 h-3.5 w-3.5 text-[#7F8782]" />
                   <input
                     ref={inFlyerSearchInputRef}
@@ -786,12 +831,23 @@ export function FlyerViewer({
                 <span className="hidden sm:inline">Précédente</span>
               </button>
 
-              <div className="flex items-center gap-1 overflow-x-auto py-0.5 min-w-0">
+              {/* V3.5 (A4) : « Page X / Y » + dégradé indiquant le défilement horizontal */}
+              <span className="shrink-0 font-mono text-[11px] font-bold text-[#535C57] sm:hidden">
+                {currentPageIdx + 1} / {pages.length}
+              </span>
+              <div className="relative min-w-0 flex-1">
+              <div
+                ref={pageStripRef}
+                className="flex items-center gap-1 overflow-x-auto py-0.5 min-w-0 pr-6 scroll-smooth"
+                aria-label={`Page ${currentPageIdx + 1} sur ${pages.length}`}
+              >
                 {pages.map((p, idx) => {
                   const hasMatchOnPage = matchedPages.includes(p.page);
                   return (
                     <button
                       key={p.id}
+                      data-page-idx={idx}
+                      aria-current={idx === currentPageIdx ? "page" : undefined}
                       onClick={() => goToPage(idx)}
                       className={`shrink-0 rounded-lg px-2.5 py-1 text-xs font-bold transition cursor-pointer ${
                         idx === currentPageIdx
@@ -806,6 +862,10 @@ export function FlyerViewer({
                     </button>
                   );
                 })}
+              </div>
+              {pages.length > 6 && (
+                <div className="pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-white to-transparent" />
+              )}
               </div>
 
               <button
@@ -1122,8 +1182,10 @@ export function FlyerViewer({
             ref={canvasRef}
             detail={detail}
             activePage={activePage}
-            baseFitW={isFullscreen ? 1120 : 840}
-            baseFitH={isFullscreen ? 840 : 680}
+            baseFitW={fitBox?.w ?? (isFullscreen ? 1120 : 840)}
+            baseFitH={fitBox?.h ?? (isFullscreen ? 840 : 680)}
+            initialZoom={zoom}
+            prefetchPage={pages[currentPageIdx + 1] ?? null}
             backgroundStyle={canvasBackgroundStyle}
             isFullscreen={isFullscreen}
             showHotspots={showHotspots}

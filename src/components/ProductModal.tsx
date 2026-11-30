@@ -388,6 +388,9 @@ export function ProductModal({
   const added = isInList(item.id);
   const watched = isWatched(item.name);
   const effectiveItemUnit = enriched?.unitInfo ?? analytics?.unitInfo ?? item.unitInfo;
+  // V3.5 (P1-15) : un article vendu à la livre affiche toujours « /lb » dans ses statistiques
+  const priceUnitSuffix =
+    effectiveItemUnit?.rawUnit === "lb" && effectiveItemUnit.quantity === 1 ? "/lb" : "";
   const unitSortLabel = effectiveItemUnit?.per100ml !== null && effectiveItemUnit?.per100ml !== undefined
     ? "$/100ml"
     : effectiveItemUnit?.perUnit !== null && effectiveItemUnit?.perUnit !== undefined && effectiveItemUnit?.per100g === null
@@ -1462,13 +1465,13 @@ export function ProductModal({
                           <div>
                             <div className="text-[10px] text-[#7F8782]">Plus bas observé</div>
                             <div className="font-mono font-extrabold text-[#114B3C]">
-                              {formatCAD(activeMinPrice)}
+                              {formatCAD(activeMinPrice)}{priceUnitSuffix}
                             </div>
                           </div>
                           <div className="text-center">
                             <div className="text-[10px] text-[#7F8782]">Médiane</div>
                             <div className="font-mono font-extrabold text-[#181C1A]">
-                              {formatCAD(activeMedianPrice)}
+                              {formatCAD(activeMedianPrice)}{priceUnitSuffix}
                             </div>
                           </div>
                           <div className="text-right">
@@ -1513,17 +1516,19 @@ export function ProductModal({
                         <div className="rounded-xl bg-[#F7F5F0] border border-[#E5DFD3] p-3">
                           <div className="text-[11px] font-medium text-[#535C57]">Plus bas</div>
                           <div className="mt-0.5 font-mono text-base font-extrabold text-[#114B3C] tabular-nums">
-                            {formatCAD(activeMinPrice)}
+                            {formatCAD(activeMinPrice)}{priceUnitSuffix}
                           </div>
                           <div className="text-[10px] text-[#7F8782]">vérifié</div>
                         </div>
                         <div className="rounded-xl bg-[#F7F5F0] border border-[#E5DFD3] p-3">
                           <div className="text-[11px] font-medium text-[#535C57]">Médiane</div>
                           <div className="mt-0.5 font-mono text-base font-extrabold text-[#181C1A] tabular-nums">
-                            {formatCAD(activeMedianPrice)}
+                            {formatCAD(activeMedianPrice)}{priceUnitSuffix}
                           </div>
                           <div className="text-[10px] text-[#7F8782]">
-                            cycle ~{analytics.estimatedPromoCycleWeeks} sem.
+                            {analytics.estimatedPromoCycleWeeks
+                              ? `cycle ~${analytics.estimatedPromoCycleWeeks} sem.`
+                              : "cycle en cours d'observation"}
                           </div>
                         </div>
                         <div className="rounded-xl bg-[#F7F5F0] border border-[#E5DFD3] p-3">
@@ -1559,7 +1564,7 @@ export function ProductModal({
                       <div className="rounded-xl bg-[#F3FAF7] border border-[#B6DDD0] p-3">
                         <div className="text-[11px] font-semibold text-[#114B3C]">Plus bas</div>
                         <div className="mt-0.5 font-mono text-lg font-extrabold text-[#114B3C] tabular-nums">
-                          {formatCAD(activeMinPrice)}
+                          {formatCAD(activeMinPrice)}{priceUnitSuffix}
                         </div>
                         <div className="text-[10px] text-[#535C57]">
                           Note {analytics.dealScore10.toFixed(1).replace(".", ",")}/10 ({analytics.dealScore}/100)
@@ -1568,18 +1573,20 @@ export function ProductModal({
                       <div className="rounded-xl bg-[#FAF8F4] border border-[#E5DFD3] p-3">
                         <div className="text-[11px] font-semibold text-[#535C57]">Médiane</div>
                         <div className="mt-0.5 font-mono text-lg font-extrabold text-[#181C1A] tabular-nums">
-                          {formatCAD(activeMedianPrice)}
+                          {formatCAD(activeMedianPrice)}{priceUnitSuffix}
                         </div>
                         <div className="text-[10px] text-[#7F8782]">
                           {analytics.percentVsMedian !== null && chartScope === "market"
                             ? `${analytics.percentVsMedian > 0 ? "+" : ""}${analytics.percentVsMedian} % vs actuel`
-                            : `cycle ~${analytics.estimatedPromoCycleWeeks} sem.`}
+                            : analytics.estimatedPromoCycleWeeks
+                              ? `cycle ~${analytics.estimatedPromoCycleWeeks} sem.`
+                              : "cycle en cours d'observation"}
                         </div>
                       </div>
                       <div className="rounded-xl bg-[#FAF8F4] border border-[#E5DFD3] p-3">
                         <div className="text-[11px] font-semibold text-[#535C57]">Plus haut</div>
                         <div className="mt-0.5 font-mono text-lg font-extrabold text-[#535C57] tabular-nums">
-                          {formatCAD(activeMaxPrice)}
+                          {formatCAD(activeMaxPrice)}{priceUnitSuffix}
                         </div>
                         <div className="text-[10px] text-[#7F8782]">dans la fenêtre</div>
                       </div>
@@ -1700,7 +1707,16 @@ export function ProductModal({
                           {analytics.statcanBenchmark.tableId})
                         </strong>{" "}
                         : « {analytics.statcanBenchmark.productLabelFr} » (
-                        {analytics.statcanBenchmark.unitLabel}) combiné à vos relevés CirculaireQC
+                        {analytics.statcanBenchmark.unitLabel}) —{" "}
+                        {analytics.statcanBenchmark.points.length} dernier
+                        {analytics.statcanBenchmark.points.length > 1 ? "s" : ""} mois publié
+                        {analytics.statcanBenchmark.points.length > 1 ? "s" : ""} par StatCan
+                        {analytics.statcanBenchmark.points.length > 0
+                          ? ` (${analytics.statcanBenchmark.points[0].label} → ${
+                              analytics.statcanBenchmark.points[analytics.statcanBenchmark.points.length - 1].label
+                            })`
+                          : ""}
+                        , combiné à vos relevés CirculaireQC
                         hebdomadaires ({analytics.realSnapshotCount} archivé
                         {analytics.realSnapshotCount > 1 ? "s" : ""}).
                       </>

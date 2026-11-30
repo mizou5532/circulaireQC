@@ -151,3 +151,66 @@ export function computePinchTransform(params: {
     },
   };
 }
+
+/**
+ * V3.5 (P1-13) — Boîte d'ajustement du lecteur mesurée en direct (ResizeObserver) au lieu de
+ * 840×680 / 1120×840 codés en dur : la page remplit confortablement l'écran bureau (fini les
+ * immenses marges noires), sans jamais dépasser la hauteur visible.
+ */
+export function computeFlyerFitBox(params: {
+  containerW: number;
+  viewportW: number;
+  viewportH: number;
+  isFullscreen: boolean;
+}): { w: number; h: number } {
+  const { containerW, viewportW, viewportH, isFullscreen } = params;
+  if (!(containerW > 0) || !(viewportH > 0)) {
+    return isFullscreen ? { w: 1120, h: 840 } : { w: 840, h: 680 };
+  }
+  if (isFullscreen) {
+    return {
+      w: Math.max(320, Math.round(Math.min(viewportW || containerW, containerW) - 48)),
+      h: Math.max(320, Math.round(viewportH - 72)),
+    };
+  }
+  const isPhone = (viewportW || containerW) < 640;
+  const w = Math.max(280, Math.round(containerW - (isPhone ? 24 : 40)));
+  // Hors plein écran, la page défile naturellement à 100 % : une page étroite et haute (Maxi p.1)
+  // peut donc dépasser la hauteur visible (jusqu'à 1,6 × la largeur) au lieu de rester minuscule.
+  const visibleH = Math.round(viewportH - (isPhone ? 190 : 230));
+  const h = Math.max(isPhone ? 420 : 520, Math.min(2600, Math.max(visibleH, Math.round(w * (isPhone ? 2.2 : 1.6)))));
+  return { w, h };
+}
+
+/**
+ * V3.5 (P1-13) — URLs des tuiles Wishabi TMS (même calcul que `FlyerPageCanvas`) pour précharger
+ * silencieusement la page suivante (P+1) et supprimer le flash blanc au changement de page.
+ */
+export function computePageTileUrls(
+  flyer: { path: string | null; width: number; height: number; resolutions: number[] },
+  page: { left: number; right: number; top: number; bottom: number },
+  tileSize = 256
+): string[] {
+  if (!flyer.path || !flyer.resolutions.length) return [];
+  const res = flyer.resolutions[flyer.resolutions.length - 1] || 1.0;
+  const zoomIdx = flyer.resolutions.length - 1;
+  const scaledH = flyer.height / res;
+  const maxRow = Math.ceil(scaledH / tileSize) - 1;
+  const maxCol = Math.ceil(flyer.width / res / tileSize) - 1;
+  const pageLeftPx = page.left / res;
+  const pageRightPx = page.right / res;
+  const pageTopPx = -page.top / res;
+  const pageBottomPx = -page.bottom / res;
+  const startCol = Math.max(0, Math.floor(pageLeftPx / tileSize));
+  const endCol = Math.min(maxCol, Math.floor((pageRightPx - 0.5) / tileSize));
+  const startRow = Math.max(0, Math.floor((scaledH - pageBottomPx) / tileSize));
+  const endRow = Math.min(maxRow, Math.floor((scaledH - pageTopPx - 0.5) / tileSize));
+  const pathClean = flyer.path.replace(/^\/+/, "").replace(/\/?$/, "/");
+  const urls: string[] = [];
+  for (let c = startCol; c <= endCol; c++) {
+    for (let r = startRow; r <= endRow; r++) {
+      urls.push(`https://f.wishabi.net/${pathClean}${zoomIdx}_${c}_${r}.jpg`);
+    }
+  }
+  return urls;
+}

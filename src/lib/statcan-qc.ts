@@ -673,10 +673,12 @@ async function fetchRawStatCanSeries(
   return cleanPoints;
 }
 
-const RANGE_TO_MONTHS: Record<TimeRangeKey, number> = {
+// V3.5 (P1-15) : l'onglet « 3 mois » ne montre plus 5–6 mois de repères StatCan.
+// (30 j = 3 derniers mois publiés : StatCan publie avec ~2 mois de décalage, 1 seul point serait inutile.)
+export const RANGE_TO_MONTHS: Record<TimeRangeKey, number> = {
   "30d": 3,
-  "90d": 5,
-  "180d": 7,
+  "90d": 3,
+  "180d": 6,
   "365d": 12,
 };
 

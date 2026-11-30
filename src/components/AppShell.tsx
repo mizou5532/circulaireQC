@@ -899,6 +899,32 @@ export function AppShell() {
     [updateProfile]
   );
 
+  // V3.5 (P1-M3) : listes de magasins favoris partagées par Comparer ET Favoris
+  const handleSaveCustomStoreFilter = useCallback(
+    (filter: CustomStoreFilter) => {
+      updateProfile((prev) => {
+        const existing = prev.customStoreFilters ?? [];
+        const idx = existing.findIndex((f) => f.id === filter.id);
+        const next =
+          idx >= 0 ? existing.map((f) => (f.id === filter.id ? filter : f)) : [...existing, filter];
+        return { ...prev, customStoreFilters: next };
+      });
+      showToast(`Liste de magasins « ${filter.name} » enregistrée !`);
+    },
+    [updateProfile, showToast]
+  );
+
+  const handleDeleteCustomStoreFilter = useCallback(
+    (id: string) => {
+      updateProfile((prev) => ({
+        ...prev,
+        customStoreFilters: (prev.customStoreFilters ?? []).filter((f) => f.id !== id),
+      }));
+      showToast("Liste de magasins supprimée");
+    },
+    [updateProfile, showToast]
+  );
+
   const handleToggleWatchProduct = useCallback(
     (item: FlyerItem, targetPrice: number | null) => {
       const query = item.name.split(/\s+/).slice(0, 3).join(" ");
@@ -1638,25 +1664,8 @@ export function AppShell() {
                 flyers={flyers}
                 favoriteMerchants={profile.favoriteMerchants}
                 customStoreFilters={profile.customStoreFilters ?? []}
-                onSaveCustomStoreFilter={(filter: CustomStoreFilter) => {
-                  updateProfile((prev) => {
-                    const existing = prev.customStoreFilters ?? [];
-                    const idx = existing.findIndex((f) => f.id === filter.id);
-                    const next =
-                      idx >= 0
-                        ? existing.map((f) => (f.id === filter.id ? filter : f))
-                        : [...existing, filter];
-                    return { ...prev, customStoreFilters: next };
-                  });
-                  showToast(`Filtre « ${filter.name} » enregistré !`);
-                }}
-                onDeleteCustomStoreFilter={(id: string) => {
-                  updateProfile((prev) => ({
-                    ...prev,
-                    customStoreFilters: (prev.customStoreFilters ?? []).filter((f) => f.id !== id),
-                  }));
-                  showToast("Filtre personnalisé supprimé");
-                }}
+                onSaveCustomStoreFilter={handleSaveCustomStoreFilter}
+                onDeleteCustomStoreFilter={handleDeleteCustomStoreFilter}
                 isInList={isInList}
                 onSelectItem={(it) => setSelectedItem(it)}
                 onAddToList={handleAddToList}
@@ -1724,6 +1733,10 @@ export function AppShell() {
               <FavoritesView
                 postalCode={profile.postalCode}
                 flyers={flyers}
+                flyersLoading={flyersLoading}
+                customStoreFilters={profile.customStoreFilters ?? []}
+                onSaveCustomStoreFilter={handleSaveCustomStoreFilter}
+                onDeleteCustomStoreFilter={handleDeleteCustomStoreFilter}
                 favoriteMerchants={profile.favoriteMerchants}
                 favoriteProducts={profile.favoriteProducts}
                 onOpenFlyer={(f) => {
@@ -1924,6 +1937,8 @@ export function AppShell() {
             </button>
           </div>
         ) : (
+          // V3.5 (P1-M1) : mode Complet mobile → « Tournée » (au lieu de « Panier » trompeur) + bouton
+          // « Plus » donnant TOUJOURS accès en 1 tap à Favoris & alertes, Budget, Cartes, Scanner, IA.
           <div className="grid grid-cols-6 px-0.5 pt-1.5">
             {(
               [
@@ -1931,8 +1946,7 @@ export function AppShell() {
                 { id: "circulaires", label: "Circul.", icon: BookOpen },
                 { id: "promos", label: "Promos", icon: Flame },
                 { id: "comparer", label: "Comparer", icon: Scale },
-                { id: "planificateur", label: "Panier", icon: Sparkles },
-                { id: "budget", label: "Budget", icon: PiggyBank },
+                { id: "planificateur", label: "Tournée", icon: Sparkles },
               ] as Array<{ id: NavTab; label: string; icon: typeof BookOpen }>
             ).map((tab) => {
               const Icon = tab.icon;
@@ -1962,6 +1976,19 @@ export function AppShell() {
                 </button>
               );
             })}
+            <button
+              type="button"
+              onClick={() => setMobileMoreOpen((v) => !v)}
+              aria-label="Plus d'outils : Favoris & alertes, Budget, Cartes, Scanner"
+              className={`relative flex flex-col items-center justify-center gap-0.5 py-1.5 text-[10px] font-bold transition cursor-pointer ${
+                mobileMoreOpen || activeTab === "favoris" || activeTab === "budget"
+                  ? "text-[#114B3C]"
+                  : "text-[#7F8782]"
+              }`}
+            >
+              <MoreHorizontal className="h-5 w-5" />
+              <span>Plus</span>
+            </button>
           </div>
         )}
       </nav>
@@ -1994,7 +2021,7 @@ export function AppShell() {
                 className="flex items-center gap-2.5 rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] p-3 text-left"
               >
                 <Sparkles className="h-4 w-4 text-[#114B3C]" />
-                <span className="text-xs font-bold text-[#181C1A]">Planificateur</span>
+                <span className="text-xs font-bold text-[#181C1A]">Tournée</span>
               </button>
               <button
                 type="button"

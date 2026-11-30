@@ -1,5 +1,6 @@
 "use client";
 
+import { StoreListsManager } from "./StoreListsManager";
 import { parseAlertInput, selectAlertMatches } from "@/lib/alert-matching";
 import { dedupeFavoriteMerchants } from "@/lib/dedupe";
 import { merchantCanonicalKey } from "@/lib/product-matcher";
@@ -25,7 +26,7 @@ import {
   getFoodEmoji,
   resolveHighResBannerLogo,
 } from "@/lib/search-taxonomy";
-import type { FavoriteMerchant, FavoriteProduct, FlyerItem, FlyerSummary } from "@/lib/types";
+import type { CustomStoreFilter, FavoriteMerchant, FavoriteProduct, FlyerItem, FlyerSummary } from "@/lib/types";
 
 interface FavoritesViewProps {
   postalCode: string;
@@ -40,6 +41,12 @@ interface FavoritesViewProps {
   onAddStarterStores: () => void;
   onAddStarterProducts: () => void;
   onSelectItem: (item: FlyerItem) => void;
+  /** V3.5 (A8) : pendant le chargement, jamais « En attente du prochain circulaire ». */
+  flyersLoading?: boolean;
+  /** V3.5 (P1-M3) : listes de magasins favoris gérables depuis Favoris. */
+  customStoreFilters?: CustomStoreFilter[];
+  onSaveCustomStoreFilter?: (filter: CustomStoreFilter) => void;
+  onDeleteCustomStoreFilter?: (id: string) => void;
   onAddToList: (item: FlyerItem) => void;
 }
 
@@ -97,6 +104,10 @@ export function FavoritesView({
   onAddStarterProducts,
   onSelectItem,
   onAddToList,
+  flyersLoading = false,
+  customStoreFilters = [],
+  onSaveCustomStoreFilter,
+  onDeleteCustomStoreFilter,
 }: FavoritesViewProps) {
   const [newQuery, setNewQuery] = useState("");
   const [newTarget, setNewTarget] = useState("");
@@ -348,6 +359,11 @@ export function FavoritesView({
                                 {shortFrDate(primaryFlyer.validTo)}
                               </span>
                             </>
+                          ) : flyersLoading ? (
+                            <span className="inline-flex items-center gap-1 text-[#7F8782]">
+                              <span className="h-2 w-2 animate-pulse rounded-full bg-[#CFC6B5]" />
+                              Chargement des circulaires…
+                            </span>
                           ) : (
                             <span>En attente du prochain circulaire</span>
                           )}
@@ -673,6 +689,16 @@ export function FavoritesView({
             </div>
           </div>
         </div>
+      )}
+
+      {onSaveCustomStoreFilter && onDeleteCustomStoreFilter && (
+        <StoreListsManager
+          lists={customStoreFilters}
+          flyers={flyers}
+          favoriteMerchants={favoriteMerchants}
+          onSave={onSaveCustomStoreFilter}
+          onDelete={onDeleteCustomStoreFilter}
+        />
       )}
     </div>
   );

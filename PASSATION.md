@@ -130,6 +130,7 @@ circulaireQC/
         ├── PriceMatchSheet.tsx        # Preuve plein écran caisse (Maxi/Walmart) protégée `.qc-keep-light`
         ├── BarcodeScannerModal.tsx    # Scanner caméra BarcodeDetector + saisie UPC + preuves caisse (V3.5 : createPortal + secours ?hint=)
         ├── ErrorBoundary.tsx          # ★ V3.5 : coupe-circuit local (onglets, fiche produit, scanneur) avec « Réessayer »
+        ├── StoreListsManager.tsx      # ★ V3.5 : « Mes listes de magasins favoris » (CRUD) dans Favoris & alertes
         ├── BudgetView.tsx             # Suivi budget hebdo, cumul économies (circulaires + coupons), historique barres
         ├── FavoritesView.tsx          # Magasins favoris + produits suivis + packs démarrage QC + cache client
         └── SettingsModal.tsx          # Centre de Réglages complet (6 onglets dont « 🤖 Connexion IA (MCP) » avec clé, snippets 1 clic et testeur MCP live)
@@ -212,7 +213,7 @@ circulaireQC/
 - [x] **Lot 2 (P0)** ✅ : Fiabilité Planificateur (`planner-engine.ts` : intention souple, dimension `$/lb`/`$/100 ml`, enrichissement top 5, unités explicites, `Économie : +X $`, aperçu avant envoi) & note unifiée (`deal-score.ts` dans `analytics.ts`, Podium trié par note `/10`, Duel sur aubaines qualifiées).
 - [x] **Lot 3 (P1)** ✅ : Déduplication (`dedupe.ts` : recherche canonique, grille, `SplitFlyerView`, favoris), refonte `classifyAisle` (priorités + `œ → oe`), « Avec os ? » seulement ≥ 60 % viandes, multipacks bière & zéro `$/100ml` non-food.
 - [x] **Lot 4 (P1)** ✅ : Articles sans prix (`item-actions.ts`, `+ Rappel`), `formatSavings` `+4,02 $` vert, compteurs `restants/total`, Budget liste active / toutes, Aubaines « Voir tout », Halal ON/OFF + reset + bandeau, alertes pertinentes (`alert-matching.ts`) + vignettes `SafeThumb`.
-- [ ] **Lot 5 (P1)** : Lecteur circulaire responsive bureau (`ResizeObserver`) + préchargement P+1 + recherche mobile (`A1`), Imbattable non autoréférentiel, StatCan fenêtre/cycle honnête/Ritz vs Triscuit, navigation mobile `Favoris` + renommage `Panier → Tournée`, `TopDealsStrip` & `SplitFlyerView` alimentaires, gestionnaire listes de magasins dans `FavoritesView`.
+- [x] **Lot 5 (P1)** ✅ : Lecteur responsive (`computeFlyerFitBox` + `ResizeObserver`), zoom conservé, préchargement P+1, repère zones, recherche mobile pleine largeur, `X / Y`, `↺ 100 %` ; StatCan 3 mois, cycle honnête, `/lb` ; nav mobile `Tournée` + `Plus` ; dégradés de défilement ; Vedettes alimentaires ; `StoreListsManager` dans Favoris.
 - [ ] **Lot 6 (P1/P2)** : Espace insécable `\u00A0$` (`formatCAD`), traduction titres Flipp anglais, collures JSX, confirmations destructrices, statut synchro honnête sur profil neuf, `aria-label` & renommage « Expert (Escalier) ».
 - [ ] **Lot 7 (Validation)** : Rejeu E2E complet Chrome Bureau & Mobile + déploiement production.
 
@@ -254,6 +255,7 @@ circulaireQC/
 27. **Rayons (V3.5)** : l'ordre de `classifyAisle` est volontaire (non-food → glacé → surgelés → beurre → garde-manger → boissons → laitiers → boulangerie → viandes → fruits & légumes). Ne jamais tester les fruits & légumes en premier ; « the » seul n'est PAS du thé (titres bilingues « … | THE BEST »).
 28. **Unités non alimentaires (V3.5)** : `NON_FOOD_UNIT_GUARD` (dans `pricing.ts`) court-circuite `parseNormalizedUnit` vers `parseCountUnit` ; ajouter ici tout nouvel article non alimentaire qui affiche un faux `$/100 ml`.
 29. **Boutons d'action (V3.5)** : ne jamais recalculer « Imbattable possible ? » avec `merchant.toLowerCase() !== priceMatchStore` — toujours `isPriceMatchEligible()` (`item-actions.ts`) qui gère prix nul, rabais par paquet et bannières canoniques. Les économies s'affichent avec `formatSavings()` (toujours `+`, vert).
+30. **Lecteur (V3.5)** : `baseFitW/H` viennent de `computeFlyerFitBox()` (ResizeObserver) — ne jamais remettre de tailles figées. Hors plein écran, une page étroite peut dépasser la hauteur visible (la page HTML défile naturellement à 100 %, comportement V3.4 de `shouldCaptureWheelPan`). Le zoom est conservé entre pages via `initialZoom` + alignement haut dans un `requestAnimationFrame` (jamais de `setState` synchrone dans l'effet). Le préchargement P+1 crée des `new Image()` après 1,2 s, sans état React.
 23. **Tri comparateur (V3.5)** : ne jamais trier sur `a.price - b.price` brut ni sur `per100g ?? per100ml ?? perUnit` mélangés — toujours passer par `sortCompareItems()` (`compare-sort.ts`).
 20. **Pièges découverts par l'audit QA du 30 nov. 2026 (à corriger en V3.5 — voir `QA_PLAN_V35.md`)** :
     - `pricing.ts` (`parseNormalizedUnit`) : Flipp envoie `postPriceText = "LB"` sans `/`, ce qui faisait rater la branche `/lb` et tomber sur `/kg` dans `description` (erreur facteur `2,20462×`).
@@ -331,4 +333,10 @@ circulaireQC/
 - `src/lib/item-actions.ts`, `src/lib/alert-matching.ts` (nouveaux) ; `pricing.ts` (`formatSavings`) ; `promos-engine.ts` (`allGreatDeals`).
 - `CompareView.tsx` (+ Rappel, Prix à vérifier, Halal bascule/reset/bandeau), `ProductModal.tsx` & `BarcodeScannerModal.tsx` (Imbattable admissible seulement), `AppShell.tsx` (garde Imbattable, `allListsMetrics`, label d'alerte), `ShoppingListView.tsx` (`restants/total`, `+X $` vert, Prix à vérifier), `BudgetView.tsx` (portée active/toutes, ventilation, Preuves Imbattable), `PromosView.tsx` (« affichées sur », Voir tout), `FavoritesView.tsx` (alertes pertinentes, `SafeThumb`), `SettingsModal.tsx` (libellé historique).
 - Tests `v35-lot4.test.ts` → 158/158, lint 0/0, build OK.
+
+### 2026-11-30 — Claude (Session 14 — V3.5 Lot 5 : Lecteur, fiche produit & ergonomie mobile)
+- `flyer-gestures.ts` (`computeFlyerFitBox`, `computePageTileUrls`), `FlyerPageCanvas.tsx` (`initialZoom`, `prefetchPage`, fond anti-flash, repère pointillé), `FlyerViewer.tsx` (ResizeObserver, zoom conservé, `X / Y`, dégradé, `↺ 100 %`, recherche mobile pleine largeur).
+- `statcan-qc.ts` (`RANGE_TO_MONTHS`), `analytics.ts` (`estimatePromoCycleWeeks`), `types.ts`, `ProductModal.tsx` (cycle honnête, `/lb`, période StatCan).
+- `AppShell.tsx` (nav mobile Complet `Tournée` + `Plus`, handlers listes de magasins partagés, `flyersLoading` → Favoris), `SettingsModal.tsx` & `PromosView.tsx` (dégradés, « Ordinateur uniquement »), `FlyerGrid.tsx` (compteurs), `FavoritesView.tsx` + `StoreListsManager.tsx` (nouveau), `/api/deals` + `TopDealsStrip.tsx` (aliments seulement).
+- Tests `v35-lot5.test.ts` → 166/166, lint 0/0, build OK ; captures Chrome headless 1440×920 / 390×844 vérifiées, 0 exception JS.
 

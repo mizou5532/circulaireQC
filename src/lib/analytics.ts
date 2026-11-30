@@ -817,7 +817,9 @@ export async function buildProductAnalytics(params: {
     minPrice,
     medianPrice,
     maxPrice,
-    estimatedPromoCycleWeeks: 4,
+    estimatedPromoCycleWeeks: estimatePromoCycleWeeks(
+      matchedRealRows.map((r) => ({ week: r.observed_week ?? null, price: r.price }))
+    ),
     dataSourceMode,
     realSnapshotCount: matchedRealRows.length,
     rejectedOutlierCount,
@@ -829,3 +831,30 @@ export async function buildProductAnalytics(params: {
     shrinkflation,
   };
 }
+
+/**
+ * V3.5 (P1-15) — Cycle promo HONNÊTE : `null` (« en cours d'observation ») tant qu'il n'y a pas
+ * au moins 4 semaines distinctes de vrais relevés ; sinon, écart moyen (en semaines) entre deux
+ * semaines « en promo » (prix ≤ médiane × 0,92), borné à 2–12 semaines.
+ */
+export function estimatePromoCycleWeeks(rows: Array<{ week: string | null; price: number }>): number | null {
+  const byWeek = new Map<string, number>();
+  for (const r of rows) {
+    if (!r.week || !Number.isFinite(r.price) || r.price <= 0) continue;
+    const prev = byWeek.get(r.week);
+    byWeek.set(r.week, prev === undefined ? r.price : Math.min(prev, r.price));
+  }
+  if (byWeek.size < 4) return null;
+  const weeks = Array.from(byWeek.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+  const prices = weeks.map(([, p]) => p).sort((a, b) => a - b);
+  const median = prices[Math.floor(prices.length / 2)];
+  const promoIdx = weeks
+    .map(([, p], idx) => (p <= median * 0.92 ? idx : -1))
+    .filter((i) => i >= 0);
+  if (promoIdx.length < 2) return null;
+  const gaps: number[] = [];
+  for (let i = 1; i < promoIdx.length; i++) gaps.push(promoIdx[i] - promoIdx[i - 1]);
+  const avg = gaps.reduce((a, b) => a + b, 0) / gaps.length;
+  return Math.max(2, Math.min(12, Math.round(avg)));
+}
+

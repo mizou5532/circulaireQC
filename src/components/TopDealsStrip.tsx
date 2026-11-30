@@ -112,7 +112,7 @@ export function TopDealsStrip({
           <p className="text-xs text-[#535C57] mt-0.5">
             {halalOnly
               ? "Sélection certifiée Halal (Zabiha, Mina, Adonis, Aurès, Al-Safa et circulaires QC)."
-              : "Articles réels collectés automatiquement chez Maxi, Super C, IGA, Metro, Provigo et Walmart."}
+              : "Aliments réels collectés automatiquement dans les épiceries de ton secteur (Maxi, Super C, IGA, Metro, Provigo, Walmart…), classés par note /10."}
           </p>
         </div>
 
