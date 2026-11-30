@@ -49,3 +49,53 @@ export function formatQuebecFlyerTitle(rawName: string | null | undefined): stri
 
   return t || "Circulaire";
 }
+
+/**
+ * V3.6 (QA 9) — Coquilles fréquentes dans le texte des détaillants (relevées au QA du 30 nov. 2026).
+ * Corrigées à l'affichage SEULEMENT quand l'erreur est certaine (mot qui n'existe dans aucune des
+ * deux langues). La casse d'origine (MAJUSCULES / Majuscule initiale) est conservée.
+ * `prefix` = mot de contexte conservé tel quel (ex. « BEURRE » dans « BEURRE SALE »).
+ */
+const RETAILER_TYPOS: Array<{ re: RegExp; fix: (m: RegExpExecArray) => { keep: string; word: string; tail: string } }> = [
+  { re: /\brevoln\b/gi, fix: () => ({ keep: "", word: "revlon", tail: "" }) },
+  { re: /\bparnish\b/gi, fix: () => ({ keep: "", word: "panais", tail: "" }) },
+  { re: /\bpeines de savon\b/gi, fix: () => ({ keep: "", word: "pains de savon", tail: "" }) },
+  { re: /\bac{2,3}es+oires\b/gi, fix: () => ({ keep: "", word: "accessoires", tail: "" }) },
+  { re: /\bartifical\b/gi, fix: () => ({ keep: "", word: "artificial", tail: "" }) },
+  { re: /\bm{3,}eilleur(e?s?)\b/gi, fix: (m) => ({ keep: "", word: "meilleur", tail: m[1] ?? "" }) },
+  // « Sale » sans accent seulement dans un contexte français non ambigu (≠ « Sale » anglais)
+  {
+    re: /\b(beurre|non|l[eé]g[eè]rement|demi|caramel|craquelins?)(\s+)sale(s?)\b/gi,
+    fix: (m) => ({ keep: `${m[1]}${m[2]}`, word: "salé", tail: m[3] ?? "" }),
+  },
+  { re: /\bsante\b/gi, fix: () => ({ keep: "", word: "santé", tail: "" }) },
+];
+
+function applyCase(sample: string, replacement: string): string {
+  if (/[a-z]/i.test(sample) && sample === sample.toUpperCase()) return replacement.toUpperCase();
+  if (sample[0] && sample[0] !== sample[0].toLowerCase()) {
+    return replacement[0].toUpperCase() + replacement.slice(1);
+  }
+  return replacement;
+}
+
+export function fixRetailerTypos(text: string): string;
+export function fixRetailerTypos(text: string | null): string | null;
+export function fixRetailerTypos(text: string | null): string | null {
+  if (!text) return text;
+  // Sauts de ligne Flipp (« BEURRE\nLACTANTIA ») → espace, sinon certains lecteurs les collent.
+  let out = text.replace(/\s+/g, " ").trim();
+  for (const { re, fix } of RETAILER_TYPOS) {
+    out = out.replace(re, (...args: unknown[]) => {
+      const match = args[0] as string;
+      // args = [match, g1, …, gN, offset (number), input (string), groups?]
+      const offsetIdx = args.findIndex((a, i) => i > 0 && typeof a === "number");
+      const groups = args.slice(1, offsetIdx) as string[];
+      const exec = Object.assign([match, ...groups], { index: 0, input: out }) as unknown as RegExpExecArray;
+      const { keep, word, tail } = fix(exec);
+      const sample = match.slice(keep.length);
+      return `${keep}${applyCase(sample, word)}${sample === sample.toUpperCase() ? tail.toUpperCase() : tail}`;
+    });
+  }
+  return out;
+}

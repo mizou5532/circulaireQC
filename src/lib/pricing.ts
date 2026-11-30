@@ -228,9 +228,25 @@ export function parseNormalizedUnit(
     const v1 = Number.parseFloat(rangeMass[1].replace(",", "."));
     const v2 = Number.parseFloat(rangeMass[2].replace(",", "."));
     const unit = rangeMass[3];
-    // V3.5 (P1-15) : point milieu d'une plage (« 162–212 g » → ~187 g) = TOUJOURS une estimation (« ~ »)
-    const ranged = buildFromAmount(price, (v1 + v2) / 2, unit);
-    return ranged ? { ...ranged, isEstimated: true } : null;
+    // V3.6 (QA 2) : plus de point milieu inventé (« 162–212 g » ≠ 187 g). On affiche la VRAIE
+    // fourchette de prix unitaire (« 1,65–2,15 $/100g ») et on trie sur le cas le moins favorable
+    // (plus petit format = prix unitaire le plus élevé) : l'article n'est jamais avantagé à tort.
+    const lo = Math.min(v1, v2);
+    const hi = Math.max(v1, v2);
+    const worst = buildFromAmount(price, lo, unit);
+    const best = buildFromAmount(price, hi, unit);
+    if (!worst) return null;
+    if (!best || lo === hi) return { ...worst, isEstimated: true };
+    const unitWord = worst.rawUnit === "ml" ? "100ml" : "100g";
+    const bestVal = worst.rawUnit === "ml" ? best.per100ml : best.per100g;
+    const worstVal = worst.rawUnit === "ml" ? worst.per100ml : worst.per100g;
+    const fmtNum = (n: number | null) => (n === null ? "" : n.toFixed(2).replace(".", ","));
+    return {
+      ...worst,
+      isEstimated: true,
+      displayBadge: `${fmtNum(bestVal)}–${formatCAD(worstVal ?? 0)}/${unitWord}`,
+      secondaryBadge: `format variable ${String(v1).replace(".", ",")}–${String(v2).replace(".", ",")} ${unit}`,
+    };
   }
 
   // Standard weight/volume: e.g. "454 g", "1,5 kg", "2 l", "750 ml", "2 lb"

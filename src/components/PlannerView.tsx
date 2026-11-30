@@ -17,6 +17,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { formatCAD } from "@/lib/pricing";
+import { isPriceMatchEligible } from "@/lib/item-actions";
 import type {
   FlyerItem,
   LoyaltyProgram,
@@ -91,6 +92,9 @@ export function PlannerView({
   // V3.5 (P0-5) : aperçu avant « Tout envoyer dans Ma Liste » (décocher un article possible)
   const [reviewOpen, setReviewOpen] = useState(false);
   const [excludedFromSend, setExcludedFromSend] = useState<Set<string>>(() => new Set());
+  // V3.6 (QA 1) : l'envoi groupé ne marque PLUS d'office chaque article comme Imbattable
+  // (le Budget comptait 10 « Imbattables utilisés » alors qu'un seul avait été choisi).
+  const [markPriceMatchOnSend, setMarkPriceMatchOnSend] = useState(false);
 
   const runPlanner = async (overrideStaples?: StapleItem[]) => {
     const list = overrideStaples ?? staples;
@@ -171,6 +175,11 @@ export function PlannerView({
             <CreditCard className="h-3.5 w-3.5 text-[#114B3C]" />
             Tes cartes de fidélité QC (pour le calcul du prix net après points) :
           </div>
+          <p className="text-[11px] text-[#7F8782]">
+            Coche seulement les cartes que tu possèdes. Les points déduits sont ceux annoncés dans
+            les circulaires de la semaine (ex. « 1 000 pts PC Optimum » = 1,00 $) ; aucune carte cochée
+            = totaux au prix affiché.
+          </p>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
             {LOYALTY_OPTIONS.map((opt) => {
               const active = loyaltyCards.includes(opt.id);
@@ -367,6 +376,30 @@ export function PlannerView({
                   );
                 })}
             </ul>
+            {(() => {
+              const eligible = plan.results.filter(
+                (r) =>
+                  r.bestActive &&
+                  !excludedFromSend.has(r.staple.id) &&
+                  isPriceMatchEligible(r.bestActive, priceMatchStore)
+              ).length;
+              if (eligible === 0) return null;
+              return (
+                <label className="flex items-start gap-2 text-xs text-[#535C57] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={markPriceMatchOnSend}
+                    onChange={(e) => setMarkPriceMatchOnSend(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 accent-[#114B3C]"
+                  />
+                  <span>
+                    Marquer aussi comme <strong>Imbattable chez {priceMatchStore}</strong> les{" "}
+                    {eligible} article{eligible > 1 ? "s" : ""} pris ailleurs (sinon tu pourras le
+                    faire un par un dans ta liste).
+                  </span>
+                </label>
+              );
+            })()}
             <div className="flex flex-wrap gap-2 pt-1">
               <button
                 type="button"
@@ -377,7 +410,7 @@ export function PlannerView({
                     .map((r) => ({
                       item: r.bestActive,
                       isPriceMatch:
-                        r.bestActive.merchant.toLowerCase() !== priceMatchStore.toLowerCase(),
+                        markPriceMatchOnSend && isPriceMatchEligible(r.bestActive, priceMatchStore),
                     }));
                   if (picks.length > 0) onAddAllBestToList(picks);
                   setReviewOpen(false);
@@ -498,8 +531,7 @@ export function PlannerView({
           <div className="divide-y divide-[#EFEAE0]">
             {plan.results.map((r) => {
               const best = r.bestActive;
-              const isPm =
-                best && best.merchant.toLowerCase() !== priceMatchStore.toLowerCase();
+              const isPm = best ? isPriceMatchEligible(best, priceMatchStore) : false;
               return (
                 <div
                   key={r.staple.id}
@@ -530,6 +562,44 @@ export function PlannerView({
                     </div>
 
                     <p className="text-xs text-[#535C57]">{r.timingMessage}</p>
+
+                    {/* V3.6 (QA 7) : comparaison explicite « Cette semaine » vs « Semaine prochaine » */}
+                    <div className="grid grid-cols-2 gap-1.5 max-w-md text-[11px]">
+                      <div className="rounded-lg border border-[#E5DFD3] bg-[#FAF8F4] px-2 py-1">
+                        <div className="font-bold text-[#535C57]">Cette semaine</div>
+                        {best ? (
+                          <div className="truncate">
+                            <span className="font-mono font-extrabold text-[#181C1A] whitespace-nowrap">
+                              {best.priceDisplay}
+                            </span>{" "}
+                            <span className="text-[#7F8782]">{best.merchant}</span>
+                          </div>
+                        ) : (
+                          <div className="text-[#7F8782]">Aucune offre</div>
+                        )}
+                      </div>
+                      <div
+                        className={`rounded-lg border px-2 py-1 ${
+                          r.timingAdvice === "wait_next_week"
+                            ? "border-[#ECD5A6] bg-[#FDF4E3]"
+                            : "border-[#E5DFD3] bg-[#FAF8F4]"
+                        }`}
+                      >
+                        <div className="font-bold text-[#535C57]">Semaine prochaine</div>
+                        {r.bestPreview ? (
+                          <div className="truncate">
+                            <span className="font-mono font-extrabold text-[#181C1A] whitespace-nowrap">
+                              {r.bestPreview.priceDisplay}
+                            </span>{" "}
+                            <span className="text-[#7F8782]">{r.bestPreview.merchant}</span>
+                          </div>
+                        ) : (
+                          <div className="text-[#7F8782]">
+                            {plan.hasPreviewFlyers ? "Pas en spécial" : "Pas encore publiée"}
+                          </div>
+                        )}
+                      </div>
+                    </div>
 
                     {best && (
                       <div className="flex flex-wrap items-center gap-2 text-xs">

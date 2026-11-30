@@ -100,6 +100,17 @@ export function TopDealsStrip({
   }, [postalCode, aisle, halalOnly, requestKey, onStatsUpdated]);
 
   const visibleDeals = expanded ? deals : deals.slice(0, 10);
+  // V3.6 (QA 4) : l'en-tête nomme les bannières RÉELLEMENT présentes (plus de liste figée
+  // « Maxi, Super C, IGA… » alors qu'Adonis ou Vie En Vert sont affichés).
+  const dealMerchants = Array.from(new Set(deals.map((d) => d.merchant))).sort((a, b) =>
+    a.localeCompare(b, "fr-CA")
+  );
+  const merchantsSummary =
+    dealMerchants.length === 0
+      ? "les épiceries de ton secteur"
+      : dealMerchants.length <= 6
+        ? dealMerchants.join(", ")
+        : `${dealMerchants.slice(0, 6).join(", ")} et ${dealMerchants.length - 6} autre${dealMerchants.length - 6 > 1 ? "s" : ""}`;
 
   return (
     <section className="qc-card p-4 sm:p-5 bg-white space-y-4">
@@ -112,7 +123,7 @@ export function TopDealsStrip({
           <p className="text-xs text-[#535C57] mt-0.5">
             {halalOnly
               ? "Sélection certifiée Halal (Zabiha, Mina, Adonis, Aurès, Al-Safa et circulaires QC)."
-              : "Aliments réels collectés automatiquement dans les épiceries de ton secteur (Maxi, Super C, IGA, Metro, Provigo, Walmart…), classés par note /10."}
+              : `Aliments en circulaire cette semaine chez ${merchantsSummary}, classés par note d'aubaine /10 (rabais réel et prix unitaire, pas seulement le prix le plus bas).`}
           </p>
         </div>
 

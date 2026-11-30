@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import {
   Award,
   BarChart3,
@@ -38,8 +38,12 @@ import { isStrictlyRelevantToQuery, passesFoodGuard } from "@/lib/query-relevanc
 import { merchantCanonicalKey } from "@/lib/product-matcher";
 import { isNonFoodMerchant } from "@/lib/food-guard";
 import { addToListLabel, isPriceMatchEligible, isUnpricedItem } from "@/lib/item-actions";
+import { priceVariantsLabel } from "@/lib/dedupe";
 import {
   COMPARE_SORT_OPTIONS,
+  cheapestOfferSummary,
+  unitSortGroupLabel,
+  unitSortKey,
   hasMixedPricingBases,
   sortCompareItems,
   type CompareSortKey,
@@ -349,10 +353,22 @@ export function CompareView({
 
   const mixedPricingBases = useMemo(() => hasMixedPricingBases(refinedItems), [refinedItems]);
 
-  const cheapestPrice = useMemo(() => {
-    const valid = sortedItems.map((i) => i.price).filter((p): p is number => p !== null);
-    return valid.length ? Math.min(...valid) : null;
-  }, [sortedItems]);
+  // V3.6 (QA 6) : en tri « Prix au 100 g », un intertitre sépare chaque dimension (poids, volume,
+  // unité, sans format) pour que les offres sans prix unitaire ne semblent pas « les plus chères ».
+  const unitGroupHeader = (i: number) => {
+    if (sortBy !== "unit") return null;
+    const rank = unitSortKey(sortedItems[i]?.unitInfo).rank;
+    const prevRank = i > 0 ? unitSortKey(sortedItems[i - 1]?.unitInfo).rank : -1;
+    if (rank === prevRank) return null;
+    return (
+      <div className="col-span-full pt-1 text-[11px] font-extrabold uppercase tracking-wide text-[#7F8782]">
+        {unitSortGroupLabel(rank)}
+      </div>
+    );
+  };
+
+  // V3.6 (QA 2) : jamais un prix /lb présenté comme un prix total.
+  const cheapest = useMemo(() => cheapestOfferSummary(sortedItems), [sortedItems]);
 
   const activeQueryEmoji = getFoodEmoji(activeQuery);
 
@@ -904,10 +920,19 @@ export function CompareView({
                 {sortedItems.length} offre{sortedItems.length > 1 ? "s" : ""} affichée
                 {sortedItems.length > 1 ? "s" : ""}
               </span>
-              {cheapestPrice !== null && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-[#E6F2EE] px-2.5 py-0.5 text-xs font-bold text-[#114B3C]">
+              {cheapest && (
+                <span
+                  className="inline-flex items-center gap-1 rounded-full bg-[#E6F2EE] px-2.5 py-0.5 text-xs font-bold text-[#114B3C]"
+                  title={
+                    cheapest.soldByWeight
+                      ? "Prix au poids : le total dépend de la quantité pesée en magasin."
+                      : "Prix de l'emballage affiché en circulaire."
+                  }
+                >
                   <Award className="h-3.5 w-3.5" />
-                  Meilleur prix : {formatCAD(cheapestPrice)}
+                  Meilleur prix :{" "}
+                  <span className="whitespace-nowrap">{cheapest.label}</span>
+                  <span className="font-semibold text-[#535C57]">({cheapest.item.merchant})</span>
                 </span>
               )}
             </div>
@@ -1071,6 +1096,8 @@ export function CompareView({
             const traps = it.trapWarnings ?? detectFlyerTraps(it);
 
             return (
+              <Fragment key={`${it.flyerId}-${it.id}`}>
+              {unitGroupHeader(idx)}
               <article
                 key={`${it.flyerId}-${it.id}`}
                 onClick={() => onSelectItem(it)}
@@ -1205,6 +1232,11 @@ export function CompareView({
                           {formatCAD(it.originalPrice)}
                         </div>
                       )}
+                      {priceVariantsLabel(it.priceVariants) && (
+                        <div className="mt-1 max-w-[180px] text-[10px] font-semibold text-[#B87A14]">
+                          {priceVariantsLabel(it.priceVariants)}
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -1266,6 +1298,7 @@ export function CompareView({
                   </div>
                 </div>
               </article>
+              </Fragment>
             );
           })}
         </div>
@@ -1282,6 +1315,8 @@ export function CompareView({
             const traps = it.trapWarnings ?? detectFlyerTraps(it);
 
             return (
+              <Fragment key={`${it.flyerId}-${it.id}`}>
+              {unitGroupHeader(idx)}
               <div
                 key={`${it.flyerId}-${it.id}`}
                 onClick={() => onSelectItem(it)}
@@ -1368,6 +1403,11 @@ export function CompareView({
                   <div className="font-mono text-2xl font-black text-[#D94E28] tabular-nums whitespace-nowrap">
                     {it.priceDisplay}
                   </div>
+                  {priceVariantsLabel(it.priceVariants) && (
+                    <div className="max-w-[180px] text-[10px] font-semibold text-[#B87A14] sm:text-right">
+                      {priceVariantsLabel(it.priceVariants)}
+                    </div>
+                  )}
                   <div className="flex items-center gap-1.5">
                     {canPriceMatch && (
                       <button
@@ -1397,6 +1437,7 @@ export function CompareView({
                   </div>
                 </div>
               </div>
+              </Fragment>
             );
           })}
         </div>

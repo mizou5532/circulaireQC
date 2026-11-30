@@ -1,7 +1,7 @@
 "use client";
 
 import { formatQuebecFlyerTitle } from "@/lib/flyer-title";
-import { dedupeFlyerItems } from "@/lib/dedupe";
+import { collapsePriceVariants, dedupeFlyerItems, priceVariantsLabel } from "@/lib/dedupe";
 import { comparablePriceForSort, unitSortKey } from "@/lib/compare-sort";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -446,6 +446,13 @@ export function FlyerViewer({
     return Array.from(set).sort((a, b) => a.localeCompare(b, "fr-CA"));
   }, [detail]);
 
+  // V3.6 (QA 1) : le nombre annoncé = articles uniques réellement listés dans la grille
+  // (doublons stricts retirés, variantes de prix regroupées), jamais le brut Flipp.
+  const uniqueItemCount = useMemo(
+    () => (detail ? collapsePriceVariants(dedupeFlyerItems(detail.items)).length : 0),
+    [detail]
+  );
+
   const filteredGridItems = useMemo(() => {
     if (!detail) return [];
     const q = normalizeSearchText(searchTerm);
@@ -464,7 +471,8 @@ export function FlyerViewer({
 
     // V3.5 (P1-7) : doublons stricts (même nom + même prix + même format) masqués dans la grille ;
     // les zones cliquables du circulaire visuel restent toutes présentes.
-    return dedupeFlyerItems(list).sort((a, b) => {
+    // V3.6 (QA 3) : variantes de prix d'un même article regroupées (« aussi 7,99 $ »).
+    return collapsePriceVariants(dedupeFlyerItems(list)).sort((a, b) => {
       if (sortBy === "score") {
         return (itemScores.get(b.id) ?? 0) - (itemScores.get(a.id) ?? 0);
       }
@@ -556,7 +564,7 @@ export function FlyerViewer({
                   </button>
                 </div>
                 <div className="text-[11px] text-[#535C57] truncate">
-                  {formatQuebecFlyerTitle(flyer.name)} · {detail ? `${detail.items.length} articles` : "Chargement…"}
+                  {formatQuebecFlyerTitle(flyer.name)} · {detail ? `${uniqueItemCount} articles` : "Chargement…"}
                 </div>
               </div>
             </div>
@@ -999,10 +1007,20 @@ export function FlyerViewer({
                 <button
                   type="button"
                   onClick={resetCamera}
-                  className="px-1.5 font-mono text-[11px] font-bold text-white/90 hover:text-white cursor-pointer"
-                  title="Réinitialiser zoom & position (0)"
+                  className="px-1.5 font-mono text-[11px] font-bold text-white/90 hover:text-white cursor-pointer whitespace-nowrap"
+                  title={
+                    Math.abs(zoom - 1) > 0.01
+                      ? `Zoom actuel ${Math.round(zoom * 100)} % — toucher pour revenir à 100 % (touche 0)`
+                      : "Zoom actuel 100 %"
+                  }
+                  aria-label={
+                    Math.abs(zoom - 1) > 0.01
+                      ? `Zoom actuel ${Math.round(zoom * 100)} %. Revenir à 100 %`
+                      : "Zoom actuel 100 %"
+                  }
                 >
-                  {Math.round(zoom * 100)}%
+                  {Math.abs(zoom - 1) > 0.01 ? "↺ " : ""}
+                  {Math.round(zoom * 100)} %
                 </button>
                 <button
                   aria-label="Zoomer (pincer ou touche +)"
@@ -1213,6 +1231,26 @@ export function FlyerViewer({
             onRemoveFromListByFlyerItemId={onRemoveFromListByFlyerItemId}
             onZoomChange={handleCameraChange}
           />
+
+          {/* V3.6 (QA 5 — A5) : page agrandie → bords en dégradé + indice de déplacement, pour que
+              la partie coupée à droite (prix, titres) ne passe plus inaperçue sur téléphone. */}
+          {zoom > 1.01 && (
+            <>
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-0 left-0 z-20 w-6 bg-gradient-to-r from-black/25 to-transparent"
+              />
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-0 right-0 z-20 w-6 bg-gradient-to-l from-black/25 to-transparent"
+              />
+              <div className="pointer-events-none absolute left-1/2 top-2 z-30 -translate-x-1/2">
+                <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-black/65 px-2.5 py-1 text-[11px] font-bold text-white shadow">
+                  ↔ Page agrandie à {Math.round(zoom * 100)} % : glisse pour voir les côtés
+                </span>
+              </div>
+            </>
+          )}
 
           {/* #1 FLOATING CIRCLED COUNTER PILL (visible whenever quickCircleMode is ON or items circled on this flyer) */}
           {(quickCircleMode || circledCountOnFlyer > 0) && (
@@ -1442,6 +1480,11 @@ export function FlyerViewer({
                     <h3 className="text-sm font-bold text-[#181C1A] line-clamp-2 leading-snug">
                       {it.name}
                     </h3>
+                    {priceVariantsLabel(it.priceVariants) && (
+                      <p className="text-[11px] font-semibold text-[#B87A14]">
+                        {priceVariantsLabel(it.priceVariants)}
+                      </p>
+                    )}
                     <div className="mt-auto pt-1 flex flex-wrap items-end justify-between gap-2">
                       <div className="min-w-0">
                         {it.unitInfo?.displayBadge && (

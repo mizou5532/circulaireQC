@@ -164,9 +164,7 @@ export function ensureNormalizedProfile(profile: UserProfileState): UserProfileS
     ...profile,
     postalCode: sanitizePostalCode(profile.postalCode),
     priceMatchStore: profile.priceMatchStore || "Maxi",
-    loyaltyCards: Array.isArray(profile.loyaltyCards)
-      ? profile.loyaltyCards
-      : ["pc_optimum", "scene_plus", "moi"],
+    loyaltyCards: Array.isArray(profile.loyaltyCards) ? profile.loyaltyCards : [],
     loyaltyWallet: Array.isArray(profile.loyaltyWallet) ? profile.loyaltyWallet : [],
     aisleOrderByStore: profile.aisleOrderByStore ?? {},
     halalPreference: Boolean(profile.halalPreference),

@@ -852,8 +852,18 @@ export function estimatePromoCycleWeeks(rows: Array<{ week: string | null; price
     .map(([, p], idx) => (p <= median * 0.92 ? idx : -1))
     .filter((i) => i >= 0);
   if (promoIdx.length < 2) return null;
+  // V3.6 (QA 2) : écart en VRAIES semaines (« 2026-W40 » → ordinal), pas en rangs : deux relevés
+  // à 6 semaines d'intervalle sans relevé entre eux ne font pas un cycle de « 1 semaine ».
+  const weekOrdinal = (key: string, fallback: number): number => {
+    const m = /^(\d{4})-W(\d{1,2})$/.exec(key);
+    return m ? Number(m[1]) * 53 + Number(m[2]) : fallback;
+  };
   const gaps: number[] = [];
-  for (let i = 1; i < promoIdx.length; i++) gaps.push(promoIdx[i] - promoIdx[i - 1]);
+  for (let i = 1; i < promoIdx.length; i++) {
+    gaps.push(
+      weekOrdinal(weeks[promoIdx[i]][0], promoIdx[i]) - weekOrdinal(weeks[promoIdx[i - 1]][0], promoIdx[i - 1])
+    );
+  }
   const avg = gaps.reduce((a, b) => a + b, 0) / gaps.length;
   return Math.max(2, Math.min(12, Math.round(avg)));
 }

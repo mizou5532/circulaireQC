@@ -335,10 +335,10 @@ export function SettingsModal({
           </button>
         </div>
 
-        {/* Mobile Horizontal Tabs — V3.5 (A7) : dégradé à droite = « ça défile » */}
+        {/* Mobile Tabs — V3.6 (QA 5 — A7) : les onglets passent à la ligne (« IA » et « Données »
+            ne sont plus cachés hors écran à droite). */}
         <div className="relative sm:hidden shrink-0 border-b border-[#E5DFD3] bg-white">
-        <div className="pointer-events-none absolute inset-y-0 right-0 z-10 w-8 bg-gradient-to-l from-white to-transparent" />
-        <div className="flex items-center gap-1.5 overflow-x-auto px-3 py-2 pr-8" role="tablist" aria-label="Sections des réglages">
+        <div className="flex flex-wrap items-center gap-1.5 px-3 py-2" role="tablist" aria-label="Sections des réglages">
           {SECTIONS.map((s) => {
             const Icon = s.icon;
             const active = section === s.id;

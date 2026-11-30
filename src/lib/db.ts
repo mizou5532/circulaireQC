@@ -469,7 +469,7 @@ export function getUserProfile(syncCode: string): UserProfileState | null {
     syncCode: row.sync_code,
     postalCode: row.postal_code,
     priceMatchStore: row.price_match_store,
-    loyaltyCards: extras.loyaltyCards ?? ["pc_optimum", "scene_plus", "moi"],
+    loyaltyCards: extras.loyaltyCards ?? [],
     loyaltyWallet: extras.loyaltyWallet ?? [],
     customAisleOrder: extras.customAisleOrder,
     aisleOrderByStore: extras.aisleOrderByStore,
@@ -498,7 +498,7 @@ export function upsertUserProfile(profile: UserProfileState): UserProfileState {
   const updatedAt = new Date().toISOString();
 
   const extras: ProfileExtras = {
-    loyaltyCards: profile.loyaltyCards ?? ["pc_optimum", "scene_plus", "moi"],
+    loyaltyCards: profile.loyaltyCards ?? [],
     loyaltyWallet: profile.loyaltyWallet ?? [],
     customAisleOrder: profile.customAisleOrder,
     aisleOrderByStore: profile.aisleOrderByStore,

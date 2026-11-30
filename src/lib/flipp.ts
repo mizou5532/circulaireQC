@@ -1,5 +1,5 @@
-import { dedupeFlyerItems } from "./dedupe";
-import { formatQuebecFlyerTitle } from "./flyer-title";
+import { collapsePriceVariants, dedupeFlyerItems } from "./dedupe";
+import { fixRetailerTypos, formatQuebecFlyerTitle } from "./flyer-title";
 import { canonicalizeQuebecMerchant } from "./product-matcher";
 import {
   fetchCostcoFlyerDetail,
@@ -310,7 +310,7 @@ export async function fetchFlyerDetail(
   const items: FlyerItem[] = (rawDetail.items ?? [])
     .filter((it) => Boolean(it.id && it.name))
     .map((it) => {
-      const name = (it.name ?? "").trim();
+      const name = fixRetailerTypos((it.name ?? "").trim());
       const price = parseNumericPrice(it.price, it.pre_price_text, it.sale_story);
       const originalPrice = parseNumericPrice(it.original_price);
       const unitInfo = parseNormalizedUnit(
@@ -342,8 +342,8 @@ export async function fetchFlyerDetail(
         merchantLogo: flyer.merchantLogo,
         name,
         brand: it.brand ?? null,
-        description: it.description ?? null,
-        saleStory: it.sale_story ?? null,
+        description: fixRetailerTypos(it.description ?? null),
+        saleStory: fixRetailerTypos(it.sale_story ?? null),
         price,
         originalPrice,
         priceDisplay: formatPriceDisplay(price, it.pre_price_text, it.post_price_text, it.sale_story),
@@ -437,7 +437,7 @@ export async function searchFlyerItems(
   const flippItems: FlyerItem[] = (raw.items ?? [])
     .filter((it) => Boolean(it.name && it.merchant_name))
     .map((it) => {
-      const name = (it.name ?? "").trim();
+      const name = fixRetailerTypos((it.name ?? "").trim());
       const price = parseNumericPrice(it.current_price, it.pre_price_text, it.sale_story);
       const originalPrice = parseNumericPrice(it.original_price);
       const unitInfo = parseNormalizedUnit(
@@ -461,7 +461,7 @@ export async function searchFlyerItems(
         name,
         brand: null,
         description: null,
-        saleStory: it.sale_story ?? null,
+        saleStory: fixRetailerTypos(it.sale_story ?? null),
         price,
         originalPrice,
         priceDisplay: formatPriceDisplay(price, it.pre_price_text, it.post_price_text, it.sale_story),
@@ -502,11 +502,14 @@ export async function searchFlyerItems(
 
   // V3.5 (P1-7) : bannières bilingues canonisées (Shoppers Drug Mart → Pharmaprix, Giant Tiger →
   // Tigre Géant, Wholesale Club → Club Entrepôt) + doublons stricts retirés.
-  const items: FlyerItem[] = dedupeFlyerItems(
-    [...flippItems, ...costcoMatches].map((it) => {
-      const canonical = canonicalizeQuebecMerchant(it.merchant);
-      return canonical === it.merchant ? it : { ...it, merchant: canonical };
-    })
+  // V3.6 (QA 3) : variantes de prix d'un même article dans un même circulaire regroupées.
+  const items: FlyerItem[] = collapsePriceVariants(
+    dedupeFlyerItems(
+      [...flippItems, ...costcoMatches].map((it) => {
+        const canonical = canonicalizeQuebecMerchant(it.merchant);
+        return canonical === it.merchant ? it : { ...it, merchant: canonical };
+      })
+    )
   );
   setCached(cacheKey, items, 10 * 60 * 1000);
   return items;
@@ -614,11 +617,11 @@ export async function fetchItemDetail(
 
   const enriched: EnrichedItemDetail = {
     id: it.id ?? itemId,
-    name: it.name.trim(),
+    name: fixRetailerTypos(it.name.trim()),
     brand: it.brand ?? null,
-    description: it.description ?? null,
+    description: fixRetailerTypos(it.description ?? null),
     disclaimerText: it.disclaimer_text ?? null,
-    saleStory: it.sale_story ?? null,
+    saleStory: fixRetailerTypos(it.sale_story ?? null),
     dollarsOff,
     percentOff:
       typeof it.percent_off === "number" && it.percent_off > 0
@@ -643,7 +646,7 @@ export async function fetchItemDetail(
     ),
     shrinkflation: detectShrinkflation(`${it.name} ${it.description ?? ""}`, unitInfo),
     trapWarnings: detectFlyerTraps({
-      name: it.name.trim(),
+      name: fixRetailerTypos(it.name.trim()),
       price,
       prePriceText: it.pre_price_text,
       postPriceText: it.post_price_text,

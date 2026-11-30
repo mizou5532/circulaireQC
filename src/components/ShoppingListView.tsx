@@ -348,7 +348,12 @@ export function ShoppingListView({
                     style={{ backgroundColor: hl.color }}
                   />
                   <span className="font-bold text-[#535C57] truncate">{hl.name}</span>
-                  <span className="text-[10px] text-[#7F8782]">({hl.items.length})</span>
+                  <span
+                    className="font-mono text-[10px] text-[#7F8782]"
+                    title={`${hl.items.filter((i) => !i.checked).length} restant(s) sur ${hl.items.length}`}
+                  >
+                    {hl.items.filter((i) => !i.checked).length}/{hl.items.length}
+                  </span>
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
                   <button
