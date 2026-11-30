@@ -77,6 +77,7 @@ export interface NormalizedUnitInfo {
   perUnit: number | null;
   displayBadge: string | null;
   secondaryBadge: string | null;
+  isEstimated?: boolean;
 }
 
 export interface FlyerItem {
@@ -106,6 +107,8 @@ export interface FlyerItem {
   normalizedKey: string;
   unitInfo: NormalizedUnitInfo | null;
   discountPercent: number | null;
+  isRebateOnly?: boolean;
+  instantRebateAmount?: number | null;
   dietaryTags?: DietaryTag[];
   loyaltyInfo?: LoyaltyRewardInfo | null;
   shrinkflation?: ShrinkflationAlert | null;
@@ -158,6 +161,7 @@ export interface PriceHistoryPoint {
   price: number;
   merchant: string;
   isRealSnapshot: boolean;
+  sourceType?: "snapshot" | "regular_price" | "statcan_qc";
 }
 
 export type DealVerdict =
@@ -174,6 +178,7 @@ export interface ComparableOffer {
   merchant: string;
   merchantLogo: string | null;
   name: string;
+  brand?: string | null;
   price: number | null;
   originalPrice: number | null;
   priceDisplay: string;
@@ -182,16 +187,43 @@ export interface ComparableOffer {
   validFrom: string | null;
   validTo: string | null;
   unitInfo: NormalizedUnitInfo | null;
+  formatLabel?: string | null;
+  formatDiffers?: boolean;
   savingsVsCurrent: number | null;
   isCheaper: boolean;
   isExactMatch?: boolean;
+  isSameBrand?: boolean;
+  isRebateOnly?: boolean;
+  instantRebateAmount?: number | null;
+  storeUrl?: string | null;
   dietaryTags?: DietaryTag[];
   loyaltyInfo?: LoyaltyRewardInfo | null;
+}
+
+export interface StatCanBenchmarkInfo {
+  tableId: string;
+  productLabelFr: string;
+  unitLabel: string;
+  latestPrice: number | null;
+  avgPrice: number | null;
+  scaledToTargetFormat: boolean;
+  points: PriceHistoryPoint[];
+}
+
+export interface StoreHistoryStats {
+  minPrice: number | null;
+  medianPrice: number | null;
+  maxPrice: number | null;
+  regularPrice: number | null;
+  realSnapshotCount: number;
 }
 
 export interface ProductAnalyticsResponse {
   queryKey: string;
   productName: string;
+  detectedBrand?: string | null;
+  productFamilyLabel?: string | null;
+  isRebateOnly?: boolean;
   currentPrice: number | null;
   regularPrice: number | null;
   merchant: string;
@@ -206,10 +238,13 @@ export interface ProductAnalyticsResponse {
   medianPrice: number | null;
   maxPrice: number | null;
   estimatedPromoCycleWeeks: number;
-  dataSourceMode: "verified" | "market_snapshot" | "building";
+  dataSourceMode: "verified" | "statcan_augmented" | "market_snapshot" | "building";
   realSnapshotCount: number;
   rejectedOutlierCount: number;
   history: PriceHistoryPoint[];
+  storeHistory?: PriceHistoryPoint[];
+  storeStats?: StoreHistoryStats;
+  statcanBenchmark?: StatCanBenchmarkInfo | null;
   comparables: ComparableOffer[];
   shrinkflation?: ShrinkflationAlert | null;
 }

@@ -100,6 +100,31 @@ export function PriceChart({
   const strokeColor = variant === "step" ? "#1E40AF" : "#114B3C";
   const gradientId = variant === "step" ? "qcPriceAreaStep" : "qcPriceAreaSmooth";
 
+  const sourceBadge =
+    activePoint.sourceType === "statcan_qc"
+      ? {
+          cls: "bg-[#E8F4F8] text-[#0E5A6F]",
+          dot: "bg-[#0E5A6F]",
+          label: "Statistique Canada · Moy. QC",
+        }
+      : activePoint.sourceType === "regular_price"
+        ? {
+            cls: "bg-[#FCECE7] text-[#B83B19]",
+            dot: "bg-[#D94E28]",
+            label: "Tarif régulier",
+          }
+        : activePoint.isRealSnapshot
+          ? {
+              cls: "bg-[#E6F2EE] text-[#114B3C]",
+              dot: "bg-[#114B3C]",
+              label: "Relevé CirculaireQC",
+            }
+          : {
+              cls: "bg-[#EFEAE0] text-[#535C57]",
+              dot: "bg-[#8A8F89]",
+              label: "Prix observé",
+            };
+
   return (
     <div className="relative select-none">
       {/* Live readout strip above SVG */}
@@ -115,18 +140,10 @@ export function PriceChart({
           <span className="text-[#535C57]">· {activePoint.merchant}</span>
         </div>
         <span
-          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
-            activePoint.isRealSnapshot
-              ? "bg-[#E6F2EE] text-[#114B3C]"
-              : "bg-[#EFEAE0] text-[#535C57]"
-          }`}
+          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${sourceBadge.cls}`}
         >
-          <span
-            className={`h-1.5 w-1.5 rounded-full ${
-              activePoint.isRealSnapshot ? "bg-[#114B3C]" : "bg-[#8A8F89]"
-            }`}
-          />
-          {activePoint.isRealSnapshot ? "Relevé vérifié" : "Prix observé"}
+          <span className={`h-1.5 w-1.5 rounded-full ${sourceBadge.dot}`} />
+          {sourceBadge.label}
         </span>
       </div>
 
@@ -247,7 +264,15 @@ export function PriceChart({
                 cx={p.x}
                 cy={p.y}
                 r={isHovered ? 6 : isLast ? 5 : 4}
-                fill={isLast ? "#D94E28" : strokeColor}
+                fill={
+                  isLast
+                    ? "#D94E28"
+                    : p.sourceType === "statcan_qc"
+                      ? "#0E5A6F"
+                      : p.sourceType === "regular_price"
+                        ? "#B87A14"
+                        : strokeColor
+                }
                 stroke="#FFFFFF"
                 strokeWidth={isLast || isHovered ? 2.5 : 1.75}
               />

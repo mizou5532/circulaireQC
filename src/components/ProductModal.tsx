@@ -68,7 +68,8 @@ interface ProductModalProps {
   }) => void;
 }
 
-type StoreSortMode = "cheapest" | "expensive" | "unit";
+type StoreSortMode = "auto" | "cheapest" | "expensive" | "unit";
+type ChartScopeMode = "market" | "store";
 
 const RANGES: Array<{ key: TimeRangeKey; label: string }> = [
   { key: "30d", label: "30 jours" },
@@ -113,6 +114,15 @@ function formatDateFr(iso: string | null | undefined): string {
   return d.toLocaleDateString("fr-CA", { day: "numeric", month: "short" });
 }
 
+function getOfferUnitMetric(offer: Pick<ComparableOffer, "unitInfo">): number | null {
+  const u = offer.unitInfo;
+  if (!u) return null;
+  if (u.per100g !== null) return u.per100g;
+  if (u.per100ml !== null) return u.per100ml;
+  if (u.perUnit !== null) return u.perUnit;
+  return null;
+}
+
 export function ProductModal({
   item,
   postalCode,
@@ -128,7 +138,9 @@ export function ProductModal({
   onOpenPriceMatch,
 }: ProductModalProps) {
   const [range, setRange] = useState<TimeRangeKey>("90d");
-  const [storeSort, setStoreSort] = useState<StoreSortMode>("cheapest");
+  const [storeSort, setStoreSort] = useState<StoreSortMode>("auto");
+  const [sameBrandOnly, setSameBrandOnly] = useState(false);
+  const [chartScope, setChartScope] = useState<ChartScopeMode>("market");
   const [analyticsCacheTick, setAnalyticsCacheTick] = useState(0);
   const [lastShownAnalytics, setLastShownAnalytics] =
     useState<ProductAnalyticsResponse | null>(null);
@@ -138,8 +150,8 @@ export function ProductModal({
   );
   const [showWatchForm, setShowWatchForm] = useState(false);
 
-  const requestKey = item ? `analytics:v2:${item.id}:${postalCode}:${range}` : "";
-  const detailKey = item ? `item_detail:v2:${item.id}:${postalCode}` : "";
+  const requestKey = item ? `analytics:v3:${item.id}:${postalCode}:${range}` : "";
+  const detailKey = item ? `item_detail:v3:${item.id}:${postalCode}` : "";
 
   // Read synchronously from memory cache (0 ms switching between time ranges!)
   void analyticsCacheTick;
@@ -183,9 +195,14 @@ export function ProductModal({
       postalCode,
       range,
     });
+    if (item.id && item.id > 0) params.set("itemId", String(item.id));
+    if (item.brand) params.set("brand", item.brand);
     if (item.price !== null) params.set("price", String(item.price));
     if (item.originalPrice !== null) params.set("originalPrice", String(item.originalPrice));
     if (item.description) params.set("description", item.description);
+    if (item.postPriceText) params.set("postPriceText", item.postPriceText);
+    if (item.saleStory) params.set("saleStory", item.saleStory);
+    if (item.isRebateOnly) params.set("isRebateOnly", "1");
 
     fetch(`/api/analytics?${params.toString()}`)
       .then((r) => r.json())
@@ -198,7 +215,7 @@ export function ProductModal({
           // Silently prefetch the other 3 time ranges into memory cache for 0 ms switching
           const otherRanges = RANGES.map((r) => r.key).filter((k) => k !== range);
           for (const rk of otherRanges) {
-            const otherKey = `analytics:v2:${item.id}:${postalCode}:${rk}`;
+            const otherKey = `analytics:v3:${item.id}:${postalCode}:${rk}`;
             if (getClientCache<ProductAnalyticsResponse>(otherKey)) continue;
             const p2 = new URLSearchParams(params);
             p2.set("range", rk);
@@ -227,11 +244,13 @@ export function ProductModal({
     return () => window.removeEventListener("keydown", onKey);
   }, [item, onClose]);
 
-  // Enrich & sort cross-store offers (Product-First comparison across all Quebec banners)
-  const storeOffers = useMemo(() => {
+  const detectedBrand = analytics?.detectedBrand ?? enriched?.brand ?? item?.brand ?? null;
+
+  // All enriched comparables before brand filter (used to show count and collapse per merchant cleanly)
+  const rawEnrichedOffers = useMemo(() => {
     if (!item) return [];
     const raw = analytics?.comparables ?? [];
-    const enrichedList = raw.map((offer) => {
+    return raw.map((offer) => {
       const isCurrent =
         offer.id === item.id ||
         (offer.id === 0 && offer.merchant.toLowerCase() === item.merchant.toLowerCase());
@@ -246,16 +265,83 @@ export function ProductModal({
         validTo: offer.validTo ?? item.validTo,
         saleStory: offer.saleStory ?? item.saleStory,
         unitInfo: offer.unitInfo ?? enriched?.unitInfo ?? item.unitInfo,
+        brand: offer.brand ?? detectedBrand,
+        isSameBrand: true,
       };
     });
+  }, [analytics, item, enriched, detectedBrand]);
 
-    const copy = [...enrichedList];
-    if (storeSort === "expensive") {
+  const sameBrandOfferCount = useMemo(() => {
+    const keys = new Set<string>();
+    for (const o of rawEnrichedOffers) {
+      if (o.isSameBrand) keys.add(o.merchant.toLowerCase());
+    }
+    return keys.size;
+  }, [rawEnrichedOffers]);
+
+  const hasUnitPrices = useMemo(
+    () =>
+      rawEnrichedOffers.some(
+        (o) =>
+          o.unitInfo?.per100g != null ||
+          o.unitInfo?.per100ml != null ||
+          o.unitInfo?.perUnit != null
+      ),
+    [rawEnrichedOffers]
+  );
+
+  const hasFormatDifferences = useMemo(
+    () => rawEnrichedOffers.some((o) => Boolean(o.formatDiffers)),
+    [rawEnrichedOffers]
+  );
+
+  // When pack formats differ (e.g. Tropicana 325 ml vs 1,36 L) and $/100ml is known, default to unit-price sort!
+  const effectiveStoreSort: Exclude<StoreSortMode, "auto"> =
+    storeSort === "auto"
+      ? hasFormatDifferences && hasUnitPrices
+        ? "unit"
+        : "cheapest"
+      : storeSort;
+
+  const storeOffers = useMemo(() => {
+    if (!item) return [];
+    const filtered = sameBrandOnly
+      ? rawEnrichedOffers.filter(
+          (o) => o.isSameBrand || o.id === item.id
+        )
+      : rawEnrichedOffers;
+
+    // Collapse to 1 best offer per banner (so a store with both house-brand & same-brand doesn't appear twice!)
+    const byBanner = new Map<string, ComparableOffer>();
+    for (const offer of filtered) {
+      const key = offer.merchant.toLowerCase();
+      const existing = byBanner.get(key);
+      if (!existing) {
+        byBanner.set(key, offer);
+        continue;
+      }
+      const oUnit = getOfferUnitMetric(offer);
+      const eUnit = getOfferUnitMetric(existing);
+      const isBetter =
+        effectiveStoreSort === "unit" && oUnit !== null && eUnit !== null
+          ? oUnit < eUnit - 0.005 ||
+            (Math.abs(oUnit - eUnit) <= 0.005 && (offer.isSameBrand && !existing.isSameBrand))
+          : (offer.price ?? 999) < (existing.price ?? 999) - 0.005 ||
+            (Math.abs((offer.price ?? 999) - (existing.price ?? 999)) <= 0.005 &&
+              Boolean(offer.isSameBrand) &&
+              !existing.isSameBrand);
+      if (isBetter) {
+        byBanner.set(key, offer);
+      }
+    }
+
+    const copy = Array.from(byBanner.values());
+    if (effectiveStoreSort === "expensive") {
       copy.sort((a, b) => (b.price ?? 0) - (a.price ?? 0));
-    } else if (storeSort === "unit") {
+    } else if (effectiveStoreSort === "unit") {
       copy.sort((a, b) => {
-        const ua = a.unitInfo?.per100g ?? a.unitInfo?.per100ml ?? 9999;
-        const ub = b.unitInfo?.per100g ?? b.unitInfo?.per100ml ?? 9999;
+        const ua = getOfferUnitMetric(a) ?? 9999;
+        const ub = getOfferUnitMetric(b) ?? 9999;
         if (ua !== ub) return ua - ub;
         return (a.price ?? 999) - (b.price ?? 999);
       });
@@ -263,61 +349,109 @@ export function ProductModal({
       copy.sort((a, b) => (a.price ?? 999) - (b.price ?? 999));
     }
     return copy;
-  }, [analytics, item, storeSort, enriched]);
+  }, [rawEnrichedOffers, item, sameBrandOnly, effectiveStoreSort]);
 
   const cheapestOffer = useMemo(() => {
-    const exactPriced = storeOffers.filter(
-      (o) => o.isExactMatch !== false && o.price !== null && o.price > 0
-    );
-    const pool =
-      exactPriced.length > 0
-        ? exactPriced
-        : storeOffers.filter((o) => o.price !== null && o.price > 0);
-    if (!pool.length) return null;
-    return pool.reduce((best, cur) => ((cur.price ?? 999) < (best.price ?? 999) ? cur : best));
-  }, [storeOffers]);
+    const priced = storeOffers.filter((o) => !o.isRebateOnly && o.price !== null && o.price > 0);
+    if (!priced.length) return null;
 
-  const highestOfferPrice = useMemo(() => {
+    // If formats differ (e.g. 325 ml vs 1,36 L), crown the best unit-price value ($/100g or $/100ml)!
+    if (hasFormatDifferences && hasUnitPrices) {
+      const withUnit = priced.filter((o) => getOfferUnitMetric(o) !== null);
+      if (withUnit.length >= 2) {
+        return withUnit.reduce((best, cur) =>
+          (getOfferUnitMetric(cur) ?? 9999) < (getOfferUnitMetric(best) ?? 9999) ? cur : best
+        );
+      }
+    }
+
+    return priced.reduce((best, cur) => ((cur.price ?? 999) < (best.price ?? 999) ? cur : best));
+  }, [storeOffers, hasFormatDifferences, hasUnitPrices]);
+
+  const highestOfferMetric = useMemo(() => {
+    if (effectiveStoreSort === "unit") {
+      const vals = storeOffers
+        .map((o) => getOfferUnitMetric(o))
+        .filter((v): v is number => v !== null && v > 0);
+      return vals.length ? Math.max(...vals) : null;
+    }
     const prices = storeOffers
       .map((o) => o.price)
       .filter((p): p is number => p !== null && p > 0);
     return prices.length ? Math.max(...prices) : null;
-  }, [storeOffers]);
+  }, [storeOffers, effectiveStoreSort]);
 
   if (!item) return null;
 
+  const isRebateOnly = Boolean(item.isRebateOnly || analytics?.isRebateOnly);
   const added = isInList(item.id);
   const watched = isWatched(item.name);
-  const hasUnitPrices = storeOffers.some(
-    (o) => o.unitInfo?.per100g != null || o.unitInfo?.per100ml != null
-  );
+  const effectiveItemUnit = enriched?.unitInfo ?? analytics?.unitInfo ?? item.unitInfo;
+  const unitSortLabel = effectiveItemUnit?.per100ml !== null && effectiveItemUnit?.per100ml !== undefined
+    ? "$/100ml"
+    : effectiveItemUnit?.perUnit !== null && effectiveItemUnit?.perUnit !== undefined && effectiveItemUnit?.per100g === null
+      ? "$/u."
+      : "$/100g";
+
+  const itemUnitVal = getOfferUnitMetric({ unitInfo: effectiveItemUnit });
+  const bestOfferUnitVal = cheapestOffer ? getOfferUnitMetric(cheapestOffer) : null;
 
   const hasCheaperElsewhere = Boolean(
-    cheapestOffer &&
+    !isRebateOnly &&
+      cheapestOffer &&
       cheapestOffer.price !== null &&
       item.price !== null &&
-      cheapestOffer.price < item.price - 0.04 &&
-      cheapestOffer.merchant.toLowerCase() !== item.merchant.toLowerCase()
+      cheapestOffer.merchant.toLowerCase() !== item.merchant.toLowerCase() &&
+      (hasFormatDifferences && itemUnitVal !== null && bestOfferUnitVal !== null
+        ? bestOfferUnitVal < itemUnitVal * 0.94
+        : cheapestOffer.price < item.price - 0.04)
   );
 
   const isBestInQuebec = Boolean(
-    cheapestOffer &&
+    !isRebateOnly &&
+      cheapestOffer &&
       storeOffers.length >= 2 &&
       item.price !== null &&
       cheapestOffer.price !== null &&
-      item.price <= cheapestOffer.price + 0.04
+      (hasFormatDifferences && itemUnitVal !== null && bestOfferUnitVal !== null
+        ? itemUnitVal <= bestOfferUnitVal * 1.02
+        : item.price <= cheapestOffer.price + 0.04)
   );
 
-  const effectiveRegularPrice =
-    analytics?.regularPrice ?? enriched?.originalPrice ?? item.originalPrice ?? null;
-  const discountPctAbs =
-    enriched?.percentOff ??
-    item.discountPercent ??
-    (analytics?.percentVsRegular !== null &&
-    analytics?.percentVsRegular !== undefined &&
-    analytics.percentVsRegular < 0
-      ? Math.abs(analytics.percentVsRegular)
-      : null);
+  const effectiveRegularPrice = isRebateOnly
+    ? null
+    : (analytics?.regularPrice ?? enriched?.originalPrice ?? item.originalPrice ?? null);
+  const discountPctAbs = isRebateOnly
+    ? null
+    : (enriched?.percentOff ??
+      item.discountPercent ??
+      (analytics?.percentVsRegular !== null &&
+      analytics?.percentVsRegular !== undefined &&
+      analytics.percentVsRegular < 0
+        ? Math.abs(analytics.percentVsRegular)
+        : null));
+
+  // Scope-aware chart & statistics (Market QC vs This Store only)
+  const activeHistory =
+    chartScope === "store" && analytics?.storeHistory?.length
+      ? analytics.storeHistory
+      : (analytics?.history ?? []);
+  const activeMinPrice =
+    chartScope === "store" && analytics?.storeStats
+      ? analytics.storeStats.minPrice
+      : (analytics?.minPrice ?? null);
+  const activeMedianPrice =
+    chartScope === "store" && analytics?.storeStats
+      ? analytics.storeStats.medianPrice
+      : (analytics?.medianPrice ?? null);
+  const activeMaxPrice =
+    chartScope === "store" && analytics?.storeStats
+      ? analytics.storeStats.maxPrice
+      : (analytics?.maxPrice ?? null);
+  const activeRegularPrice =
+    chartScope === "store" && analytics?.storeStats
+      ? analytics.storeStats.regularPrice
+      : effectiveRegularPrice;
 
   const verdictStyle =
     analytics?.dealScore && analytics.dealScore >= 82
@@ -330,14 +464,11 @@ export function ProductModal({
 
   // Price gauge calculation for "Essentiel" (Glouton-style) view
   const gaugeRange = (() => {
-    if (!analytics || analytics.currentPrice === null) return null;
-    const low = Math.min(
-      analytics.minPrice ?? analytics.currentPrice,
-      analytics.currentPrice
-    );
+    if (!analytics || analytics.currentPrice === null || isRebateOnly) return null;
+    const low = Math.min(activeMinPrice ?? analytics.currentPrice, analytics.currentPrice);
     const highCandidates = [
-      analytics.maxPrice ?? analytics.currentPrice,
-      effectiveRegularPrice ?? 0,
+      activeMaxPrice ?? analytics.currentPrice,
+      activeRegularPrice ?? 0,
       analytics.currentPrice,
     ].filter((v) => v > 0);
     const high = Math.max(...highCandidates, low + 0.5);
@@ -347,7 +478,7 @@ export function ProductModal({
       low,
       high,
       currentPct: pct(analytics.currentPrice),
-      medianPct: analytics.medianPrice !== null ? pct(analytics.medianPrice) : null,
+      medianPct: activeMedianPrice !== null ? pct(activeMedianPrice) : null,
     };
   })();
 
@@ -414,7 +545,24 @@ export function ProductModal({
 
         {/* Scrollable body */}
         <div className="overflow-y-auto p-4 sm:p-6 space-y-5">
-          {/* Cheaper Elsewhere Alert Banner (Product-First) */}
+          {/* Rebate-Only Warehouse Notice (e.g. Costco -$5.00 / pkg variable weight) */}
+          {isRebateOnly && (
+            <div className="flex items-start gap-3 rounded-2xl border border-[#ECD5A6] bg-[#FFF8EB] px-4 py-3 text-[#5E3B04]">
+              <span className="text-xl shrink-0">🏷️</span>
+              <div className="min-w-0 text-xs sm:text-sm leading-snug">
+                <div className="font-extrabold text-[#8F5D0B]">
+                  Rabais instantané par paquet à la caisse (article vendu au poids)
+                </div>
+                <p className="mt-0.5 opacity-90">
+                  Le montant affiché ({item.priceDisplay}) est le <strong>rabais déduit</strong> sur
+                  chaque paquet — ce n&apos;est pas le prix total du produit. Compare les prix au /lb et
+                  au /100g des autres bannières ci-dessous.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {/* Cheaper Elsewhere Alert Banner (Product-First, unit-aware when formats differ) */}
           {hasCheaperElsewhere && cheapestOffer && item.price !== null && cheapestOffer.price !== null && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-[#114B3C] bg-[#E6F2EE] px-4 py-3 text-[#0D3D30]">
               <div className="flex items-center gap-2.5 min-w-0">
@@ -423,16 +571,28 @@ export function ProductModal({
                 </div>
                 <div className="min-w-0">
                   <div className="text-xs font-extrabold uppercase tracking-wide text-[#114B3C]">
-                    Moins cher ailleurs cette semaine !
+                    {hasFormatDifferences && bestOfferUnitVal !== null && itemUnitVal !== null
+                      ? "Meilleur prix unitaire ailleurs cette semaine !"
+                      : "Moins cher ailleurs cette semaine !"}
                   </div>
                   <div className="text-sm font-bold text-[#181C1A]">
                     <span className="font-mono text-[#114B3C] font-extrabold">
                       {cheapestOffer.priceDisplay}
                     </span>{" "}
                     chez <strong>{cheapestOffer.merchant}</strong>{" "}
-                    <span className="text-xs font-semibold text-[#114B3C]">
-                      (économise {formatCAD(item.price - cheapestOffer.price)} vs {item.merchant})
-                    </span>
+                    {hasFormatDifferences &&
+                    cheapestOffer.unitInfo?.displayBadge &&
+                    effectiveItemUnit?.displayBadge ? (
+                      <span className="text-xs font-semibold text-[#114B3C]">
+                        ({cheapestOffer.unitInfo.displayBadge}
+                        {cheapestOffer.formatLabel ? ` · ${cheapestOffer.formatLabel}` : ""} vs{" "}
+                        {effectiveItemUnit.displayBadge} ici)
+                      </span>
+                    ) : item.price > cheapestOffer.price ? (
+                      <span className="text-xs font-semibold text-[#114B3C]">
+                        (économise {formatCAD(item.price - cheapestOffer.price)} vs {item.merchant})
+                      </span>
+                    ) : null}
                   </div>
                 </div>
               </div>
@@ -498,6 +658,11 @@ export function ProductModal({
                       #1 Meilleur prix QC
                     </span>
                   )}
+                  {isRebateOnly && (
+                    <span className="inline-flex items-center gap-1 rounded-md bg-[#FDF4E3] border border-[#ECD5A6] px-2 py-0.5 text-xs font-extrabold text-[#8F5D0B]">
+                      🏷️ Rabais à la caisse
+                    </span>
+                  )}
                   <span className="rounded-md bg-[#EFEAE0] px-2 py-0.5 text-xs font-medium text-[#535C57]">
                     {getAisleEmoji(item.aisle)} {item.aisle}
                   </span>
@@ -521,12 +686,13 @@ export function ProductModal({
                       {enriched?.dollarsOff ? ` (-${formatCAD(enriched.dollarsOff)})` : ""}
                     </span>
                   )}
-                  {(enriched?.unitInfo ?? item.unitInfo)?.displayBadge && (
+                  {effectiveItemUnit?.displayBadge && (
                     <span className="inline-flex items-center gap-1 rounded-md bg-[#E6F2EE] px-2 py-0.5 text-xs font-mono font-semibold text-[#114B3C]">
                       <Scale className="h-3 w-3" />
-                      {(enriched?.unitInfo ?? item.unitInfo)?.displayBadge}
-                      {(enriched?.unitInfo ?? item.unitInfo)?.secondaryBadge
-                        ? ` · ${(enriched?.unitInfo ?? item.unitInfo)?.secondaryBadge}`
+                      {effectiveItemUnit.isEstimated ? "~" : ""}
+                      {effectiveItemUnit.displayBadge}
+                      {effectiveItemUnit.secondaryBadge
+                        ? ` · ${effectiveItemUnit.secondaryBadge}`
                         : ""}
                     </span>
                   )}
@@ -606,10 +772,14 @@ export function ProductModal({
               <div className="flex flex-wrap items-end justify-between gap-3 pt-1">
                 <div>
                   <div className="text-[11px] font-semibold text-[#535C57]">
-                    Prix chez {item.merchant}
+                    {isRebateOnly ? `Rabais chez ${item.merchant}` : `Prix chez ${item.merchant}`}
                   </div>
                   <div className="flex items-baseline gap-2.5">
-                    <span className="text-3xl font-extrabold font-mono text-[#D94E28] tabular-nums">
+                    <span
+                      className={`text-3xl font-extrabold font-mono tabular-nums ${
+                        isRebateOnly ? "text-[#8F5D0B]" : "text-[#D94E28]"
+                      }`}
+                    >
                       {item.priceDisplay}
                     </span>
                     {effectiveRegularPrice && item.price && effectiveRegularPrice > item.price && (
@@ -644,7 +814,7 @@ export function ProductModal({
                         validFrom: item.validFrom,
                         validTo: item.validTo,
                         saleStory: item.saleStory,
-                        unitBadge: item.unitInfo?.displayBadge ?? null,
+                        unitBadge: effectiveItemUnit?.displayBadge ?? null,
                       })
                     }
                     className="inline-flex items-center gap-1.5 rounded-xl border border-[#E5DFD3] bg-white px-3.5 py-2.5 text-sm font-semibold text-[#181C1A] hover:bg-[#F7F5F0] cursor-pointer"
@@ -716,11 +886,11 @@ export function ProductModal({
             </div>
           </div>
 
-          {/* PRODUCT-FIRST MULTI-STORE COMPARISON (Prominent, sortable cheapest <-> expensive) */}
+          {/* PRODUCT-FIRST MULTI-STORE COMPARISON (Cross-Brand by default + Same-Brand checkbox + $/100g) */}
           <div className="qc-card p-4 sm:p-5 space-y-3.5">
-            <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
-                <h3 className="text-base font-extrabold text-[#181C1A] flex items-center gap-2">
+                <h3 className="text-base font-extrabold text-[#181C1A] flex items-center gap-2 flex-wrap">
                   <Store className="h-4 w-4 text-[#114B3C]" />
                   Prix dans tous les magasins cette semaine
                   {storeOffers.length > 0 && (
@@ -728,42 +898,82 @@ export function ProductModal({
                       {storeOffers.length}
                     </span>
                   )}
+                  {analytics?.productFamilyLabel && (
+                    <span className="rounded-full bg-[#E6F2EE] px-2.5 py-0.5 text-[11px] font-bold text-[#114B3C]">
+                      {analytics.productFamilyLabel}
+                    </span>
+                  )}
                 </h3>
                 <p className="text-xs text-[#535C57] mt-0.5">
-                  Compare instantanément les bannières du Québec ({postalCode}) pour ce produit.
+                  {sameBrandOnly
+                    ? `Filtré uniquement sur la marque ${detectedBrand ?? "sélectionnée"} (${postalCode}).`
+                    : `Compare les produits équivalents toutes marques confondues au Québec (${postalCode}).`}
                 </p>
               </div>
 
-              {/* Sort pills */}
-              <div className="inline-flex items-center gap-1 rounded-xl bg-[#F7F5F0] p-1 border border-[#E5DFD3]">
-                <ArrowUpDown className="h-3.5 w-3.5 text-[#7F8782] ml-1.5" />
-                {(
-                  [
-                    { id: "cheapest", label: "Moins cher" },
-                    { id: "expensive", label: "Plus cher" },
-                    ...(hasUnitPrices ? [{ id: "unit", label: "$/100g" }] : []),
-                  ] as Array<{ id: StoreSortMode; label: string }>
-                ).map((s) => (
-                  <button
-                    key={s.id}
-                    type="button"
-                    onClick={() => setStoreSort(s.id)}
-                    className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition cursor-pointer ${
-                      storeSort === s.id
-                        ? "bg-white text-[#114B3C] shadow-xs"
-                        : "text-[#535C57] hover:text-[#181C1A]"
-                    }`}
-                  >
-                    {s.label}
-                  </button>
-                ))}
+              <div className="flex flex-wrap items-center gap-2">
+                {/* Same-brand only checkbox */}
+                <label
+                  className={`inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold transition cursor-pointer select-none ${
+                    sameBrandOnly
+                      ? "border-[#114B3C] bg-[#E6F2EE] text-[#114B3C]"
+                      : "border-[#E5DFD3] bg-[#F7F5F0] text-[#535C57] hover:text-[#181C1A]"
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={sameBrandOnly}
+                    onChange={(e) => setSameBrandOnly(e.target.checked)}
+                    className="h-3.5 w-3.5 accent-[#114B3C] rounded cursor-pointer"
+                  />
+                  <span>
+                    Même marque seulement
+                    {detectedBrand ? ` (${detectedBrand})` : ""}
+                    {sameBrandOfferCount > 0 ? ` · ${sameBrandOfferCount}` : ""}
+                  </span>
+                </label>
+
+                {/* Sort pills */}
+                <div className="inline-flex items-center gap-1 rounded-xl bg-[#F7F5F0] p-1 border border-[#E5DFD3]">
+                  <ArrowUpDown className="h-3.5 w-3.5 text-[#7F8782] ml-1.5" />
+                  {(
+                    [
+                      { id: "cheapest", label: "Moins cher" },
+                      { id: "expensive", label: "Plus cher" },
+                      ...(hasUnitPrices ? [{ id: "unit", label: unitSortLabel }] : []),
+                    ] as Array<{ id: Exclude<StoreSortMode, "auto">; label: string }>
+                  ).map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => setStoreSort(s.id)}
+                      className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition cursor-pointer ${
+                        effectiveStoreSort === s.id
+                          ? "bg-white text-[#114B3C] shadow-xs"
+                          : "text-[#535C57] hover:text-[#181C1A]"
+                      }`}
+                    >
+                      {s.label}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
+
+            {hasFormatDifferences && hasUnitPrices && (
+              <div className="flex items-center gap-2 rounded-xl bg-[#FFF8EB] border border-[#ECD5A6] px-3 py-2 text-xs text-[#6B4405]">
+                <span>⚖️</span>
+                <span>
+                  <strong>Formats variés détectés :</strong> le classement privilégie le vrai prix au{" "}
+                  <strong>{unitSortLabel}</strong> pour éviter les faux bons prix sur petits formats.
+                </span>
+              </div>
+            )}
 
             {loading && !analytics ? (
               <div className="py-7 flex items-center justify-center gap-2 text-sm text-[#7F8782]">
                 <Loader2 className="h-4 w-4 animate-spin text-[#114B3C]" />
-                Comparaison des circulaires du Québec en cours…
+                Comparaison des circulaires &amp; récolte des formats au 100 g…
               </div>
             ) : storeOffers.length > 0 ? (
               <div className="divide-y divide-[#EFEAE0] border border-[#EFEAE0] rounded-xl overflow-hidden bg-white">
@@ -771,14 +981,19 @@ export function ProductModal({
                   const offerInList = isInList(offer.id);
                   const isCurrentStore =
                     offer.merchant.toLowerCase() === item.merchant.toLowerCase();
+                  const offerUnitMetric = getOfferUnitMetric(offer);
                   const isCheapestRow =
                     cheapestOffer !== null &&
-                    offer.price !== null &&
-                    cheapestOffer.price !== null &&
-                    Math.abs(offer.price - cheapestOffer.price) < 0.01;
+                    offer.merchant.toLowerCase() === cheapestOffer.merchant.toLowerCase() &&
+                    offer.id === cheapestOffer.id;
+
+                  const barValue =
+                    effectiveStoreSort === "unit" && offerUnitMetric !== null
+                      ? offerUnitMetric
+                      : offer.price;
                   const barPct =
-                    highestOfferPrice && offer.price
-                      ? Math.max(18, Math.min(100, (offer.price / highestOfferPrice) * 100))
+                    highestOfferMetric && barValue
+                      ? Math.max(18, Math.min(100, (barValue / highestOfferMetric) * 100))
                       : 0;
 
                   return (
@@ -828,7 +1043,9 @@ export function ProductModal({
                             </span>
                             {isCheapestRow && storeOffers.length >= 2 && (
                               <span className="rounded bg-[#114B3C] px-1.5 py-0.5 text-[10px] font-bold text-white">
-                                Meilleur prix
+                                {hasFormatDifferences && effectiveStoreSort === "unit"
+                                  ? `Meilleur ${unitSortLabel}`
+                                  : "Meilleur prix"}
                               </span>
                             )}
                             {isCurrentStore && (
@@ -836,12 +1053,22 @@ export function ProductModal({
                                 Sélectionné
                               </span>
                             )}
-                            {offer.isExactMatch === false && (
-                              <span className="rounded bg-[#FDF4E3] px-1.5 py-0.5 text-[10px] font-semibold text-[#8F5D0B]">
-                                Produit similaire
+                            {offer.isSameBrand && detectedBrand && !isCurrentStore && (
+                              <span className="rounded bg-[#E6F2EE] px-1.5 py-0.5 text-[10px] font-bold text-[#114B3C]">
+                                Même marque
                               </span>
                             )}
-                            {offer.isCheaper && offer.savingsVsCurrent && (
+                            {!offer.isSameBrand && offer.brand && (
+                              <span className="rounded bg-[#F7F5F0] border border-[#E5DFD3] px-1.5 py-0.5 text-[10px] font-semibold text-[#535C57]">
+                                {offer.brand}
+                              </span>
+                            )}
+                            {offer.formatDiffers && (
+                              <span className="rounded bg-[#FDF4E3] border border-[#ECD5A6] px-1.5 py-0.5 text-[10px] font-bold text-[#8F5D0B]">
+                                ⚠️ Format différent
+                              </span>
+                            )}
+                            {!offer.formatDiffers && offer.isCheaper && offer.savingsVsCurrent && (
                               <span className="inline-flex items-center gap-0.5 rounded bg-[#E6F2EE] px-1.5 py-0.5 text-[10px] font-bold text-[#114B3C]">
                                 <ArrowDownRight className="h-3 w-3" />-
                                 {formatCAD(offer.savingsVsCurrent)}
@@ -852,10 +1079,10 @@ export function ProductModal({
                             {offer.name}
                           </div>
 
-                          {/* Visual comparative price bar */}
-                          {storeOffers.length >= 2 && barPct > 0 && (
-                            <div className="mt-1.5 flex items-center gap-2 max-w-xs">
-                              <div className="h-1.5 flex-1 rounded-full bg-[#EFEAE0] overflow-hidden">
+                          {/* Format & Unit Price Strip (ALWAYS visible when available!) */}
+                          <div className="mt-1.5 flex items-center gap-2 flex-wrap">
+                            {storeOffers.length >= 2 && barPct > 0 && (
+                              <div className="h-1.5 w-24 sm:w-32 rounded-full bg-[#EFEAE0] overflow-hidden shrink-0">
                                 <div
                                   className={`h-full rounded-full ${
                                     isCheapestRow ? "bg-[#114B3C]" : "bg-[#B87A14]/70"
@@ -863,13 +1090,21 @@ export function ProductModal({
                                   style={{ width: `${barPct}%` }}
                                 />
                               </div>
-                              {offer.unitInfo?.displayBadge && (
-                                <span className="text-[10px] font-mono font-semibold text-[#114B3C] shrink-0">
-                                  {offer.unitInfo.displayBadge}
-                                </span>
-                              )}
-                            </div>
-                          )}
+                            )}
+                            {offer.formatLabel && (
+                              <span className="rounded bg-[#F7F5F0] border border-[#E5DFD3] px-1.5 py-0.5 text-[10px] font-semibold text-[#535C57]">
+                                {offer.formatLabel}
+                              </span>
+                            )}
+                            {offer.unitInfo?.displayBadge ? (
+                              <span className="text-[11px] font-mono font-bold text-[#114B3C]">
+                                {offer.unitInfo.isEstimated ? "~" : ""}
+                                {offer.unitInfo.displayBadge}
+                              </span>
+                            ) : (
+                              <span className="text-[10px] text-[#8B938E]">Format non précisé</span>
+                            )}
+                          </div>
                         </div>
                       </div>
 
@@ -897,7 +1132,9 @@ export function ProductModal({
                         </div>
 
                         {(() => {
-                          const offerLink = resolveStoreProductUrl(offer.merchant, offer.name);
+                          const offerLink = offer.storeUrl
+                            ? { url: offer.storeUrl }
+                            : resolveStoreProductUrl(offer.merchant, offer.name);
                           if (!offerLink) return null;
                           return (
                             <a
@@ -956,26 +1193,86 @@ export function ProductModal({
                 })}
               </div>
             ) : (
-              <div className="rounded-xl bg-[#F7F5F0] p-4 text-center text-sm text-[#7F8782]">
-                Aucune autre bannière n&apos;affiche ce produit exact en circulaire cette semaine.
+              <div className="rounded-xl bg-[#F7F5F0] p-4 text-center text-sm text-[#7F8782] space-y-2">
+                <div>
+                  {sameBrandOnly
+                    ? `Aucune autre bannière n'affiche la marque ${detectedBrand ?? "sélectionnée"} en circulaire cette semaine.`
+                    : "Aucune autre bannière n'affiche ce produit comparable en circulaire cette semaine."}
+                </div>
+                {sameBrandOnly && rawEnrichedOffers.length > storeOffers.length && (
+                  <button
+                    type="button"
+                    onClick={() => setSameBrandOnly(false)}
+                    className="inline-flex items-center gap-1 rounded-lg bg-[#114B3C] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#0C392D] cursor-pointer"
+                  >
+                    Comparer toutes les marques ({rawEnrichedOffers.length})
+                  </button>
+                )}
+              </div>
+            )}
+
+            {sameBrandOnly && storeOffers.length <= 1 && rawEnrichedOffers.length > 1 && (
+              <div className="flex items-center justify-between gap-2 rounded-xl bg-[#F7F5F0] border border-[#E5DFD3] px-3 py-2 text-xs text-[#535C57]">
+                <span>
+                  D&apos;autres marques équivalentes sont en spécial ailleurs cette semaine.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSameBrandOnly(false)}
+                  className="font-bold text-[#114B3C] hover:underline cursor-pointer shrink-0"
+                >
+                  Voir toutes les marques →
+                </button>
               </div>
             )}
           </div>
 
-          {/* ANALYTICS & PRICE HISTORY (With 3 Switchable Display Styles + 0 ms Range Cache) */}
+          {/* ANALYTICS & PRICE HISTORY (Market QC vs This Store + StatCan QC Benchmark + 3 Styles) */}
           <div className="qc-card p-4 sm:p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <h3 className="text-base font-extrabold text-[#181C1A] flex items-center gap-2">
                   <TrendingDown className="h-4 w-4 text-[#114B3C]" />
-                  Analyse & Historique du prix
+                  Analyse &amp; Historique du prix
                 </h3>
                 <p className="text-xs text-[#535C57] mt-0.5">
-                  Basé uniquement sur des prix vérifiés du même produit (aberrations filtrées).
+                  {chartScope === "store"
+                    ? `Vue ciblée uniquement chez ${item.merchant} pour vérifier s'il s'agit d'une vraie promo en magasin.`
+                    : "Vue globale Québec : combine nos relevés CirculaireQC et les moyennes officielles de Statistique Canada."}
                 </p>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
+                {/* Scope switcher: Quebec Market vs This Specific Store */}
+                <div
+                  className="inline-flex rounded-xl bg-[#E6F2EE] p-1 border border-[#B6DDD0]"
+                  role="group"
+                  aria-label="Portée du graphique d'historique"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setChartScope("market")}
+                    className={`rounded-lg px-2.5 py-1 text-xs font-bold transition cursor-pointer ${
+                      chartScope === "market"
+                        ? "bg-[#114B3C] text-white shadow-xs"
+                        : "text-[#114B3C] hover:bg-white/60"
+                    }`}
+                  >
+                    🌐 Marché QC
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setChartScope("store")}
+                    className={`rounded-lg px-2.5 py-1 text-xs font-bold transition cursor-pointer ${
+                      chartScope === "store"
+                        ? "bg-[#114B3C] text-white shadow-xs"
+                        : "text-[#114B3C] hover:bg-white/60"
+                    }`}
+                  >
+                    🏪 Chez {item.merchant}
+                  </button>
+                </div>
+
                 {/* 3 Display Styles Switcher */}
                 <div
                   className="inline-flex rounded-xl bg-[#EFEAE0] p-1 border border-[#E5DFD3]"
@@ -1023,10 +1320,54 @@ export function ProductModal({
               </div>
             </div>
 
+            {/* Store-Specific Clarity Banner */}
+            {chartScope === "store" && analytics && !isRebateOnly && (
+              <div className="rounded-xl bg-[#F3FAF7] border border-[#B6DDD0] px-3.5 py-2.5 text-xs text-[#0D3D30] flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  <strong>🏪 Suivi chez {item.merchant} :</strong>{" "}
+                  {analytics.storeStats?.regularPrice &&
+                  analytics.currentPrice !== null &&
+                  analytics.storeStats.regularPrice > analytics.currentPrice ? (
+                    <>
+                      En promotion à{" "}
+                      <strong className="font-mono">{formatCAD(analytics.currentPrice)}</strong> vs
+                      tarif régulier affiché de{" "}
+                      <strong className="font-mono">
+                        {formatCAD(analytics.storeStats.regularPrice)}
+                      </strong>{" "}
+                      (
+                      <strong>
+                        -
+                        {Math.round(
+                          ((analytics.storeStats.regularPrice - analytics.currentPrice) /
+                            analytics.storeStats.regularPrice) *
+                            100
+                        )}{" "}
+                        %
+                      </strong>
+                      ).
+                    </>
+                  ) : (analytics.storeStats?.realSnapshotCount ?? 0) >= 2 ? (
+                    <>
+                      {analytics.storeStats?.realSnapshotCount} relevés archivés chez {item.merchant}{" "}
+                      (min {formatCAD(analytics.storeStats?.minPrice)} · médiane{" "}
+                      {formatCAD(analytics.storeStats?.medianPrice)}).
+                    </>
+                  ) : (
+                    <>
+                      Premier relevé enregistré chez {item.merchant} cette semaine — passe en vue{" "}
+                      <strong>🌐 Marché QC</strong> pour voir la courbe officielle de Statistique
+                      Canada.
+                    </>
+                  )}
+                </span>
+              </div>
+            )}
+
             {loading && !analytics ? (
               <div className="flex h-44 items-center justify-center gap-2 text-sm text-[#535C57]">
                 <Loader2 className="h-4 w-4 animate-spin text-[#114B3C]" />
-                Calcul de l&apos;indice d&apos;aubaine en cours…
+                Calcul de l&apos;indice d&apos;aubaine &amp; repères Statistique Canada…
               </div>
             ) : analytics ? (
               <>
@@ -1055,6 +1396,12 @@ export function ProductModal({
                               -{Math.abs(analytics.percentVsRegular)} % vs prix régulier
                             </span>
                           )}
+                          {analytics.statcanBenchmark?.latestPrice &&
+                            chartScope === "market" && (
+                              <span className="rounded-full bg-[#E8F4F8] text-[#0E5A6F] px-2.5 py-0.5 text-[11px] font-bold">
+                                Moy. QC StatCan : {formatCAD(analytics.statcanBenchmark.latestPrice)}
+                              </span>
+                            )}
                         </div>
                         <p className="text-xs sm:text-sm mt-1 leading-relaxed opacity-90">
                           {analytics.verdictSummary}
@@ -1066,7 +1413,10 @@ export function ProductModal({
                     {gaugeRange && (
                       <div className="rounded-2xl bg-[#FAF8F4] border border-[#EFEAE0] p-4 space-y-3">
                         <div className="flex items-center justify-between text-xs font-bold text-[#535C57]">
-                          <span>Position du prix actuel</span>
+                          <span>
+                            Position du prix actuel (
+                            {chartScope === "store" ? `chez ${item.merchant}` : "marché QC"})
+                          </span>
                           <span className="font-mono text-[#114B3C]">
                             Actuel : {formatCAD(analytics.currentPrice)}
                           </span>
@@ -1097,21 +1447,21 @@ export function ProductModal({
                           <div>
                             <div className="text-[10px] text-[#7F8782]">Plus bas observé</div>
                             <div className="font-mono font-extrabold text-[#114B3C]">
-                              {formatCAD(analytics.minPrice)}
+                              {formatCAD(activeMinPrice)}
                             </div>
                           </div>
                           <div className="text-center">
                             <div className="text-[10px] text-[#7F8782]">Médiane</div>
                             <div className="font-mono font-extrabold text-[#181C1A]">
-                              {formatCAD(analytics.medianPrice)}
+                              {formatCAD(activeMedianPrice)}
                             </div>
                           </div>
                           <div className="text-right">
                             <div className="text-[10px] text-[#7F8782]">
-                              {effectiveRegularPrice ? "Prix régulier" : "Plus haut observé"}
+                              {activeRegularPrice ? "Prix régulier" : "Plus haut observé"}
                             </div>
                             <div className="font-mono font-extrabold text-[#535C57]">
-                              {formatCAD(effectiveRegularPrice ?? analytics.maxPrice)}
+                              {formatCAD(activeRegularPrice ?? activeMaxPrice)}
                             </div>
                           </div>
                         </div>
@@ -1148,14 +1498,14 @@ export function ProductModal({
                         <div className="rounded-xl bg-[#F7F5F0] border border-[#E5DFD3] p-3">
                           <div className="text-[11px] font-medium text-[#535C57]">Plus bas</div>
                           <div className="mt-0.5 font-mono text-base font-extrabold text-[#114B3C] tabular-nums">
-                            {formatCAD(analytics.minPrice)}
+                            {formatCAD(activeMinPrice)}
                           </div>
                           <div className="text-[10px] text-[#7F8782]">vérifié</div>
                         </div>
                         <div className="rounded-xl bg-[#F7F5F0] border border-[#E5DFD3] p-3">
                           <div className="text-[11px] font-medium text-[#535C57]">Médiane</div>
                           <div className="mt-0.5 font-mono text-base font-extrabold text-[#181C1A] tabular-nums">
-                            {formatCAD(analytics.medianPrice)}
+                            {formatCAD(activeMedianPrice)}
                           </div>
                           <div className="text-[10px] text-[#7F8782]">
                             cycle ~{analytics.estimatedPromoCycleWeeks} sem.
@@ -1163,13 +1513,13 @@ export function ProductModal({
                         </div>
                         <div className="rounded-xl bg-[#F7F5F0] border border-[#E5DFD3] p-3">
                           <div className="text-[11px] font-medium text-[#535C57]">
-                            {effectiveRegularPrice ? "Prix rég." : "Plus haut"}
+                            {activeRegularPrice ? "Prix rég." : "Plus haut"}
                           </div>
                           <div className="mt-0.5 font-mono text-base font-extrabold text-[#535C57] tabular-nums">
-                            {formatCAD(effectiveRegularPrice ?? analytics.maxPrice)}
+                            {formatCAD(activeRegularPrice ?? activeMaxPrice)}
                           </div>
                           <div className="text-[10px] text-[#7F8782]">
-                            {effectiveRegularPrice ? "tarif normal" : "observé"}
+                            {activeRegularPrice ? "tarif normal" : "observé"}
                           </div>
                         </div>
                       </div>
@@ -1177,10 +1527,10 @@ export function ProductModal({
 
                     <div className="rounded-xl bg-[#FAF8F4] border border-[#EFEAE0] p-3.5">
                       <PriceChart
-                        history={analytics.history}
-                        medianPrice={analytics.medianPrice}
+                        history={activeHistory}
+                        medianPrice={activeMedianPrice}
                         currentPrice={analytics.currentPrice}
-                        regularPrice={effectiveRegularPrice}
+                        regularPrice={activeRegularPrice}
                         variant="smooth"
                       />
                     </div>
@@ -1194,7 +1544,7 @@ export function ProductModal({
                       <div className="rounded-xl bg-[#F3FAF7] border border-[#B6DDD0] p-3">
                         <div className="text-[11px] font-semibold text-[#114B3C]">Plus bas</div>
                         <div className="mt-0.5 font-mono text-lg font-extrabold text-[#114B3C] tabular-nums">
-                          {formatCAD(analytics.minPrice)}
+                          {formatCAD(activeMinPrice)}
                         </div>
                         <div className="text-[10px] text-[#535C57]">
                           Note {analytics.dealScore10.toFixed(1).replace(".", ",")}/10 ({analytics.dealScore}/100)
@@ -1203,10 +1553,10 @@ export function ProductModal({
                       <div className="rounded-xl bg-[#FAF8F4] border border-[#E5DFD3] p-3">
                         <div className="text-[11px] font-semibold text-[#535C57]">Médiane</div>
                         <div className="mt-0.5 font-mono text-lg font-extrabold text-[#181C1A] tabular-nums">
-                          {formatCAD(analytics.medianPrice)}
+                          {formatCAD(activeMedianPrice)}
                         </div>
                         <div className="text-[10px] text-[#7F8782]">
-                          {analytics.percentVsMedian !== null
+                          {analytics.percentVsMedian !== null && chartScope === "market"
                             ? `${analytics.percentVsMedian > 0 ? "+" : ""}${analytics.percentVsMedian} % vs actuel`
                             : `cycle ~${analytics.estimatedPromoCycleWeeks} sem.`}
                         </div>
@@ -1214,18 +1564,24 @@ export function ProductModal({
                       <div className="rounded-xl bg-[#FAF8F4] border border-[#E5DFD3] p-3">
                         <div className="text-[11px] font-semibold text-[#535C57]">Plus haut</div>
                         <div className="mt-0.5 font-mono text-lg font-extrabold text-[#535C57] tabular-nums">
-                          {formatCAD(analytics.maxPrice)}
+                          {formatCAD(activeMaxPrice)}
                         </div>
                         <div className="text-[10px] text-[#7F8782]">dans la fenêtre</div>
                       </div>
                       <div className="rounded-xl bg-[#FFF6F2] border border-[#F2C3B5] p-3">
                         <div className="text-[11px] font-semibold text-[#B83B19]">Prix régulier</div>
                         <div className="mt-0.5 font-mono text-lg font-extrabold text-[#D94E28] tabular-nums">
-                          {effectiveRegularPrice ? formatCAD(effectiveRegularPrice) : "—"}
+                          {activeRegularPrice ? formatCAD(activeRegularPrice) : "—"}
                         </div>
                         <div className="text-[10px] text-[#7F8782]">
-                          {analytics.percentVsRegular !== null && analytics.percentVsRegular < 0
-                            ? `-${Math.abs(analytics.percentVsRegular)} % d'économie`
+                          {activeRegularPrice &&
+                          analytics.currentPrice !== null &&
+                          activeRegularPrice > analytics.currentPrice
+                            ? `-${Math.round(
+                                ((activeRegularPrice - analytics.currentPrice) /
+                                  activeRegularPrice) *
+                                  100
+                              )} % d'économie`
                             : "non déclaré"}
                         </div>
                       </div>
@@ -1234,10 +1590,10 @@ export function ProductModal({
                     {/* Keepa-style Step Chart */}
                     <div className="rounded-xl bg-[#FAF8F4] border border-[#EFEAE0] p-3.5">
                       <PriceChart
-                        history={analytics.history}
-                        medianPrice={analytics.medianPrice}
+                        history={activeHistory}
+                        medianPrice={activeMedianPrice}
                         currentPrice={analytics.currentPrice}
-                        regularPrice={effectiveRegularPrice}
+                        regularPrice={activeRegularPrice}
                         variant="step"
                       />
                     </div>
@@ -1246,7 +1602,7 @@ export function ProductModal({
                     <div className="rounded-xl border border-[#E5DFD3] bg-white overflow-hidden">
                       <div className="flex items-center justify-between bg-[#F7F5F0] px-3.5 py-2 border-b border-[#E5DFD3]">
                         <span className="text-xs font-extrabold text-[#181C1A]">
-                          Journal des relevés vérifiés ({analytics.history.length})
+                          Journal des relevés vérifiés ({activeHistory.length})
                         </span>
                         {analytics.rejectedOutlierCount > 0 && (
                           <span className="inline-flex items-center gap-1 rounded-full bg-[#E6F2EE] px-2 py-0.5 text-[10px] font-bold text-[#114B3C]">
@@ -1267,7 +1623,7 @@ export function ProductModal({
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-[#EFEAE0]">
-                            {[...analytics.history].reverse().map((pt, idx) => {
+                            {[...activeHistory].reverse().map((pt, idx) => {
                               const diff =
                                 analytics.currentPrice !== null
                                   ? Math.round((pt.price - analytics.currentPrice) * 100) / 100
@@ -1306,17 +1662,37 @@ export function ProductModal({
                 <div className="flex items-start gap-2 rounded-lg bg-[#F7F5F0] px-3 py-2 text-[11px] text-[#535C57]">
                   <Info className="h-3.5 w-3.5 shrink-0 mt-0.5 text-[#114B3C]" />
                   <span>
-                    {analytics.dataSourceMode === "verified" ? (
+                    {chartScope === "store" ? (
+                      <>
+                        <strong>Historique ciblé chez {item.merchant}</strong> :{" "}
+                        {analytics.storeStats?.realSnapshotCount ?? 0} relevé
+                        {(analytics.storeStats?.realSnapshotCount ?? 0) > 1 ? "s" : ""} archivé
+                        {(analytics.storeStats?.realSnapshotCount ?? 0) > 1 ? "s" : ""} pour cette
+                        bannière (notre robot enregistre automatiquement les nouveaux circulaires
+                        chaque jeudi).
+                      </>
+                    ) : analytics.dataSourceMode === "verified" ? (
                       <>
                         <strong>Historique multi-semaines vérifié</strong> (
                         {analytics.realSnapshotCount} relevés concordants dans votre base
                         CirculaireQC).
                       </>
+                    ) : analytics.dataSourceMode === "statcan_augmented" &&
+                      analytics.statcanBenchmark ? (
+                      <>
+                        <strong>
+                          Repère officiel Statistique Canada (Tableau{" "}
+                          {analytics.statcanBenchmark.tableId})
+                        </strong>{" "}
+                        : « {analytics.statcanBenchmark.productLabelFr} » (
+                        {analytics.statcanBenchmark.unitLabel}) combiné à vos relevés CirculaireQC
+                        hebdomadaires ({analytics.realSnapshotCount} archivé
+                        {analytics.realSnapshotCount > 1 ? "s" : ""}).
+                      </>
                     ) : analytics.dataSourceMode === "market_snapshot" ? (
                       <>
                         <strong>Analyse en direct du marché QC</strong> : basée sur les circulaires
                         actifs et le tarif régulier observé ({analytics.realSnapshotCount} relevé
-                        {analytics.realSnapshotCount > 1 ? "s" : ""} exact
                         {analytics.realSnapshotCount > 1 ? "s" : ""} archivé
                         {analytics.realSnapshotCount > 1 ? "s" : ""} — la courbe s&apos;enrichit
                         automatiquement chaque jeudi).

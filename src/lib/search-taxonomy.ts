@@ -426,7 +426,16 @@ export function classifyItemAttributes(item: FlyerItem): ItemClassification {
       full
     );
 
+  const isFreshRawStrip =
+    /\b(laniere|lanieres|strips)\b/.test(full) &&
+    (/\b(frais|fraiche|fraiches|escalope|escalopes|cru|crue|crus)\b/.test(full) ||
+      /(?:\/|\bpar\b|\bau\b|\bla\b)\s*(?:lb|lbs|livre|kg)\b/.test(full)) &&
+    !/\b(pane|panes|panee|panees|breaded|croustillant|crispy|surgele|congele|frozen|pepite|pepites|nugget|nuggets|croquette|croquettes|precuit|entierement cuit)\b/.test(
+      full
+    );
+
   const isBreadedOrFrozen =
+    !isFreshRawStrip &&
     /\b(pane|panes|panee|panees|breaded|pepite|pepites|nugget|nuggets|laniere|lanieres|strips|croquette|croquettes|popcorn|burger|burgers|filets de poulet croustillant|croustillant|crispy|surgele|surgeles|surgelee|surgelees|congele|congeles|frozen|entierement cuit|fully cooked|precuit|precuites|aile|ailes|bouchee|bouchees|wings|bites|tenders|tourtiere|pate au poulet|repas)\b/.test(
       full
     );

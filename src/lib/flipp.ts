@@ -13,6 +13,7 @@ import {
   detectLoyaltyReward,
   detectShrinkflation,
   formatPriceDisplay,
+  inferStandardQuebecUnitInfo,
   normalizeHttpsUrl,
   normalizeProductKey,
   parseNormalizedUnit,
@@ -78,13 +79,13 @@ export function sanitizePostalCode(input?: string | null): string {
   return "H2X1Y4";
 }
 
-async function fetchJson<T>(url: string): Promise<T> {
+async function fetchJson<T>(url: string, timeoutMs = 10000): Promise<T> {
   const res = await fetch(url, {
     headers: {
       "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) CirculaireQC/1.0",
       Accept: "application/json",
     },
-    signal: AbortSignal.timeout(10000),
+    signal: AbortSignal.timeout(timeoutMs),
     next: { revalidate: 900 },
   });
   if (!res.ok) {
@@ -552,19 +553,21 @@ interface RawItemDetailWrapper {
 
 export async function fetchItemDetail(
   itemId: number,
-  postalCodeRaw?: string | null
+  postalCodeRaw?: string | null,
+  timeoutMs = 5000
 ): Promise<EnrichedItemDetail | null> {
   const postalCode = sanitizePostalCode(postalCodeRaw);
   if (isCostcoItemId(itemId)) {
     return fetchCostcoItemDetail(itemId, postalCode);
   }
 
-  const cacheKey = `item_detail:v3:${postalCode}:${itemId}`;
+  const cacheKey = `item_detail:v4:${postalCode}:${itemId}`;
   const cached = getCached<EnrichedItemDetail | null>(cacheKey);
   if (cached !== null) return cached;
 
   const raw = await fetchJson<RawItemDetailWrapper>(
-    `${FLIPP_BASE}/items/${itemId}?locale=fr-ca&postal_code=${encodeURIComponent(postalCode)}`
+    `${FLIPP_BASE}/items/${itemId}?locale=fr-ca&postal_code=${encodeURIComponent(postalCode)}`,
+    timeoutMs
   );
   const it = raw.item;
   if (!it || !it.name) return null;
@@ -583,13 +586,17 @@ export async function fetchItemDetail(
     parsedOriginal ??
     (price !== null && dollarsOff !== null ? Math.round((price + dollarsOff) * 100) / 100 : null);
 
-  const unitInfo = parseNormalizedUnit(
-    price,
-    it.name,
-    it.description,
-    it.post_price_text,
-    it.sale_story
-  );
+  const unitInfo =
+    parseNormalizedUnit(
+      price,
+      it.name,
+      it.description,
+      it.post_price_text,
+      it.sale_story,
+      it.disclaimer_text
+    ) ??
+    inferStandardQuebecUnitInfo(price, it.name, it.description, it.post_price_text, it.sale_story);
+
   const merchantName = it.merchant ?? "";
   const { resolveStoreProductUrl } = await import("./search-taxonomy");
   const resolvedLink = resolveStoreProductUrl(merchantName, it.name, it.ttm_url);
@@ -644,4 +651,112 @@ export async function fetchItemDetail(
   setCached(cacheKey, enriched, 30 * 60 * 1000);
   return enriched;
 }
+
+/**
+ * Enriches up to `maxItems` Flipp search/promo items in parallel via `/flipp/items/{id}` (cached 30 min)
+ * so exact package weights (`454 g`, `1,36 L`, `325 ml`, `700 g`), `$/100g` & `$/100ml`, brand, and
+ * original prices are harvested even when Flipp's search endpoint omits `description`.
+ */
+export async function enrichFlyerItemsWithDetails(
+  items: FlyerItem[],
+  postalCodeRaw?: string | null,
+  maxItems = 14
+): Promise<FlyerItem[]> {
+  if (!items.length) return items;
+  const postalCode = sanitizePostalCode(postalCodeRaw);
+
+  const candidateIds: number[] = [];
+  const seen = new Set<number>();
+  for (const it of items) {
+    if (candidateIds.length >= maxItems) break;
+    if (!it.id || it.id <= 0 || isCostcoItemId(it.id) || seen.has(it.id)) continue;
+    if (it.isRebateOnly) continue;
+    if (!it.unitInfo || !it.description || !it.brand) {
+      seen.add(it.id);
+      candidateIds.push(it.id);
+    }
+  }
+
+  const detailById = new Map<number, EnrichedItemDetail>();
+  if (candidateIds.length > 0) {
+    const settled = await Promise.allSettled(
+      candidateIds.map((id) => fetchItemDetail(id, postalCode, 3000))
+    );
+    for (let i = 0; i < settled.length; i++) {
+      const res = settled[i];
+      if (res.status === "fulfilled" && res.value) {
+        detailById.set(candidateIds[i], res.value);
+      }
+    }
+  }
+
+  return items.map((it) => {
+    const detail = detailById.get(it.id);
+    if (!detail) {
+      if (!it.unitInfo && !it.isRebateOnly && it.price !== null) {
+        const inferred = inferStandardQuebecUnitInfo(
+          it.price,
+          it.name,
+          it.description,
+          it.postPriceText,
+          it.saleStory
+        );
+        if (inferred) {
+          return { ...it, unitInfo: inferred };
+        }
+      }
+      return it;
+    }
+
+    const effectivePrice = it.price ?? detail.price;
+    const mergedDescription = detail.description ?? it.description;
+    const mergedBrand = detail.brand ?? it.brand;
+    const mergedOriginal = detail.originalPrice ?? it.originalPrice;
+    const mergedUnit =
+      detail.unitInfo ??
+      it.unitInfo ??
+      parseNormalizedUnit(
+        effectivePrice,
+        it.name,
+        mergedDescription,
+        it.postPriceText,
+        detail.saleStory ?? it.saleStory,
+        detail.disclaimerText
+      ) ??
+      inferStandardQuebecUnitInfo(
+        effectivePrice,
+        it.name,
+        mergedDescription,
+        it.postPriceText,
+        detail.saleStory ?? it.saleStory
+      );
+
+    const mergedDiscount =
+      it.discountPercent ??
+      detail.percentOff ??
+      (effectivePrice && mergedOriginal && mergedOriginal > effectivePrice
+        ? Math.round(((mergedOriginal - effectivePrice) / mergedOriginal) * 100)
+        : null);
+
+    return {
+      ...it,
+      brand: mergedBrand,
+      description: mergedDescription,
+      saleStory: it.saleStory ?? detail.saleStory,
+      originalPrice: mergedOriginal,
+      unitInfo: mergedUnit,
+      discountPercent: mergedDiscount,
+      dietaryTags: Array.from(
+        new Set([...(it.dietaryTags ?? []), ...(detail.dietaryTags ?? [])])
+      ),
+      loyaltyInfo: it.loyaltyInfo ?? detail.loyaltyInfo,
+      shrinkflation:
+        detail.shrinkflation ??
+        it.shrinkflation ??
+        detectShrinkflation(`${it.name} ${mergedDescription ?? ""}`, mergedUnit),
+      trapWarnings: detail.trapWarnings?.length ? detail.trapWarnings : it.trapWarnings,
+    };
+  });
+}
+
 

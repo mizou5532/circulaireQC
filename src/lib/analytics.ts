@@ -1,17 +1,30 @@
 import { getRealSnapshotsForKeyStore, recordPriceSnapshotsStore } from "./storage";
-import { searchFlyerItems } from "./flipp";
+import { enrichFlyerItemsWithDetails, fetchItemDetail, searchFlyerItems } from "./flipp";
 import {
   detectShrinkflation,
   formatCAD,
+  formatPackSizeLabel,
+  inferStandardQuebecUnitInfo,
   normalizeProductKey,
   parseNormalizedUnit,
 } from "./pricing";
+import {
+  buildComparisonSearchQueries,
+  canonicalizeQuebecMerchant,
+  classifyProductIdentity,
+  evaluateProductMatch,
+  extractBrand,
+  merchantCanonicalKey,
+} from "./product-matcher";
+import { resolveStoreProductUrl } from "./search-taxonomy";
+import { fetchStatCanQuebecBenchmark } from "./statcan-qc";
 import type {
   ComparableOffer,
   DealVerdict,
   FlyerItem,
   PriceHistoryPoint,
   ProductAnalyticsResponse,
+  StoreHistoryStats,
   TimeRangeKey,
 } from "./types";
 
@@ -59,72 +72,6 @@ const STOPWORDS = new Set([
   "classique",
 ]);
 
-const KNOWN_QC_BRANDS = [
-  "flamingo",
-  "lactantia",
-  "natrel",
-  "saputo",
-  "kraft",
-  "compliments",
-  "irresistibles",
-  "p'tit quebec",
-  "ptit quebec",
-  "st-hubert",
-  "st hubert",
-  "olymel",
-  "lafleur",
-  "schneiders",
-  "maple leaf",
-  "zabiha",
-  "mina",
-  "al-safa",
-  "gay lea",
-  "liberté",
-  "liberte",
-  "oikos",
-  "activia",
-  "danone",
-  "yoplait",
-  "ristorant",
-  "ristorante",
-  "dr oetker",
-  "cavendish",
-  "mccain",
-  "cashmere",
-  "royale",
-  "charmin",
-  "bounty",
-  "tide",
-  "gain",
-  "downy",
-  "kellogg",
-  "quaker",
-  "barilla",
-  "catelli",
-  "heinz",
-  "hellmann",
-  "nescafe",
-  "kicking horse",
-  "lavazza",
-  "van houtte",
-  "tim hortons",
-  "maxwell",
-  "pepsi",
-  "coca-cola",
-  "tropicana",
-  "oasis",
-  "minute maid",
-  "philadelphia",
-  "black diamond",
-  "balderson",
-  "oka",
-  "boustan",
-  "pc ",
-  "choix du president",
-  "sans nom",
-  "great value",
-];
-
 function tokenizeMeaningful(text: string): string[] {
   return text
     .toLowerCase()
@@ -135,17 +82,9 @@ function tokenizeMeaningful(text: string): string[] {
     .filter((w) => w.length >= 3 && !STOPWORDS.has(w));
 }
 
-function detectBrand(text: string): string | null {
-  const norm = text
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "");
-  return KNOWN_QC_BRANDS.find((b) => norm.includes(b)) ?? null;
-}
-
 /**
- * Computes semantic match confidence (0..1) between target product and a candidate row/offer.
- * Prevents generic single-word false matches (e.g. "poulet" matching soup or whole farm chicken).
+ * Computes strict same-SKU semantic match confidence (0..1) between target product and a historical row.
+ * Prevents generic single-word false matches and penalizes competing explicit brands for strict history.
  */
 export function computeProductSimilarity(targetName: string, candidateName: string): {
   score: number;
@@ -162,10 +101,10 @@ export function computeProductSimilarity(targetName: string, candidateName: stri
     if (candTokens.has(t)) shared += 1;
   }
 
-  const targetBrand = detectBrand(targetName);
-  const candBrand = detectBrand(candidateName);
+  const targetBrand = extractBrand(targetName)?.key ?? null;
+  const candBrand = extractBrand(candidateName)?.key ?? null;
 
-  // If both have explicit brands and they are DIFFERENT brands, penalize strongly for history
+  // If both have explicit brands and they are DIFFERENT brands, penalize strongly for strict SKU history
   if (targetBrand && candBrand && targetBrand !== candBrand) {
     return { score: shared >= 2 ? 0.35 : 0.1, exactBrandMatch: false };
   }
@@ -199,99 +138,238 @@ function formatShortFrDate(date: Date): string {
   return date.toLocaleDateString("fr-CA", { month: "short", day: "numeric" });
 }
 
-function buildSmartSearchQueries(name: string): string[] {
-  const brand = detectBrand(name);
-  const tokens = tokenizeMeaningful(name);
-  const queries: string[] = [];
-
-  // Strip secondary "ou ..." alternative phrase for cleaner Flipp search (e.g. "Ailes ou bouchées de poulet" -> "Ailes de poulet")
-  const primarySegment = name.replace(/\bou\s+[^,|/]+?(?=\s+(?:de|du|des|d'|au|aux)\b)/i, " ");
-  const cleanTokens = tokenizeMeaningful(primarySegment);
-
-  // 1. Brand + main product words (e.g. "flamingo ailes poulet")
-  if (brand) {
-    const core = cleanTokens.filter((t) => !brand.includes(t)).slice(0, 2);
-    queries.push([brand, ...core].join(" ").trim());
-  }
-
-  // 2. Core product words without brand (e.g. "ailes poulet") to find competing offers across ALL stores
-  const nonBrandTokens = brand ? cleanTokens.filter((t) => !brand.includes(t)) : cleanTokens;
-  if (nonBrandTokens.length >= 2) {
-    queries.push(nonBrandTokens.slice(0, 2).join(" "));
-  } else if (tokens.length > 0) {
-    queries.push(tokens.slice(0, 2).join(" "));
-  }
-
-  return Array.from(new Set(queries.filter((q) => q.length >= 3)));
+function getComparableUnitValue(unitInfo: ComparableOffer["unitInfo"]): number | null {
+  if (!unitInfo) return null;
+  if (unitInfo.per100g !== null) return unitInfo.per100g;
+  if (unitInfo.per100ml !== null) return unitInfo.per100ml;
+  if (unitInfo.perUnit !== null) return unitInfo.perUnit;
+  return null;
 }
 
 export async function buildProductAnalytics(params: {
+  itemId?: number | null;
   name: string;
+  brand?: string | null;
   price: number | null;
   originalPrice?: number | null;
   merchant: string;
   description?: string | null;
+  postPriceText?: string | null;
+  saleStory?: string | null;
+  isRebateOnly?: boolean;
   postalCode: string;
   range: TimeRangeKey;
 }): Promise<ProductAnalyticsResponse> {
-  const { name, price, originalPrice, merchant, description, postalCode, range } = params;
+  const {
+    itemId,
+    name,
+    brand: explicitBrand,
+    price: rawPrice,
+    originalPrice: rawOriginalPrice,
+    merchant: rawMerchant,
+    description: rawDescription,
+    postPriceText,
+    saleStory: rawSaleStory,
+    isRebateOnly: rawIsRebateOnly,
+    postalCode,
+    range,
+  } = params;
+
+  const merchant = canonicalizeQuebecMerchant(rawMerchant);
+  const merchantKey = merchantCanonicalKey(merchant);
   const normalizedKey = normalizeProductKey(name);
-  const searchQueries = buildSmartSearchQueries(name);
-  const primaryQuery = searchQueries[0] || name.slice(0, 28);
 
-  // 1. Multi-query live cross-store comparison across ALL Quebec banners
-  const searchBatches = await Promise.all(
-    searchQueries.map((q) => searchFlyerItems(q, postalCode).catch(() => []))
+  // Detect rebate-only items even if flag wasn't forwarded explicitly (e.g. old cached Costco item)
+  const isRebateOnly = Boolean(
+    rawIsRebateOnly ||
+      (rawPrice === null &&
+        rawSaleStory &&
+        /rabais instantan[eé].*paquet|instant savings/i.test(rawSaleStory))
   );
+  const price = isRebateOnly ? null : rawPrice;
 
+  // Build smart multi-queries right away (covering BOTH cross-brand equivalents AND same-brand offers)
+  const initialQueries = buildComparisonSearchQueries(name, explicitBrand, rawDescription);
+  const primaryQuery = initialQueries[0] || name.slice(0, 28);
+
+  // 1. Run target item detail enrichment + multi-query Flipp search + real DB snapshots in parallel!
+  const [targetDetail, searchBatches, rawRealRows] = await Promise.all([
+    itemId && itemId > 0
+      ? fetchItemDetail(itemId, postalCode, 3000).catch(() => null)
+      : Promise.resolve(null),
+    Promise.all(initialQueries.map((q) => searchFlyerItems(q, postalCode).catch(() => []))),
+    getRealSnapshotsForKeyStore(normalizedKey, primaryQuery).catch(() => []),
+  ]);
+
+  const effectiveDescription = targetDetail?.description ?? rawDescription ?? null;
+  const effectiveSaleStory = targetDetail?.saleStory ?? rawSaleStory ?? null;
+  const effectiveBrand = extractBrand(name, targetDetail?.brand ?? explicitBrand);
+  const effectiveOriginalPrice =
+    isRebateOnly
+      ? null
+      : (rawOriginalPrice && price && rawOriginalPrice > price
+          ? rawOriginalPrice
+          : targetDetail?.originalPrice && price && targetDetail.originalPrice > price
+            ? targetDetail.originalPrice
+            : null);
+
+  const computedUnitInfo = isRebateOnly
+    ? null
+    : (targetDetail?.unitInfo ??
+        parseNormalizedUnit(price, name, effectiveDescription, postPriceText, effectiveSaleStory) ??
+        inferStandardQuebecUnitInfo(
+          price,
+          name,
+          effectiveDescription,
+          postPriceText,
+          effectiveSaleStory
+        ));
+
+  const targetMatchInput = {
+    name,
+    brand: effectiveBrand?.label ?? null,
+    description: effectiveDescription,
+    saleStory: effectiveSaleStory,
+    postPriceText,
+    price,
+    unitInfo: computedUnitInfo,
+    isRebateOnly,
+  };
+  const targetIdentity = classifyProductIdentity(targetMatchInput);
+
+  // 2. Deduplicate raw Flipp hits & pre-filter obviously unrelated families BEFORE parallel detail enrichment
+  // (Saves all detail calls for genuine comparable candidates -> ~140 ms total for 14 parallel calls!)
   const dedupRaw = new Map<number, FlyerItem>();
   for (const batch of searchBatches) {
     for (const item of batch) {
       if (!dedupRaw.has(item.id)) dedupRaw.set(item.id, item);
     }
   }
-  const allLiveMatches = Array.from(dedupRaw.values());
-  if (allLiveMatches.length > 0) {
-    await recordPriceSnapshotsStore(allLiveMatches, postalCode);
+  const allLiveRaw = Array.from(dedupRaw.values());
+
+  const preFilteredForEnrichment: FlyerItem[] = [];
+  for (const m of allLiveRaw) {
+    if (m.isRebateOnly || m.price === null || m.price <= 0) continue;
+    const candIdentity = classifyProductIdentity({
+      name: m.name,
+      brand: m.brand,
+      description: m.description,
+      saleStory: m.saleStory,
+      postPriceText: m.postPriceText,
+      price: m.price,
+      unitInfo: m.unitInfo,
+      aisle: m.aisle,
+    });
+    // Quick family / prep pre-screen so we don't waste enrichment slots on soup or croissants
+    if (targetIdentity.family !== "other" && candIdentity.family !== targetIdentity.family) {
+      continue;
+    }
+    if (
+      (targetIdentity.prepForm !== "other" || candIdentity.prepForm !== "other") &&
+      targetIdentity.prepForm !== candIdentity.prepForm
+    ) {
+      continue;
+    }
+    if (targetIdentity.family !== "other" && targetIdentity.isOrganic !== candIdentity.isOrganic) {
+      continue;
+    }
+    preFilteredForEnrichment.push(m);
+  }
+
+  // Sort pre-filtered candidates to prioritize diverse merchants & same-brand matches first
+  preFilteredForEnrichment.sort((a, b) => {
+    const aSame =
+      Boolean(effectiveBrand && extractBrand(a.name, a.brand)?.key === effectiveBrand.key) ? 0 : 1;
+    const bSame =
+      Boolean(effectiveBrand && extractBrand(b.name, b.brand)?.key === effectiveBrand.key) ? 0 : 1;
+    if (aSame !== bSame) return aSame - bSame;
+    return (a.price ?? 999) - (b.price ?? 999);
+  });
+
+  // Limit enrichment to top 16 relevant candidates (covering diverse Quebec banners) + fetch StatCan in parallel!
+  const enrichmentPool: FlyerItem[] = [];
+  const perBannerEnrichCount = new Map<string, number>();
+  for (const cand of preFilteredForEnrichment) {
+    const mk = merchantCanonicalKey(cand.merchant);
+    const cnt = perBannerEnrichCount.get(mk) ?? 0;
+    if (cnt >= 2) continue;
+    perBannerEnrichCount.set(mk, cnt + 1);
+    enrichmentPool.push(cand);
+    if (enrichmentPool.length >= 16) break;
+  }
+
+  const [enrichedCandidates, statcanBenchmark] = await Promise.all([
+    enrichFlyerItemsWithDetails(enrichmentPool, postalCode, 16),
+    fetchStatCanQuebecBenchmark({
+      name,
+      description: effectiveDescription,
+      saleStory: effectiveSaleStory,
+      postPriceText,
+      unitInfo: computedUnitInfo,
+      currentPrice: price,
+      range,
+    }),
+  ]);
+
+  if (enrichedCandidates.length > 0) {
+    await recordPriceSnapshotsStore(enrichedCandidates, postalCode);
   }
 
   const anchorPrice =
     price ??
-    allLiveMatches.find((m) => m.price !== null && m.price > 0)?.price ??
+    enrichedCandidates.find((m) => m.price !== null && m.price > 0)?.price ??
     null;
 
-  // Score & filter comparables so ONLY genuinely comparable products appear!
-  // Exact brand matches take priority; competing brands of the same food item are clearly badged "Produit similaire".
-  const byMerchant = new Map<string, ComparableOffer & { _sim: number }>();
-  for (const m of allLiveMatches) {
-    if (m.price === null || m.price <= 0) continue;
-    // Skip raw per-lb pricing when comparing to a packaged item (avoid comparing $4.99/lb to $8.98 box)
-    const isPerLbItem = Boolean(
-      m.postPriceText && /\/\s*(?:lb|kg)/i.test(m.postPriceText)
-    );
-    if (isPerLbItem && anchorPrice !== null && m.price < anchorPrice * 0.65) continue;
+  // 3. Evaluate & deduplicate comparables across ALL Quebec banners
+  // Key by (canonicalMerchant, sameBrandBucket) so checking "Même marque seulement" NEVER loses a banner
+  // that sells both its house brand and the target brand!
+  const byMerchantAndBrand = new Map<string, ComparableOffer & { _sim: number }>();
 
-    const { score, exactBrandMatch } = computeProductSimilarity(name, m.name);
-    if (score < 0.34) continue;
-    if (anchorPrice !== null && !isWithinPriceFence(m.price, anchorPrice)) continue;
+  for (const m of enrichedCandidates) {
+    if (m.isRebateOnly || m.price === null || m.price <= 0) continue;
 
-    const existing = byMerchant.get(m.merchant);
-    // Keep best matching / cheapest offer per banner
+    const match = evaluateProductMatch(targetMatchInput, {
+      name: m.name,
+      brand: m.brand,
+      description: m.description,
+      saleStory: m.saleStory,
+      postPriceText: m.postPriceText,
+      price: m.price,
+      unitInfo: m.unitInfo,
+      aisle: m.aisle,
+      isRebateOnly: m.isRebateOnly,
+    });
+    if (!match.compatible) continue;
+
+    const canonMerchant = canonicalizeQuebecMerchant(m.merchant);
+    const canonKey = merchantCanonicalKey(canonMerchant);
+    const bucketKey = `${canonKey}::${match.isSameBrand ? "same" : "cross"}`;
+    const candBrand = extractBrand(m.name, m.brand);
+    const existing = byMerchantAndBrand.get(bucketKey);
+
+    const mUnitVal = getComparableUnitValue(m.unitInfo);
+    const existingUnitVal = existing ? getComparableUnitValue(existing.unitInfo) : null;
+
+    // Prefer better unit price when both exist, else lower sticker price
     const betterThanExisting =
       !existing ||
-      (exactBrandMatch && !existing.isExactMatch) ||
-      (exactBrandMatch === Boolean(existing.isExactMatch) &&
-        m.price < (existing.price ?? 999));
+      (mUnitVal !== null && existingUnitVal !== null
+        ? mUnitVal < existingUnitVal - 0.005 ||
+          (Math.abs(mUnitVal - existingUnitVal) <= 0.005 && m.price < (existing.price ?? 999))
+        : m.price < (existing.price ?? 999));
 
     if (betterThanExisting) {
       const savingsVsCurrent =
         price !== null ? Math.round((price - m.price) * 100) / 100 : null;
-      byMerchant.set(m.merchant, {
+      const offerLink = resolveStoreProductUrl(canonMerchant, m.name);
+
+      byMerchantAndBrand.set(bucketKey, {
         id: m.id,
         flyerId: m.flyerId,
-        merchant: m.merchant,
+        merchant: canonMerchant,
         merchantLogo: m.merchantLogo ?? null,
         name: m.name,
+        brand: candBrand?.label ?? m.brand ?? null,
         price: m.price,
         originalPrice: m.originalPrice,
         priceDisplay: m.priceDisplay,
@@ -300,57 +378,81 @@ export async function buildProductAnalytics(params: {
         validFrom: m.validFrom,
         validTo: m.validTo,
         unitInfo: m.unitInfo,
+        formatLabel: formatPackSizeLabel(m.unitInfo),
+        formatDiffers: match.formatDiffers,
         savingsVsCurrent,
         isCheaper: savingsVsCurrent !== null && savingsVsCurrent > 0.05,
-        isExactMatch: exactBrandMatch || score >= 0.72,
+        isExactMatch: match.isExactMatch,
+        isSameBrand: match.isSameBrand,
+        isRebateOnly: false,
+        storeUrl: offerLink?.url ?? null,
         dietaryTags: m.dietaryTags,
         loyaltyInfo: m.loyaltyInfo,
-        _sim: score,
+        _sim: match.score,
       });
     }
   }
 
-  // Ensure the currently viewed store offer itself is included in the cross-store comparison
-  if (price !== null && !byMerchant.has(merchant)) {
-    byMerchant.set(merchant, {
-      id: 0,
+  // Ensure the currently viewed fixed-price store offer itself is included
+  const currentSameKey = `${merchantKey}::same`;
+  const currentCrossKey = `${merchantKey}::cross`;
+  if (
+    !isRebateOnly &&
+    price !== null &&
+    !byMerchantAndBrand.has(currentSameKey) &&
+    !byMerchantAndBrand.has(currentCrossKey)
+  ) {
+    const offerLink = resolveStoreProductUrl(merchant, name);
+    byMerchantAndBrand.set(currentSameKey, {
+      id: itemId ?? 0,
       flyerId: 0,
       merchant,
       merchantLogo: null,
       name,
+      brand: effectiveBrand?.label ?? null,
       price,
-      originalPrice: originalPrice ?? null,
+      originalPrice: effectiveOriginalPrice,
       priceDisplay: formatCAD(price),
-      saleStory: null,
-      cutoutImageUrl: null,
-      validFrom: null,
-      validTo: null,
-      unitInfo: parseNormalizedUnit(price, name, description),
+      saleStory: effectiveSaleStory,
+      cutoutImageUrl: targetDetail?.cutoutImageUrl ?? null,
+      validFrom: targetDetail?.validFrom ?? null,
+      validTo: targetDetail?.validTo ?? null,
+      unitInfo: computedUnitInfo,
+      formatLabel: formatPackSizeLabel(computedUnitInfo),
+      formatDiffers: false,
       savingsVsCurrent: 0,
       isCheaper: false,
       isExactMatch: true,
+      isSameBrand: true,
+      isRebateOnly: false,
+      storeUrl: targetDetail?.storeUrl ?? offerLink?.url ?? null,
       _sim: 1,
     });
   }
 
-  const comparables: ComparableOffer[] = Array.from(byMerchant.values())
+  const comparables: ComparableOffer[] = Array.from(byMerchantAndBrand.values())
     .sort((a, b) => (a.price ?? 999) - (b.price ?? 999))
     .map(({ _sim: _unused, ...rest }) => {
       void _unused;
       return rest;
     });
 
-  // 2. Real historical snapshots from Supabase/SQLite with STRICT matching + Outlier Fence
-  const rawRealRows = await getRealSnapshotsForKeyStore(normalizedKey, primaryQuery);
+  // 4. Filter real historical snapshots from Supabase/SQLite with strict family + outlier checks
   const cutoffTime = Date.now() - (RANGE_DAYS[range] ?? 95) * 86400 * 1000;
 
   let rejectedOutlierCount = 0;
   const matchedRealRows = rawRealRows.filter((r) => {
     const { score, exactBrandMatch } = computeProductSimilarity(name, r.product_name);
-    // Strict threshold for historical price points!
-    const passesName = exactBrandMatch ? score >= 0.5 : score >= 0.6;
+    const matchEval = evaluateProductMatch(targetMatchInput, {
+      name: r.product_name,
+      price: r.price,
+      unitInfo: null,
+    });
+    const passesMatch =
+      matchEval.compatible ||
+      (targetIdentity.family === "other" && (exactBrandMatch ? score >= 0.5 : score >= 0.6));
     const passesFence = anchorPrice !== null ? isWithinPriceFence(r.price, anchorPrice) : true;
-    if (!passesName || !passesFence) {
+    if (!passesMatch || !passesFence) {
       rejectedOutlierCount += 1;
       return false;
     }
@@ -359,7 +461,7 @@ export async function buildProductAnalytics(params: {
     return true;
   });
 
-  // Group verified real snapshots by week (keeping cheapest valid offer per week)
+  // Group verified real snapshots by week (Quebec-wide cheapest per week)
   const realByWeek = new Map<string, PriceHistoryPoint>();
   for (const r of matchedRealRows) {
     const d = new Date(r.valid_from || r.observed_at);
@@ -370,42 +472,92 @@ export async function buildProductAnalytics(params: {
         date: iso,
         label: formatShortFrDate(new Date(iso)),
         price: r.price,
-        merchant: r.merchant_name,
+        merchant: canonicalizeQuebecMerchant(r.merchant_name),
         isRealSnapshot: true,
+        sourceType: "snapshot",
       });
     }
   }
-
   const sortedRealWeeks = Array.from(realByWeek.values()).sort((a, b) =>
     a.date.localeCompare(b.date)
   );
 
-  // Determine honest regular price (from Flipp original_price or exact-match comparables only)
-  const exactCompPrices = comparables
-    .filter((c) => c.isExactMatch)
-    .map((c) => c.price)
-    .filter((p): p is number => p !== null && p > 0);
-  const compOriginals = comparables
-    .filter((c) => c.isExactMatch)
+  // Store-specific real snapshots (strictly THIS banner + same brand when brand is known!)
+  const storeRealRows = matchedRealRows.filter((r) => {
+    if (merchantCanonicalKey(r.merchant_name) !== merchantKey) return false;
+    if (effectiveBrand) {
+      const rowBrand = extractBrand(r.product_name);
+      if (rowBrand && rowBrand.key !== effectiveBrand.key) return false;
+    }
+    return true;
+  });
+
+  const storeByWeek = new Map<string, PriceHistoryPoint>();
+  for (const r of storeRealRows) {
+    const d = new Date(r.valid_from || r.observed_at);
+    const iso = Number.isNaN(d.getTime()) ? r.observed_at : d.toISOString();
+    const existing = storeByWeek.get(r.observed_week);
+    if (!existing || r.price < existing.price) {
+      storeByWeek.set(r.observed_week, {
+        date: iso,
+        label: formatShortFrDate(new Date(iso)),
+        price: r.price,
+        merchant,
+        isRealSnapshot: true,
+        sourceType: "snapshot",
+      });
+    }
+  }
+  const sortedStoreWeeks = Array.from(storeByWeek.values()).sort((a, b) =>
+    a.date.localeCompare(b.date)
+  );
+
+  // Determine honest regular price (from Flipp original_price or exact-same-brand comparables)
+  const sameBrandOriginals = comparables
+    .filter((c) => c.isSameBrand && !c.formatDiffers)
     .map((c) => c.originalPrice)
-    .filter((p): p is number => p !== null && p > 0 && (anchorPrice === null || p <= anchorPrice * 2.3));
-
+    .filter(
+      (p): p is number => p !== null && p > 0 && (anchorPrice === null || p <= anchorPrice * 2.3)
+    );
   const regularPrice =
-    originalPrice && price && originalPrice > price
-      ? originalPrice
-      : compOriginals.length > 0
-        ? Math.round((compOriginals.reduce((a, b) => a + b, 0) / compOriginals.length) * 100) / 100
-        : null;
+    effectiveOriginalPrice ??
+    (sameBrandOriginals.length > 0
+      ? Math.round((sameBrandOriginals.reduce((a, b) => a + b, 0) / sameBrandOriginals.length) * 100) /
+        100
+      : null);
 
-  // Build transparent, 100% grounded history (ZERO fabricated wild prices!)
+  // 5. Build Quebec Market History (with StatCan official QC benchmark when < 3 real weeks!)
   const history: PriceHistoryPoint[] = [];
   let dataSourceMode: ProductAnalyticsResponse["dataSourceMode"] = "building";
 
   if (sortedRealWeeks.length >= 3) {
     dataSourceMode = "verified";
     history.push(...sortedRealWeeks);
+  } else if (statcanBenchmark && statcanBenchmark.points.length >= 2) {
+    dataSourceMode = "statcan_augmented";
+    history.push(...statcanBenchmark.points);
+    if (regularPrice && price !== null && regularPrice > price) {
+      const oneWeekAgo = new Date(Date.now() - 7 * 86400 * 1000);
+      history.push({
+        date: oneWeekAgo.toISOString(),
+        label: "Prix rég.",
+        price: regularPrice,
+        merchant: `Tarif régulier (${merchant})`,
+        isRealSnapshot: true,
+        sourceType: "regular_price",
+      });
+    }
+    if (price !== null) {
+      history.push({
+        date: new Date().toISOString(),
+        label: "Auj.",
+        price,
+        merchant,
+        isRealSnapshot: true,
+        sourceType: "snapshot",
+      });
+    }
   } else {
-    // We have real current data + possibly 1-2 real weeks + live comparables across banners
     dataSourceMode = comparables.length >= 2 || regularPrice ? "market_snapshot" : "building";
     if (regularPrice && price !== null && regularPrice > price) {
       const twoWeeksAgo = new Date(Date.now() - 14 * 86400 * 1000);
@@ -415,6 +567,7 @@ export async function buildProductAnalytics(params: {
         price: regularPrice,
         merchant: `Tarif régulier (${merchant})`,
         isRealSnapshot: true,
+        sourceType: "regular_price",
       });
     }
     for (const pt of sortedRealWeeks) {
@@ -430,14 +583,61 @@ export async function buildProductAnalytics(params: {
         price,
         merchant,
         isRealSnapshot: true,
+        sourceType: "snapshot",
       });
     }
   }
 
-  // 3. Honest, outlier-free Min / Median / Max calculated strictly from valid exact observations!
+  // 6. Build Store-Specific History ("Chez [Magasin] seulement")
+  const storeHistory: PriceHistoryPoint[] = [];
+  if (effectiveOriginalPrice && price !== null && effectiveOriginalPrice > price) {
+    const twoWeeksAgo = new Date(Date.now() - 14 * 86400 * 1000);
+    storeHistory.push({
+      date: twoWeeksAgo.toISOString(),
+      label: "Prix rég.",
+      price: effectiveOriginalPrice,
+      merchant: `Tarif régulier · ${merchant}`,
+      isRealSnapshot: true,
+      sourceType: "regular_price",
+    });
+  }
+  for (const pt of sortedStoreWeeks) {
+    storeHistory.push(pt);
+  }
+  if (
+    price !== null &&
+    !storeHistory.some((h) => h.sourceType === "snapshot" && Math.abs(h.price - price) < 0.01)
+  ) {
+    storeHistory.push({
+      date: new Date().toISOString(),
+      label: "Auj.",
+      price,
+      merchant,
+      isRealSnapshot: true,
+      sourceType: "snapshot",
+    });
+  }
+
+  const storePool = storeHistory
+    .map((h) => h.price)
+    .filter((p) => Number.isFinite(p) && p > 0)
+    .sort((a, b) => a - b);
+  const storeStats: StoreHistoryStats = {
+    minPrice: storePool.length ? storePool[0] : price,
+    medianPrice: storePool.length ? storePool[Math.floor(storePool.length / 2)] : price,
+    maxPrice: storePool.length ? storePool[storePool.length - 1] : price,
+    regularPrice: effectiveOriginalPrice,
+    realSnapshotCount: storeRealRows.length,
+  };
+
+  // 7. Compute Quebec-wide Min / Median / Max strictly from comparable same-scale prices
+  const sameScaleCompPrices = comparables
+    .filter((c) => !c.formatDiffers && c.price !== null && c.price > 0)
+    .map((c) => c.price as number);
+
   const statPool = [
     ...history.map((h) => h.price),
-    ...exactCompPrices,
+    ...sameScaleCompPrices,
     ...(price !== null ? [price] : []),
   ]
     .filter((p) => Number.isFinite(p) && p > 0)
@@ -457,75 +657,123 @@ export async function buildProductAnalytics(params: {
       ? Math.round(((price - regularPrice) / regularPrice) * 100)
       : null;
 
-  // Glouton-inspired grounded deal score (based on REAL regular discount + REAL market rank)
-  let dealScore = 62;
-  if (price !== null) {
-    let score = 55;
-    // Real discount vs regular price (e.g. -40% off $14.97 -> big genuine boost!)
-    if (percentVsRegular !== null && percentVsRegular < 0) {
-      score += Math.min(35, Math.abs(percentVsRegular) * 0.9);
-    } else if (percentVsMedian !== null && percentVsMedian < 0) {
-      score += Math.min(25, Math.abs(percentVsMedian) * 1.1);
-    }
-
-    // Market rank among competing Quebec banners this week (exact matches first)
-    const exactCheaper = comparables.filter((c) => c.isExactMatch && c.isCheaper);
-    const exactCount = comparables.filter((c) => c.isExactMatch).length;
-    if (exactCheaper.length === 0 && exactCount >= 2) {
-      score += 12; // Cheapest store in Quebec this week for this exact product!
-    } else if (exactCheaper.length > 0) {
-      const bestCompPrice = exactCheaper[0].price ?? price;
-      const overpayPct = ((price - bestCompPrice) / Math.max(0.5, bestCompPrice)) * 100;
-      score -= Math.min(32, Math.round(overpayPct * 1.2 + exactCheaper.length * 4));
-    }
-
-    dealScore = Math.max(15, Math.min(98, Math.round(score)));
-  }
-
-  const dealScore10 = Math.round((dealScore / 10) * 10) / 10;
-
+  // 8. Grounded Glouton-inspired Deal Score (unit-aware when formats differ; guarded against rebate-only)
+  let dealScore = 50;
   let verdict: DealVerdict = "Prix courant en spécial";
   let verdictSummary = "Offre dans la norme des circulaires actuels au Québec.";
 
-  const cheapestExactComparable = comparables.find((c) => c.isExactMatch && c.isCheaper);
-  const hasCheaperElsewhere = Boolean(
-    cheapestExactComparable && cheapestExactComparable.price !== null
-  );
+  // Find best truly comparable alternative (by $/100g or $/100ml when formats differ!)
+  const hasAnyFormatDiff = comparables.some((c) => c.formatDiffers);
+  const targetUnitVal = getComparableUnitValue(computedUnitInfo);
 
-  if (hasCheaperElsewhere && cheapestExactComparable) {
-    verdict = dealScore >= 65 ? "Très bon prix" : "Peu avantageux";
-    verdictSummary = `Moins cher ailleurs cette semaine : ${formatCAD(
-      cheapestExactComparable.price
-    )} chez ${cheapestExactComparable.merchant} (économie de ${formatCAD(
-      cheapestExactComparable.savingsVsCurrent
-    )} — idéal pour un Imbattable !).`;
-  } else if (dealScore >= 82) {
-    verdict = "Aubaine exceptionnelle";
+  const cheapestComparable = (() => {
+    if (isRebateOnly || price === null) return null;
+    const others = comparables.filter(
+      (c) => merchantCanonicalKey(c.merchant) !== merchantKey && c.price !== null && c.price > 0
+    );
+    if (!others.length) return null;
+
+    if (hasAnyFormatDiff && targetUnitVal !== null) {
+      const unitRanked = others
+        .map((c) => ({ offer: c, uVal: getComparableUnitValue(c.unitInfo) }))
+        .filter((x): x is { offer: ComparableOffer; uVal: number } => x.uVal !== null)
+        .sort((a, b) => a.uVal - b.uVal);
+      if (unitRanked.length > 0 && unitRanked[0].uVal < targetUnitVal * 0.94) {
+        return unitRanked[0].offer;
+      }
+      return null;
+    }
+
+    const sameFormatCheaper = others
+      .filter((c) => !c.formatDiffers && c.price !== null && c.price < price - 0.05)
+      .sort((a, b) => (a.price ?? 999) - (b.price ?? 999));
+    return sameFormatCheaper[0] ?? null;
+  })();
+
+  if (isRebateOnly || price === null) {
+    dealScore = 50;
+    verdict = "Prix courant en spécial";
     verdictSummary =
-      percentVsRegular !== null && percentVsRegular <= -25
-        ? `${Math.abs(percentVsRegular)} % sous le prix régulier (${formatCAD(
-            regularPrice
-          )}) et meilleur prix observé cette semaine au Québec.`
-        : "Meilleur prix observé parmi les bannières québécoises suivies.";
-  } else if (dealScore >= 66) {
-    verdict = "Très bon prix";
-    verdictSummary =
-      percentVsRegular !== null && percentVsRegular < 0
-        ? `${Math.abs(percentVsRegular)} % sous le prix régulier (${formatCAD(
-            regularPrice
-          )}). Bonne promotion hebdomadaire.`
-        : "Tarif compétitif comparé aux autres épiceries québécoises cette semaine.";
-  } else if (dealScore < 48) {
-    verdict = "Peu avantageux";
-    verdictSummary = "Rabais modeste : surveille le prix cible ou compare les formats au 100 g.";
+      "Rabais instantané par paquet à la caisse : le prix final dépend du poids de l'emballage en magasin. Compare les prix au /lb et au /100g ci-dessous.";
+  } else {
+    let score = 56;
+    if (percentVsRegular !== null && percentVsRegular < 0) {
+      score += Math.min(34, Math.abs(percentVsRegular) * 0.9);
+    } else if (percentVsMedian !== null && percentVsMedian < 0) {
+      score += Math.min(26, Math.abs(percentVsMedian) * 1.15);
+    }
+
+    const distinctBanners = new Set(comparables.map((c) => merchantCanonicalKey(c.merchant))).size;
+    if (!cheapestComparable && distinctBanners >= 2) {
+      score += 12;
+    } else if (cheapestComparable) {
+      if (hasAnyFormatDiff && targetUnitVal !== null) {
+        const bestUnitVal = getComparableUnitValue(cheapestComparable.unitInfo);
+        if (bestUnitVal !== null && bestUnitVal > 0) {
+          const overpayPct = ((targetUnitVal - bestUnitVal) / bestUnitVal) * 100;
+          score -= Math.min(34, Math.round(overpayPct * 0.55 + 6));
+        }
+      } else if (cheapestComparable.price !== null) {
+        const overpayPct =
+          ((price - cheapestComparable.price) / Math.max(0.5, cheapestComparable.price)) * 100;
+        score -= Math.min(32, Math.round(overpayPct * 1.2 + 6));
+      }
+    }
+
+    dealScore = Math.max(15, Math.min(98, Math.round(score)));
+
+    if (cheapestComparable) {
+      verdict = dealScore >= 65 ? "Très bon prix" : "Peu avantageux";
+      const bestUnit = cheapestComparable.unitInfo?.displayBadge;
+      if (hasAnyFormatDiff && bestUnit && computedUnitInfo?.displayBadge) {
+        verdictSummary = `Meilleur prix au format ailleurs cette semaine : ${cheapestComparable.priceDisplay} (${bestUnit}) chez ${cheapestComparable.merchant} contre ${computedUnitInfo.displayBadge} ici.`;
+      } else {
+        verdictSummary = `Moins cher ailleurs cette semaine : ${formatCAD(
+          cheapestComparable.price
+        )} chez ${cheapestComparable.merchant} (économie de ${formatCAD(
+          cheapestComparable.savingsVsCurrent
+        )} — idéal pour un Imbattable !).`;
+      }
+    } else if (dealScore >= 82) {
+      verdict = "Aubaine exceptionnelle";
+      verdictSummary =
+        percentVsRegular !== null && percentVsRegular <= -25
+          ? `${Math.abs(percentVsRegular)} % sous le prix régulier (${formatCAD(
+              regularPrice
+            )}) et meilleur prix observé cette semaine au Québec.`
+          : statcanBenchmark?.latestPrice && price < statcanBenchmark.latestPrice * 0.85
+            ? `${Math.round(
+                ((statcanBenchmark.latestPrice - price) / statcanBenchmark.latestPrice) * 100
+              )} % sous la moyenne québécoise Statistique Canada (${formatCAD(
+                statcanBenchmark.latestPrice
+              )}).`
+            : "Meilleur prix observé parmi les bannières québécoises suivies.";
+    } else if (dealScore >= 66) {
+      verdict = "Très bon prix";
+      verdictSummary =
+        percentVsRegular !== null && percentVsRegular < 0
+          ? `${Math.abs(percentVsRegular)} % sous le prix régulier (${formatCAD(
+              regularPrice
+            )}). Bonne promotion hebdomadaire.`
+          : "Tarif compétitif comparé aux autres épiceries québécoises cette semaine.";
+    } else if (dealScore < 48) {
+      verdict = "Peu avantageux";
+      verdictSummary = "Rabais modeste : surveille le prix cible ou compare les formats au 100 g.";
+    }
   }
 
-  const computedUnitInfo = parseNormalizedUnit(price, name, description);
-  const shrinkflation = detectShrinkflation(`${name} ${description ?? ""}`, computedUnitInfo);
+  const dealScore10 = Math.round((dealScore / 10) * 10) / 10;
+  const shrinkflation = detectShrinkflation(
+    `${name} ${effectiveDescription ?? ""}`,
+    computedUnitInfo
+  );
 
   return {
     queryKey: normalizedKey,
     productName: name,
+    detectedBrand: effectiveBrand?.label ?? null,
+    productFamilyLabel: targetIdentity.familyLabel,
+    isRebateOnly,
     currentPrice: price,
     regularPrice,
     merchant,
@@ -544,7 +792,10 @@ export async function buildProductAnalytics(params: {
     realSnapshotCount: matchedRealRows.length,
     rejectedOutlierCount,
     history,
-    comparables: comparables.slice(0, 14),
+    storeHistory,
+    storeStats,
+    statcanBenchmark,
+    comparables: comparables.slice(0, 18),
     shrinkflation,
   };
 }

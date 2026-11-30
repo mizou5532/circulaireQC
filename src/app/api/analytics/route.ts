@@ -15,22 +15,33 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: "Paramètre 'name' requis." }, { status: 400 });
     }
 
+    const itemIdRaw = sp.get("itemId");
+    const parsedItemId = itemIdRaw ? Number.parseInt(itemIdRaw, 10) : null;
     const priceRaw = sp.get("price");
     const origRaw = sp.get("originalPrice");
     const price = priceRaw ? Number.parseFloat(priceRaw) : null;
     const originalPrice = origRaw ? Number.parseFloat(origRaw) : null;
     const merchant = (sp.get("merchant") ?? "Épicerie QC").trim();
+    const brand = sp.get("brand");
     const description = sp.get("description");
+    const postPriceText = sp.get("postPriceText");
+    const saleStory = sp.get("saleStory");
+    const isRebateOnly = sp.get("isRebateOnly") === "1" || sp.get("isRebateOnly") === "true";
     const postalCode = sanitizePostalCode(sp.get("postalCode"));
     const rangeParam = (sp.get("range") ?? "90d") as TimeRangeKey;
     const range: TimeRangeKey = VALID_RANGES.has(rangeParam) ? rangeParam : "90d";
 
     const analytics = await buildProductAnalytics({
+      itemId: parsedItemId !== null && Number.isFinite(parsedItemId) ? parsedItemId : null,
       name,
+      brand,
       price: price !== null && Number.isFinite(price) ? price : null,
       originalPrice: originalPrice !== null && Number.isFinite(originalPrice) ? originalPrice : null,
       merchant,
       description,
+      postPriceText,
+      saleStory,
+      isRebateOnly,
       postalCode,
       range,
     });

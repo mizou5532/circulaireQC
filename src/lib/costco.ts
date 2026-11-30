@@ -12,7 +12,20 @@ import type { FlyerItem, FlyerPage, FlyerSummary } from "./types";
 export const COSTCO_MERCHANT_ID = 99002596;
 export const COSTCO_FLYER_ID_BASE = 990000000;
 export const COSTCO_ITEM_ID_BASE = 880000000;
-export const COSTCO_LOGO_URL = "/icons/costco-logo.svg";
+export const COSTCO_LOGO_URL = "/icons/logos/costco.svg";
+
+export interface ParsedCostcoCaption {
+  sku: string | null;
+  name: string;
+  price: number | null;
+  originalPrice: number | null;
+  discountPercent: number | null;
+  priceDisplay: string;
+  saleStory: string;
+  validTo: string;
+  isRebateOnly: boolean;
+  instantRebateAmount: number | null;
+}
 
 interface CocoPost {
   id: number;
@@ -76,6 +89,145 @@ function hashStringToPositiveInt(str: string): number {
   return Math.abs(h) % 90000000;
 }
 
+function parseDollarValue(raw: string | undefined): number | null {
+  if (!raw) return null;
+  const val = Number.parseFloat(raw.replace(",", "."));
+  if (!Number.isFinite(val) || val <= 0) return null;
+  return Math.round(val * 100) / 100;
+}
+
+/**
+ * Pure parser for CocoQuebec / Costco warehouse captions.
+ * Carefully distinguishes:
+ *  - Fixed price + instant savings: "1753463 CETAPHIL ($6.00 INSTANT SAVINGS ...) $23.99" -> price=23.99, orig=29.99
+ *  - Rebate-only variable-weight packages: "55503 POITRINE DE POULET ($5.00 INSTANT SAVINGS ...)"
+ *    -> price=null, isRebateOnly=true, priceDisplay="-5,00 $ / paq." (NEVER falsely sets price=5.00!)
+ */
+export function parseCostcoCaption(
+  rawCaption: string,
+  defaultValidTo: string
+): ParsedCostcoCaption | null {
+  const caption = rawCaption.replace(/\s+/g, " ").trim();
+  if (!caption) return null;
+
+  let savingsAmount: number | null = null;
+  let itemValidTo = defaultValidTo;
+
+  // 1. Inspect parenthesized blocks for instant savings and expiry dates
+  const parenBlocks = Array.from(caption.matchAll(/\(([^)]*)\)/g));
+  for (const pm of parenBlocks) {
+    const inner = pm[1];
+    const expMatch = inner.match(/EXPIRES?\s+ON\s+(\d{4}-\d{2}-\d{2})/i);
+    if (expMatch?.[1]) {
+      itemValidTo = `${expMatch[1]}T23:59:59-05:00`;
+    }
+
+    const savMatch =
+      inner.match(
+        /(?:-?\s*\$(\d+(?:[.,]\d{1,2})?)|-?\s*(\d+(?:[.,]\d{1,2})?)\s*\$)\s*(?:INSTANT\s+SAVINGS|SAVINGS|OFF|RABAIS|DE\s+RABAIS|ESCOMPTE)/i
+      ) ??
+      inner.match(
+        /(?:INSTANT\s+SAVINGS|SAVINGS|RABAIS\s+INSTANTAN[EÉ]|RABAIS|OFF)\s*(?:DE\s*)?\$?(\d+(?:[.,]\d{1,2})?)/i
+      );
+    if (savMatch) {
+      const parsed = parseDollarValue(savMatch[1] ?? savMatch[2]);
+      if (parsed !== null) savingsAmount = parsed;
+    }
+  }
+
+  // 2. Remove parenthesized notes before searching for the actual selling price
+  const captionWithoutParens = caption.replace(/\([^)]*\)/g, " ").replace(/\s+/g, " ").trim();
+
+  // 3. Also detect and strip any outside-parentheses rebate expressions (e.g. "-$5.00", "$5.00 OFF", "$5.00 INSTANT SAVINGS")
+  let captionWithoutRebateTokens = captionWithoutParens;
+  const outsideRebatePatterns: RegExp[] = [
+    /(?:-?\s*\$(\d+(?:[.,]\d{1,2})?)|-?\s*(\d+(?:[.,]\d{1,2})?)\s*\$)\s*(?:INSTANT\s+SAVINGS|SAVINGS|OFF(?:\s+AT\s+REGISTER)?|RABAIS(?:\s+INSTANTAN[EÉ])?|DE\s+RABAIS)/gi,
+    /(?:INSTANT\s+SAVINGS|RABAIS\s+INSTANTAN[EÉ]|RABAIS\s+DE)\s*\$?(\d+(?:[.,]\d{1,2})?)\s*\$?/gi,
+    /(?:^|\s)-\s*\$(\d+(?:[.,]\d{1,2})?)\b/gi,
+    /(?:^|\s)-\s*(\d+(?:[.,]\d{1,2})?)\s*\$/gi,
+  ];
+  for (const pat of outsideRebatePatterns) {
+    captionWithoutRebateTokens = captionWithoutRebateTokens.replace(pat, (_, g1, g2) => {
+      const parsed = parseDollarValue(g1 ?? g2);
+      if (parsed !== null && savingsAmount === null) {
+        savingsAmount = parsed;
+      }
+      return " ";
+    });
+  }
+
+  // 4. Find real selling price outside parentheses & outside rebate phrases
+  const sellingMatches = Array.from(
+    captionWithoutRebateTokens.matchAll(/\$(\d+(?:[.,]\d{2})?)|(\d+[.,]\d{2})\s*\$/g)
+  );
+  const lastSelling = sellingMatches.length > 0 ? sellingMatches[sellingMatches.length - 1] : null;
+  const sellingPrice = lastSelling ? parseDollarValue(lastSelling[1] ?? lastSelling[2]) : null;
+
+  // Must have either a real selling price or a real instant rebate amount
+  if (sellingPrice === null && savingsAmount === null) return null;
+
+  // Extract SKU / item code at the beginning (e.g. "1753463 CETAPHIL ...")
+  const skuMatch = captionWithoutRebateTokens.match(/^\s*(\d{4,8})\s+(.*)$/);
+  const sku = skuMatch ? skuMatch[1] : null;
+  const nameRaw = (skuMatch ? skuMatch[2] : captionWithoutRebateTokens)
+    .replace(/\$\d+(?:[.,]\d{2})?/g, " ")
+    .replace(/\d+[.,]\d{2}\s*\$/g, " ")
+    .replace(/\b(?:INSTANT\s+SAVINGS|EXPIRES?\s+ON\s+\d{4}-\d{2}-\d{2}|AT\s+REGISTER)\b/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (nameRaw.length < 3) return null;
+
+  // Gently title-case ALL CAPS warehouse captions for readability
+  const name =
+    nameRaw === nameRaw.toUpperCase()
+      ? nameRaw.charAt(0).toUpperCase() + nameRaw.slice(1).toLowerCase()
+      : nameRaw;
+
+  // Case A: Variable-weight / rebate-only Costco warehouse offer (NO fixed total price!)
+  if (sellingPrice === null && savingsAmount !== null) {
+    const formattedRebate = savingsAmount.toFixed(2).replace(".", ",");
+    return {
+      sku,
+      name,
+      price: null,
+      originalPrice: null,
+      discountPercent: null,
+      priceDisplay: `-${formattedRebate} $ / paq.`,
+      saleStory: `Rabais instantané de ${formattedRebate} $ par paquet à la caisse (prix au poids en entrepôt)`,
+      validTo: itemValidTo,
+      isRebateOnly: true,
+      instantRebateAmount: savingsAmount,
+    };
+  }
+
+  // Case B: Regular fixed-price Costco item (with optional instant savings)
+  const price = sellingPrice!;
+  const originalPrice =
+    savingsAmount !== null ? Math.round((price + savingsAmount) * 100) / 100 : null;
+  const discountPercent =
+    originalPrice && originalPrice > price
+      ? Math.round(((originalPrice - price) / originalPrice) * 100)
+      : null;
+  const saleStory =
+    savingsAmount !== null
+      ? `Rabais instantané Costco de ${savingsAmount.toFixed(2).replace(".", ",")} $ en entrepôt`
+      : "Prix relevé en entrepôt Costco Québec";
+
+  return {
+    sku,
+    name,
+    price,
+    originalPrice,
+    discountPercent,
+    priceDisplay: formatPriceDisplay(price, null, null, saleStory),
+    saleStory,
+    validTo: itemValidTo,
+    isRebateOnly: false,
+    instantRebateAmount: savingsAmount,
+  };
+}
+
 function parseCostcoFigures(
   post: CocoPost,
   flyerId: number,
@@ -100,76 +252,27 @@ function parseCostcoFigures(
     const rawCaption = decodeHtmlEntities(capMatch[1].replace(/<[^>]+>/g, " "));
     if (!rawCaption) continue;
 
-    // Extract main price (usually at the end like "$23.99" or "$5.99")
-    const priceMatches = Array.from(rawCaption.matchAll(/\$(\d+(?:\.\d{2})?)/g));
-    if (priceMatches.length === 0) continue;
-
-    // Extract instant savings if mentioned: "($6.00 INSTANT SAVINGS EXPIRES ON 2026-12-20)"
-    let savingsAmount: number | null = null;
-    let itemValidTo = validTo;
-    const savingsMatch = rawCaption.match(
-      /\((?:\$(\d+(?:\.\d{2})?)\s*INSTANT SAVINGS)?[^)]*(?:EXPIRES ON\s*(\d{4}-\d{2}-\d{2}))?[^)]*\)/i
-    );
-    if (savingsMatch) {
-      if (savingsMatch[1]) {
-        const s = Number.parseFloat(savingsMatch[1]);
-        if (Number.isFinite(s) && s > 0) savingsAmount = Math.round(s * 100) / 100;
-      }
-      if (savingsMatch[2]) {
-        itemValidTo = `${savingsMatch[2]}T23:59:59-05:00`;
-      }
-    }
-
-    // Final price is the last dollar amount (the one outside parentheses)
-    const captionWithoutParens = rawCaption.replace(/\([^)]*\)/g, " ");
-    const outsidePriceMatch = captionWithoutParens.match(/\$(\d+(?:\.\d{2})?)/);
-    const priceVal = outsidePriceMatch
-      ? Number.parseFloat(outsidePriceMatch[1])
-      : Number.parseFloat(priceMatches[priceMatches.length - 1][1]);
-
-    if (!Number.isFinite(priceVal) || priceVal <= 0) continue;
-    const price = Math.round(priceVal * 100) / 100;
-
-    // Extract SKU / item code at the beginning (e.g. "1753463 CETAPHIL ...")
-    const skuMatch = captionWithoutParens.match(/^\s*(\d{4,8})\s+(.*)$/);
-    const sku = skuMatch ? skuMatch[1] : null;
-    const nameRaw = (skuMatch ? skuMatch[2] : captionWithoutParens)
-      .replace(/\$\d+(?:\.\d{2})?/g, "")
-      .replace(/\s+/g, " ")
-      .trim();
-
-    if (nameRaw.length < 3) continue;
-
-    // Title-case ALL CAPS Quebec warehouse captions gently for readability
-    const name =
-      nameRaw === nameRaw.toUpperCase()
-        ? nameRaw.charAt(0).toUpperCase() + nameRaw.slice(1).toLowerCase()
-        : nameRaw;
+    const parsed = parseCostcoCaption(rawCaption, validTo);
+    if (!parsed) continue;
 
     // Extract image URL (prefer largest src in figure)
     const imgMatches = Array.from(block.matchAll(/<img[^>]+src="([^"]+)"/gi));
     const imageUrl = imgMatches.length > 0 ? imgMatches[imgMatches.length - 1][1] : null;
 
-    const originalPrice =
-      savingsAmount !== null ? Math.round((price + savingsAmount) * 100) / 100 : null;
-    const discountPercent =
-      originalPrice && originalPrice > price
-        ? Math.round(((originalPrice - price) / originalPrice) * 100)
-        : null;
-    const saleStory =
-      savingsAmount !== null
-        ? `Rabais instantané Costco de ${savingsAmount.toFixed(2).replace(".", ",")} $ en entrepôt`
-        : "Prix relevé en entrepôt Costco Québec";
-
-    const idSeed = sku ? `${post.id}-${sku}` : `${post.id}-${idx}-${nameRaw.slice(0, 24)}`;
+    const idSeed = parsed.sku
+      ? `${post.id}-${parsed.sku}`
+      : `${post.id}-${idx}-${parsed.name.slice(0, 24)}`;
     const itemId = COSTCO_ITEM_ID_BASE + hashStringToPositiveInt(idSeed);
     if (seenIds.has(itemId)) continue;
     seenIds.add(itemId);
 
-    const unitInfo = parseNormalizedUnit(price, name, null, null, saleStory);
-    const aisle = classifyAisle(name, saleStory);
-    const dietaryTags = detectDietaryTags(name, "Costco", null, saleStory);
-    const shrinkflation = detectShrinkflation(name, unitInfo);
+    const unitInfo =
+      parsed.price !== null
+        ? parseNormalizedUnit(parsed.price, parsed.name, null, null, parsed.saleStory)
+        : null;
+    const aisle = classifyAisle(parsed.name, parsed.saleStory);
+    const dietaryTags = detectDietaryTags(parsed.name, "Costco", null, parsed.saleStory);
+    const shrinkflation = detectShrinkflation(parsed.name, unitInfo);
 
     items.push({
       id: itemId,
@@ -177,27 +280,31 @@ function parseCostcoFigures(
       merchant: "Costco",
       merchantId: COSTCO_MERCHANT_ID,
       merchantLogo: COSTCO_LOGO_URL,
-      name,
-      brand: name.toLowerCase().includes("kirkland") ? "Kirkland Signature" : null,
-      description: sku ? `Article Costco #${sku} · En entrepôt Québec` : "En entrepôt Costco Québec",
-      saleStory,
-      price,
-      originalPrice,
-      priceDisplay: formatPriceDisplay(price, null, null, saleStory),
+      name: parsed.name,
+      brand: parsed.name.toLowerCase().includes("kirkland") ? "Kirkland Signature" : null,
+      description: parsed.sku
+        ? `Article Costco #${parsed.sku} · En entrepôt Québec`
+        : "En entrepôt Costco Québec",
+      saleStory: parsed.saleStory,
+      price: parsed.price,
+      originalPrice: parsed.originalPrice,
+      priceDisplay: parsed.priceDisplay,
       prePriceText: null,
       postPriceText: null,
       cutoutImageUrl: imageUrl,
       validFrom,
-      validTo: itemValidTo,
+      validTo: parsed.validTo,
       left: 0,
       right: 0,
       top: 0,
       bottom: 0,
       pageNumber: Math.floor(items.length / 20) + 1,
       aisle,
-      normalizedKey: normalizeProductKey(name),
+      normalizedKey: normalizeProductKey(parsed.name),
       unitInfo,
-      discountPercent,
+      discountPercent: parsed.discountPercent,
+      isRebateOnly: parsed.isRebateOnly,
+      instantRebateAmount: parsed.instantRebateAmount,
       dietaryTags,
       loyaltyInfo: null,
       shrinkflation,
@@ -367,16 +474,19 @@ export async function fetchCostcoItemDetail(itemId: number, postalCode: string) 
 
   const resolvedLink = resolveStoreProductUrl("Costco", it.name);
   const dollarsOff =
-    it.originalPrice && it.price && it.originalPrice > it.price
+    it.instantRebateAmount ??
+    (it.originalPrice && it.price && it.originalPrice > it.price
       ? Math.round((it.originalPrice - it.price) * 100) / 100
-      : null;
+      : null);
 
   return {
     id: it.id,
     name: it.name,
     brand: it.brand,
     description: it.description,
-    disclaimerText: "Prix relevé dans un entrepôt Costco du Québec — peut varier selon la succursale.",
+    disclaimerText: it.isRebateOnly
+      ? "Rabais instantané par paquet à la caisse — le prix final dépend du poids exact du paquet en entrepôt Costco."
+      : "Prix relevé dans un entrepôt Costco du Québec — peut varier selon la succursale.",
     saleStory: it.saleStory,
     dollarsOff,
     percentOff: it.discountPercent,

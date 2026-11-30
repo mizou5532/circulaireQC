@@ -256,6 +256,91 @@ function buildFromAmount(price: number, amount: number, unit: string): Normalize
   return null;
 }
 
+export function formatPackSizeLabel(unitInfo: NormalizedUnitInfo | null): string | null {
+  if (!unitInfo) return null;
+  if (unitInfo.rawUnit === "lb" && unitInfo.quantity === 1) return "/lb";
+  if (unitInfo.rawUnit === "g") {
+    if (unitInfo.quantity >= 1000) {
+      const kg = unitInfo.quantity / 1000;
+      const formatted = Number.isInteger(kg) ? String(kg) : kg.toFixed(2).replace(/0$/, "").replace(".", ",");
+      return `${formatted} kg`;
+    }
+    return `${unitInfo.quantity} g`;
+  }
+  if (unitInfo.rawUnit === "ml") {
+    if (unitInfo.quantity >= 1000) {
+      const l = unitInfo.quantity / 1000;
+      const formatted = Number.isInteger(l) ? String(l) : l.toFixed(2).replace(/0$/, "").replace(".", ",");
+      return `${formatted} L`;
+    }
+    return `${unitInfo.quantity} ml`;
+  }
+  if (unitInfo.rawUnit === "u.") {
+    return `${unitInfo.quantity} un.`;
+  }
+  return null;
+}
+
+/**
+ * Last-resort fallback ONLY when Flipp search + Flipp /items/{id} detail BOTH omit the package size.
+ * Strictly limited to unmistakable standardized Quebec staples so we never fabricate misleading $/100g.
+ */
+export function inferStandardQuebecUnitInfo(
+  price: number | null,
+  ...textParts: Array<string | null | undefined>
+): NormalizedUnitInfo | null {
+  if (price === null || !Number.isFinite(price) || price <= 0) return null;
+  const existing = parseNormalizedUnit(price, ...textParts);
+  if (existing) return existing;
+
+  const norm = normalizeSearchText(textParts.filter(Boolean).join(" "));
+  if (!norm) return null;
+
+  // 1. Conventional Quebec dairy butter block is universally 454 g (1 lb)
+  // Exclude garlic/herb/flavored, nut butters, vegan/plant, organic/whipped/half-blocks, baked goods
+  if (
+    /\bbeurre\b/.test(norm) &&
+    !/\b(arachide|amande|noisette|noix|cajou|tournesol|sesame|tahini|erable|pomme|citrouille|karite|cacao|corps|ail|herbes|compose|aromatise|vegetal|vegetalien|vegan|plantes|margarine|bio|biologique|organic|fouette|tartinable|demi|batonnet|biscuit|croissant|brioche|caramel|poulet|sauce|mais|popcorn)\b/.test(
+      norm
+    ) &&
+    price >= 3.0 &&
+    price <= 9.99
+  ) {
+    const inferred = buildFromAmount(price, 454, "g");
+    if (inferred) {
+      return {
+        ...inferred,
+        isEstimated: true,
+      };
+    }
+  }
+
+  // 2. Fresh carton of eggs (standard Quebec dozen when neither 6/18/24/30 nor egg-based product is mentioned)
+  if (
+    /\boeufs?\b/.test(norm) &&
+    !/\b(chocolat|nouilles|pates|salade|liquide|blancs d|paques|kinder|cadbury|rouleaux|egg roll|6|18|24|30)\b/.test(
+      norm
+    ) &&
+    price >= 1.99 &&
+    price <= 7.49
+  ) {
+    const perUnit = Math.round((price / 12) * 100) / 100;
+    return {
+      quantity: 12,
+      rawUnit: "u.",
+      per100g: null,
+      perLb: null,
+      per100ml: null,
+      perUnit,
+      displayBadge: `${formatCAD(perUnit)}/u.`,
+      secondaryBadge: "12 unités (std)",
+      isEstimated: true,
+    };
+  }
+
+  return null;
+}
+
 export function normalizeProductKey(name: string): string {
   const cleaned = name
     .toLowerCase()
@@ -595,10 +680,10 @@ export function estimateQuickDealScore10(
     | "loyaltyInfo"
     | "shrinkflation"
     | "aisle"
-  >
+  > & { isRebateOnly?: boolean }
 ): number {
   const price = item.price;
-  if (price === null || !Number.isFinite(price) || price <= 0) {
+  if (item.isRebateOnly || price === null || !Number.isFinite(price) || price <= 0) {
     return 5.0;
   }
 
@@ -633,8 +718,12 @@ export function estimateQuickDealScore10(
 
   let stapleFloor = 0;
 
-  // Poitrine de poulet désossée
-  if (/\bpoitrines?\b/.test(text) && /\b(poulet|chicken)\b/.test(text)) {
+  // Poitrine de poulet désossée (exclut pané/surgelé/charcuterie/bouillon)
+  const isNonRawPoultry =
+    /\b(pane|panes|panee|panees|breaded|pepite|pepites|nugget|nuggets|croquette|croquettes|tranche|tranches|charcuterie|deli|roti|rotie|bouillon|soupe|broth)\b/.test(
+      text
+    );
+  if (!isNonRawPoultry && /\bpoitrines?\b/.test(text) && /\b(poulet|chicken)\b/.test(text)) {
     const isBoneless = /\b(desossee?s?|sans os|boneless)\b/.test(text);
     const lbVal = perLb ?? (/\b(lb|lbs|livre|livres)\b/.test(text) ? price : null);
     if (lbVal !== null) {
@@ -648,7 +737,11 @@ export function estimateQuickDealScore10(
         else if (lbVal <= 2.99) stapleFloor = 8.2;
       }
     }
-  } else if (/\b(cuisses?|pilons?|poulet entier|poulet frais)\b/.test(text) && /\bpoulet\b/.test(text)) {
+  } else if (
+    !isNonRawPoultry &&
+    /\b(cuisses?|pilons?|poulet entier|poulet frais)\b/.test(text) &&
+    /\bpoulet\b/.test(text)
+  ) {
     const lbVal = perLb ?? (/\b(lb|lbs|livre|livres)\b/.test(text) ? price : null);
     if (lbVal !== null) {
       if (lbVal <= 1.99) stapleFloor = 9.1;
