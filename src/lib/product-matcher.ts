@@ -1,4 +1,5 @@
 import { classifyAisle, normalizeSearchText } from "./pricing";
+import { isNonFoodMerchant, isNonFoodProductText } from "./food-guard";
 import { classifyItemAttributes, type PrepForm } from "./search-taxonomy";
 import type { FlyerItem, GroceryAisle, NormalizedUnitInfo } from "./types";
 
@@ -47,6 +48,9 @@ export type ProductFamily =
   | "frozen_pizza"
   | "ice_cream"
   | "bread_sliced"
+  | "crackers_buttery"
+  | "crackers_wholegrain"
+  | "crackers_other"
   | "toilet_paper"
   | "paper_towels"
   | "laundry_detergent"
@@ -58,6 +62,7 @@ export type ProductFamily =
   | "potatoes_fresh"
   | "tomatoes_fresh"
   | "avocados_fresh"
+  | "non_food"
   | "other";
 
 export interface ProductIdentity {
@@ -81,6 +86,8 @@ export interface ProductMatchInput {
   unitInfo?: NormalizedUnitInfo | null;
   aisle?: GroceryAisle;
   isRebateOnly?: boolean;
+  /** Bannière (facultatif) : une quincaillerie / un resto ne vend jamais un aliment comparable. */
+  merchant?: string | null;
 }
 
 export interface ProductMatchResult {
@@ -135,6 +142,9 @@ const FAMILY_META: Record<ProductFamily, { label: string | null; queries: string
   frozen_pizza: { label: "Pizza surgelée", queries: ["pizza surgelee"] },
   ice_cream: { label: "Crème glacée", queries: ["creme glacee"] },
   bread_sliced: { label: "Pain tranché", queries: ["pain tranche"] },
+  crackers_buttery: { label: "Craquelins au beurre (type Ritz)", queries: ["craquelins ritz"] },
+  crackers_wholegrain: { label: "Craquelins de blé entier (type Triscuit)", queries: ["craquelins triscuit"] },
+  crackers_other: { label: "Craquelins", queries: ["craquelins"] },
   toilet_paper: { label: "Papier hygiénique", queries: ["papier hygienique"] },
   paper_towels: { label: "Essuie-tout", queries: ["essuie tout"] },
   laundry_detergent: { label: "Détergent à lessive", queries: ["detergent lessive"] },
@@ -146,6 +156,7 @@ const FAMILY_META: Record<ProductFamily, { label: string | null; queries: string
   potatoes_fresh: { label: "Pommes de terre", queries: ["pommes de terre"] },
   tomatoes_fresh: { label: "Tomates fraîches", queries: ["tomates"] },
   avocados_fresh: { label: "Avocats", queries: ["avocats"] },
+  non_food: { label: "Article non alimentaire", queries: [] },
   other: { label: null, queries: [] },
 };
 
@@ -379,8 +390,14 @@ export function classifyProductIdentity(input: ProductMatchInput): ProductIdenti
   let family: ProductFamily = "other";
   let isFlavoredOrSpecialty = false;
 
+  // --- 0. V3.5 (P0-3) GARDE NON ALIMENTAIRE (Revlon « beurre », guitare « crème au beurre »,
+  // plumeur de poulets, pain de suif pour oiseaux, gobelets…) ---
+  if (isNonFoodProductText(input.name, input.description) || isNonFoodMerchant(input.merchant)) {
+    family = "non_food";
+  }
+
   // --- 1. BUTTERS & MARGARINE ---
-  if (/\bmargarine\b/.test(full)) {
+  else if (/\bmargarine\b/.test(full)) {
     family = "margarine";
   } else if (
     /\b(lait de beurre|babeurre|buttermilk)\b/.test(full)
@@ -550,6 +567,15 @@ export function classifyProductIdentity(input: ProductMatchInput): ProductIdenti
     family = "paper_towels";
   } else if (/\b(detergent|lessive)\b/.test(full) && !/\b(vaisselle|lave-vaisselle)\b/.test(full)) {
     family = "laundry_detergent";
+  } else if (/\b(craquelins?|crackers?|ritz|triscuit|breton|premium plus|wheat thins|stoned wheat)\b/.test(full)) {
+    if (/\b(ritz|club house crackers|beurre|buttery)\b/.test(full)) family = "crackers_buttery";
+    else if (/\b(triscuit|ble entier|whole ?grain|wheat thins|stoned wheat|breton)\b/.test(full)) family = "crackers_wholegrain";
+    else family = "crackers_other";
+  } else if (
+    /\bpains?\b/.test(title) &&
+    !/\b(pains? de viande|pain de savon|pain de suif|pain dore|chapelure|croutons?|pain perdu|pain d'epice|pains? a hot[\s-]?dog|pains? a hamburger|pains? hamburger|pains? hot[\s-]?dog|pita|naan|bagel|croissant|brioche|muffin|tortilla|baguette)\b/.test(full)
+  ) {
+    family = "bread_sliced";
   }
 
   // --- 7. FRESH PRODUCE ---
@@ -740,6 +766,18 @@ export function evaluateProductMatch(
 
   const isSameBrand = Boolean(tId.brand && cId.brand && tId.brand.key === cId.brand.key);
   const formatDiffers = detectFormatDiffers(target.unitInfo, candidate.unitInfo);
+
+  // 0. V3.5 (P0-3) : un article non alimentaire n'est JAMAIS comparable à un aliment (et inversement).
+  if ((tId.family === "non_food") !== (cId.family === "non_food")) {
+    return {
+      compatible: false,
+      score: 0,
+      isSameBrand,
+      isExactMatch: false,
+      formatDiffers,
+      reason: "non_food_mismatch",
+    };
+  }
 
   // 1. Hard family mismatch (e.g. dairy_butter vs flavored_butter/vegan_butter; chicken_breaded_frozen vs chicken_breast_raw!)
   if (tId.family !== "other" && cId.family !== "other" && tId.family !== cId.family) {

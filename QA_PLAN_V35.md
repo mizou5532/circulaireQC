@@ -1,8 +1,54 @@
 # QA_PLAN_V35.md — Audit QA complet & Plan de correction V3.5
 
-> **Statut** : 📋 **En attente de validation utilisateur avant exécution des corrections.**  
+> **Statut** : 🚧 **Exécution en cours (feu vert utilisateur reçu le 30 nov. 2026)** — voir le *Suivi d'exécution* ci-dessous.  
 > **Source** : Compte rendu QA complet (Partie 1 Bureau + Partie 2 Mobile) réalisé le **30 novembre 2026** sur https://circulaire-qc.vercel.app/.  
 > **Règle multi-IA** : Ne jamais supprimer d'item de ce plan ; cocher chaque point `[x]` au fur et à mesure de sa correction avec commit + tests unitaires + vérification navigateur (bureau & mobile).
+
+---
+
+## 0. Suivi d'exécution (cases cochées au fil des commits)
+
+### Lot 1 — Crash P0, Unités `$/lb ↔ $/100g` & Moteur Anti-Faux-Appariements
+- [x] `[P0-1]` `/api/barcode/[code]` renvoie toujours `found:false, code, offers: []` sur tous les chemins d'erreur (400/404/502/504/500) + recherche de secours par nom (`?hint=Nutella`) quand Open Food Facts est lent/injoignable.
+- [x] `[P0-1]` `BarcodeScannerModal` : normalisation défensive (`src/lib/barcode-lookup.ts`), migration `createPortal(..., document.fullscreenElement ?? document.body)`, `aria-label` du bouton Fermer.
+- [x] `[P0-1]` Coupe-circuit `ErrorBoundary` (`src/components/ErrorBoundary.tsx`) autour des onglets, de la fiche produit et du scanneur + `src/app/error.tsx` + `src/app/global-error.tsx` (bouton « Réessayer »).
+- [x] `[P0-4]` `parseNormalizedUnit` : `post_price_text = "LB"/"LBS"` sans `/`, `"LB - 6,28 $/kg"` et arbitrage par la valeur (`/kg ≈ prix × 2,2046` ⇒ prix à la livre). Invariant `perLb / per100g ≈ 4,5359` verrouillé par test.
+- [x] `[P0-4]` Piège `per_100g_illusion` : jamais sur le non-alimentaire / boissons, `severity: "info"`, formulation « Prix au 100 g : … équivaut à … $/lb ».
+- [x] `[P0-3]` Garde centrale `src/lib/food-guard.ts` (`isNonFoodProductOrStore`, `isNonFoodMerchant`, `isNonFoodProductText`, `isNonFoodQuery`) + famille `non_food` dans `classifyProductIdentity` (+ `bread_sliced` enfin assigné, `crackers_buttery` / `crackers_wholegrain` / `crackers_other`).
+- [x] `[P0-3]` `inferStandardQuebecUnitInfo` ne fabrique plus `454 g` sur Revlon / savon / porc au beurre de pomme / babeurre / guitare.
+- [x] `[P0-3]` Nouveau moteur `src/lib/query-relevance.ts` (`isStrictlyRelevantToQuery`, `passesFoodGuard`, `matchesQueryIntent`) : « beurre » → `dairy_butter`, « lait » → `milk_dairy`, « pain » → `bread_sliced`, « café » → `coffee_*`, « poulet » → familles poulet. Branché dans `CompareView` (garde non alimentaire toujours active + Précision stricte), `analytics.ts` (comparables + historique) et `ai-tools.ts` (3 chemins de recherche).
+- [x] `[P0-2]` `src/lib/compare-sort.ts` : tri « Prix croissant » au `$/lb` pour le vendu au poids, tri « Prix au 100 g / 100 ml » groupé par dimension (poids → volume → unité → sans format), **nouveau tri « Meilleure note (/10) »**, bandeau « Formats mélangés → Trier au 100 g (recommandé) ».
+- [x] Tests : `src/lib/__tests__/v35-lot1.test.ts` (25 tests) — `npm test` 110/110, lint 0/0, build OK.
+
+### Lot 2 — Fiabilité Planificateur & Harmonisation des Scores
+- [ ] `[P0-5]` Planificateur fiable (garde alimentaire + intention, prix unitaire au poids, unités explicites, `Économie : +X $`, bandeau avant-premières, aperçu avant envoi dans la liste).
+- [ ] `[P0-6]` Scores cohérents (fiche vs grille vs Podium), Duel bannières sur aubaines qualifiées, encadré « Comment c'est classé » honnête.
+
+### Lot 3 — Rayons, Prix Unitaires Multipacks & Déduplication
+- [ ] `[P1-7]` Déduplication (Flipp `searchFlyerItems`, `SplitFlyerView`, double Costco Favoris).
+- [ ] `[P1-8]` `classifyAisle` réécrit (`œ → oe`, non-food prioritaire) + « Avec os ? » seulement si ≥ 60 % de viandes.
+- [ ] `[P1-9]` Multipacks bière (`24 x 355 ml`, `caisse de 24`) + zéro `$/100g`/`$/100ml` sur le non-alimentaire.
+
+### Lot 4 — Listes, Compteurs, Signes Économies, Halal & Alertes
+- [ ] `[P1-10]` Articles sans prix : Imbattable désactivé, `+ Rappel` « Prix à vérifier ».
+- [ ] `[P1-11]` Compteurs cohérents, `Économies : +4,02 $` en vert partout, Budget liste active / toutes.
+- [ ] `[P1-12]` Halal ON/OFF au reclic + reset entre recherches + bandeau, alertes pertinentes, fallback vignettes.
+
+### Lot 5 — Lecteur Circulaire, Fiche Produit & Ergonomie Mobile
+- [ ] `[P1-13]` Lecteur responsive (`ResizeObserver`), zoom conservé, préchargement P+1, repère zones, recherche mobile pleine largeur, `Page X / Y`, bouton `↺ 100 %`.
+- [ ] `[P1-15]` Imbattable non autoréférentiel, StatCan `90d = 3 mois`, cycle honnête, plages de poids `~`, `priceDisplay` dans « Meilleur prix ».
+- [ ] `[P1-M1]` Mobile Complet : `Favoris` accessible + `Panier → Tournée`.
+- [ ] `[P1-M2]` Indices de défilement horizontaux + réglages « Ordinateur uniquement ».
+- [ ] `[P1-M3]` États de chargement honnêtes, `TopDealsStrip` & `SplitFlyerView` alimentaires, listes de magasins dans `FavoritesView`.
+
+### Lot 6 — Langue, Typographie, Confirmations, Synchro & Accessibilité
+- [ ] `[P1-14]` `formatCAD` `\u00A0$`, titres Flipp traduits, collures JSX, filtre Avant-première + tri `FlyerGrid`.
+- [ ] `[P1-16]` Confirmations avant suppression (listes, Budget).
+- [ ] `[P1-17]` Statut synchro honnête + `Montréal (H2X1Y4 · défaut)`.
+- [ ] `[P1-18]` `aria-label`, « Expert (Courbe escalier) », fidélité transparente au Planificateur.
+
+### Lot 7 — Validation E2E & Production
+- [ ] Rejeu E2E Bureau + Mobile + vérification en ligne.
 
 ---
 

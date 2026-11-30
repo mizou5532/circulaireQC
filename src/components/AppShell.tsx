@@ -52,6 +52,7 @@ import {
   type NavTab,
 } from "@/lib/url-nav";
 import { BarcodeScannerModal } from "./BarcodeScannerModal";
+import { ErrorBoundary } from "./ErrorBoundary";
 import { BudgetView } from "./BudgetView";
 import { CompareView } from "./CompareView";
 import { FavoritesView } from "./FavoritesView";
@@ -1448,6 +1449,7 @@ export function AppShell() {
           }`}
         >
           <div className="flex-1 min-w-0">
+            <ErrorBoundary label="cet onglet" resetKey={activeTab}>
             {activeTab === "circulaires" &&
               (splitViewActive ? (
                 <SplitFlyerView
@@ -1807,6 +1809,7 @@ export function AppShell() {
                 }
               />
             )}
+            </ErrorBoundary>
           </div>
 
           {/* Desktop Persistent Live Multi-List Sidebar */}
@@ -2021,6 +2024,7 @@ export function AppShell() {
       )}
 
       {/* Product Analytics Modal */}
+      <ErrorBoundary label="Fiche produit" onClose={() => setSelectedItem(null)}>
       <ProductModal
         key={selectedItem?.id ?? "none"}
         item={selectedItem}
@@ -2045,6 +2049,7 @@ export function AppShell() {
         onToggleWatch={handleToggleWatchProduct}
         onOpenPriceMatch={(proof) => setPriceMatchProof(proof)}
       />
+      </ErrorBoundary>
 
       {/* Fullscreen Cashier Proof (Imbattable) */}
       <PriceMatchSheet
@@ -2053,7 +2058,8 @@ export function AppShell() {
         onClose={() => setPriceMatchProof(null)}
       />
 
-      {/* Barcode Scanner Modal */}
+      {/* Barcode Scanner Modal — protégé par un coupe-circuit local (V3.5 P0-1) */}
+      <ErrorBoundary label="Scanner code-barres" onClose={() => setScannerOpen(false)}>
       <BarcodeScannerModal
         open={scannerOpen}
         postalCode={profile.postalCode}
@@ -2065,6 +2071,7 @@ export function AppShell() {
           setPriceMatchProof(proof);
         }}
       />
+      </ErrorBoundary>
 
       {/* Loyalty Cards Wallet Modal (#9) */}
       <LoyaltyWalletModal

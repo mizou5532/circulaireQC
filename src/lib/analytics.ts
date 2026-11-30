@@ -259,7 +259,12 @@ export async function buildProductAnalytics(params: {
       price: m.price,
       unitInfo: m.unitInfo,
       aisle: m.aisle,
+      merchant: m.merchant,
     });
+    // V3.5 (P0-3) : jamais de cosmétique / guitare / quincaillerie dans les comparables d'un aliment
+    if ((candIdentity.family === "non_food") !== (targetIdentity.family === "non_food")) {
+      continue;
+    }
     // Quick family / prep pre-screen so we don't waste enrichment slots on soup or croissants
     if (targetIdentity.family !== "other" && candIdentity.family !== targetIdentity.family) {
       continue;
@@ -338,6 +343,7 @@ export async function buildProductAnalytics(params: {
       unitInfo: m.unitInfo,
       aisle: m.aisle,
       isRebateOnly: m.isRebateOnly,
+      merchant: m.merchant,
     });
     if (!match.compatible) continue;
 
@@ -447,10 +453,13 @@ export async function buildProductAnalytics(params: {
       name: r.product_name,
       price: r.price,
       unitInfo: null,
+      merchant: r.merchant_name,
     });
     const passesMatch =
       matchEval.compatible ||
-      (targetIdentity.family === "other" && (exactBrandMatch ? score >= 0.5 : score >= 0.6));
+      (matchEval.reason !== "non_food_mismatch" &&
+        targetIdentity.family === "other" &&
+        (exactBrandMatch ? score >= 0.5 : score >= 0.6));
     const passesFence = anchorPrice !== null ? isWithinPriceFence(r.price, anchorPrice) : true;
     if (!passesMatch || !passesFence) {
       rejectedOutlierCount += 1;

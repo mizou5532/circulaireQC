@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   Camera,
   CameraOff,
@@ -14,6 +15,7 @@ import {
 } from "lucide-react";
 import { formatCAD } from "@/lib/pricing";
 import type { FlyerItem } from "@/lib/types";
+import { normalizeBarcodeLookupResult, type BarcodeLookupResult } from "@/lib/barcode-lookup";
 import type { PriceMatchProofData } from "./PriceMatchSheet";
 
 interface BarcodeScannerModalProps {
@@ -25,24 +27,10 @@ interface BarcodeScannerModalProps {
   onOpenPriceMatch: (proof: PriceMatchProofData) => void;
 }
 
-interface BarcodeLookupResult {
-  found: boolean;
-  code: string;
-  error?: string;
-  product?: {
-    name: string;
-    brand: string;
-    quantity: string;
-    imageUrl: string | null;
-    isHalalLabeled: boolean;
-  };
-  offers: FlyerItem[];
-}
-
 const SAMPLE_BARCODES = [
-  { label: "Beurre d'arachide Kraft", code: "0068100084245" },
-  { label: "Nutella 725g", code: "0062020001204" },
-  { label: "Coca-Cola", code: "0067000104835" },
+  { label: "Beurre d'arachide Kraft", code: "0068100084245", hint: "beurre d'arachide Kraft" },
+  { label: "Nutella 725g", code: "0062020001204", hint: "Nutella" },
+  { label: "Coca-Cola", code: "0067000104835", hint: "Coca-Cola" },
 ];
 
 export function BarcodeScannerModal({
@@ -71,7 +59,7 @@ export function BarcodeScannerModal({
   }, []);
 
   const lookupBarcode = useCallback(
-    async (code: string) => {
+    async (code: string, hint?: string) => {
       const clean = code.replace(/[^0-9]/g, "");
       if (clean.length < 8) return;
       stopCamera();
@@ -79,11 +67,12 @@ export function BarcodeScannerModal({
       setLoading(true);
       setResult(null);
       try {
-        const res = await fetch(
-          `/api/barcode/${encodeURIComponent(clean)}?postalCode=${encodeURIComponent(postalCode)}`
-        );
-        const data = (await res.json()) as BarcodeLookupResult;
-        setResult(data);
+        const params = new URLSearchParams({ postalCode });
+        if (hint) params.set("hint", hint);
+        const res = await fetch(`/api/barcode/${encodeURIComponent(clean)}?${params.toString()}`);
+        const data: unknown = await res.json().catch(() => null);
+        // V3.5 (P0-1) : normalisation défensive — `offers` est TOUJOURS un tableau.
+        setResult(normalizeBarcodeLookupResult(data, clean));
       } catch {
         setResult({
           found: false,
@@ -168,9 +157,12 @@ export function BarcodeScannerModal({
     };
   }, [open]);
 
-  if (!open) return null;
+  if (!open || typeof document === "undefined") return null;
 
-  return (
+  const portalTarget = document.fullscreenElement ?? document.body;
+  const offers = Array.isArray(result?.offers) ? result.offers : [];
+
+  return createPortal(
     <div
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-[2px] p-0 sm:p-4"
       onClick={onClose}
@@ -192,7 +184,9 @@ export function BarcodeScannerModal({
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
+            aria-label="Fermer le scanner"
             className="rounded-lg bg-white/15 p-1.5 text-white hover:bg-white/25 cursor-pointer"
           >
             <X className="h-5 w-5" />
@@ -274,7 +268,7 @@ export function BarcodeScannerModal({
               <button
                 key={s.code}
                 type="button"
-                onClick={() => void lookupBarcode(s.code)}
+                onClick={() => void lookupBarcode(s.code, s.hint)}
                 className="rounded-full bg-[#EFEAE0] px-2.5 py-1 text-[11px] font-semibold text-[#535C57] hover:bg-[#E5DFD3] cursor-pointer"
               >
                 {s.label}
@@ -323,13 +317,13 @@ export function BarcodeScannerModal({
                 <p className="text-xs font-semibold text-[#D94E28]">{result.error}</p>
               )}
 
-              {result.offers.length > 0 ? (
+              {offers.length > 0 ? (
                 <div className="space-y-2">
                   <div className="text-xs font-extrabold text-[#114B3C]">
-                    Trouvé dans {result.offers.length} circulaire
-                    {result.offers.length > 1 ? "s" : ""} cette semaine :
+                    Trouvé dans {offers.length} circulaire
+                    {offers.length > 1 ? "s" : ""} cette semaine :
                   </div>
-                  {result.offers.slice(0, 5).map((offer) => (
+                  {offers.slice(0, 5).map((offer) => (
                     <div
                       key={`${offer.flyerId}-${offer.id}`}
                       className="flex items-center justify-between gap-2 rounded-xl border border-[#EFEAE0] bg-[#FAF8F4] p-2.5"
@@ -389,6 +383,7 @@ export function BarcodeScannerModal({
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    portalTarget
   );
 }

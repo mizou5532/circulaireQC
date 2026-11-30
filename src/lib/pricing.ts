@@ -112,8 +112,34 @@ export function parseNormalizedUnit(
     .replace(/\u00a0/g, " ")
     .toLowerCase();
 
-  // Direct per-lb pricing (very common for Quebec produce & meat: "3,99 $/lb" or "/lb")
-  if (/(?:\/|\bpar\b|\bper\b)\s*(?:lb|livre|livres)\b/.test(text) || /\b(?:la|au)\s*lb\b/.test(text)) {
+  // V3.5 (P0-4) — Arbitrage /lb vs /kg par la VALEUR quand le texte contient l'équivalent légal
+  // québécois (« 2,85 $ LB — 6,28 $/kg ») : si le montant /kg ≈ prix × 2,2046, le prix est à la livre.
+  const amountPer = (unitRe: string): number[] =>
+    Array.from(
+      text.matchAll(new RegExp(`(\\d+(?:[.,]\\d{1,2})?)\\s*\\$?\\s*(?:\\/|par|per)\\s*${unitRe}\\b`, "g"))
+    )
+      .map((m) => Number.parseFloat(m[1].replace(",", ".")))
+      .filter((n) => Number.isFinite(n) && n > 0);
+  const near = (a: number, b: number) => Math.abs(a - b) / Math.max(a, b) <= 0.04;
+  const kgAmounts = amountPer("kg");
+  const lbAmounts = amountPer("(?:lbs?|livres?)");
+  const priceIsPerLbByValue =
+    kgAmounts.some((k) => near(k, price * (1000 / GRAMS_PER_LB))) || lbAmounts.some((l) => near(l, price));
+  const priceIsPerKgByValue =
+    !priceIsPerLbByValue &&
+    (kgAmounts.some((k) => near(k, price)) || lbAmounts.some((l) => near(l * (1000 / GRAMS_PER_LB), price)));
+
+  // Direct per-lb pricing (very common for Quebec produce & meat: "3,99 $/lb" or "/lb").
+  // V3.5 (P0-4) : Flipp envoie souvent `post_price_text = "LB"` / `"LBS"` SANS barre oblique ;
+  // un jeton « lb » isolé (non précédé d'un nombre, ex. « 2 lb » = poids du sac) signifie « prix à la livre ».
+  const standaloneLb = /(?<![\d.,]\s*)\b(?:lbs?|livres?)\b/.test(text);
+  if (
+    priceIsPerLbByValue ||
+    (!priceIsPerKgByValue &&
+      (/(?:\/|\bpar\b|\bper\b)\s*(?:lbs?|livres?)\b/.test(text) ||
+        /\b(?:la|au)\s*lb\b/.test(text) ||
+        standaloneLb))
+  ) {
     const perLb = Math.round(price * 100) / 100;
     const per100g = Math.round((price / (GRAMS_PER_LB / 100)) * 100) / 100;
     return {
@@ -129,7 +155,7 @@ export function parseNormalizedUnit(
   }
 
   // Direct per-kg pricing ("8,80 $/kg" or "/kg")
-  if (/(?:\/|\bpar\b|\bper\b)\s*kg\b/.test(text) || /\bau\s*kg\b/.test(text)) {
+  if (priceIsPerKgByValue || /(?:\/|\bpar\b|\bper\b)\s*kg\b/.test(text) || /\bau\s*kg\b/.test(text)) {
     const per100g = Math.round((price / 10) * 100) / 100;
     const perLb = Math.round((price * (GRAMS_PER_LB / 1000)) * 100) / 100;
     return {
@@ -282,6 +308,13 @@ export function formatPackSizeLabel(unitInfo: NormalizedUnitInfo | null): string
 }
 
 /**
+ * Garde locale (sans import, pour éviter tout cycle avec `food-guard.ts`) : mots qui interdisent
+ * toute inférence de format alimentaire standard.
+ */
+const NON_FOOD_INFERENCE_GUARD =
+  /\b(revlon|rimmel|maybelline|l'?oreal|covergirl|st\.? ?ives|nivea|aveeno|levres|lipstick|baume|lotions?|karite|savons?|shampo?o?ings?|cosmetiques?|maquillage|guitares?|gibson|les paul|fender|plumeurs?|suif|oiseaux|gobelets?|jouets?|lego)\b/;
+
+/**
  * Last-resort fallback ONLY when Flipp search + Flipp /items/{id} detail BOTH omit the package size.
  * Strictly limited to unmistakable standardized Quebec staples so we never fabricate misleading $/100g.
  */
@@ -296,11 +329,15 @@ export function inferStandardQuebecUnitInfo(
   const norm = normalizeSearchText(textParts.filter(Boolean).join(" "));
   if (!norm) return null;
 
+  // V3.5 (P0-3) : ne JAMAIS fabriquer un format alimentaire sur un article non alimentaire
+  // (rouge à lèvres Revlon « beurre », savon au beurre de karité, guitare « crème au beurre »…).
+  if (NON_FOOD_INFERENCE_GUARD.test(norm)) return null;
+
   // 1. Conventional Quebec dairy butter block is universally 454 g (1 lb)
   // Exclude garlic/herb/flavored, nut butters, vegan/plant, organic/whipped/half-blocks, baked goods
   if (
     /\bbeurre\b/.test(norm) &&
-    !/\b(arachide|amande|noisette|noix|cajou|tournesol|sesame|tahini|erable|pomme|citrouille|karite|cacao|corps|ail|herbes|compose|aromatise|vegetal|vegetalien|vegan|plantes|margarine|bio|biologique|organic|fouette|tartinable|demi|batonnet|biscuit|croissant|brioche|caramel|poulet|sauce|mais|popcorn)\b/.test(
+    !/\b(arachide|amande|noisette|noix|cajou|tournesol|sesame|tahini|erable|pomme|citrouille|karite|cacao|corps|ail|herbes|compose|aromatise|vegetal|vegetalien|vegan|plantes|margarine|bio|biologique|organic|fouette|tartinable|demi|batonnet|biscuit|croissant|brioche|caramel|poulet|sauce|mais|popcorn|porc|filet|lait de beurre|babeurre|buttermilk|levres|savon|lotion|creme au beurre|guitare|gibson|revlon|rimmel|cosmetique|baume)\b/.test(
       norm
     ) &&
     price >= 3.0 &&
@@ -1017,21 +1054,27 @@ export function detectFlyerTraps(input: FlyerTrapInput): FlyerTrapWarning[] {
     });
   }
 
-  // 5. Per-100g pricing illusion (e.g. 2,99 $/100g looks cheap but is 13,56 $/lb!)
+  // 5. Prix affiché au 100 g (charcuteries, fromages, noix/vrac) : conversion ÉDUCATIVE à la livre.
+  // V3.5 (P0-4) : jamais sur le non-alimentaire (savon, cosmétiques), et formulation neutre « équivaut à ».
   const per100gText = normalizeSearchText(`${input.postPriceText ?? ""} ${input.saleStory ?? ""} ${input.name}`);
   const isPricedPer100g = /(?:\/|\bpar\b|\bau\b|\bper\b)\s*100\s*g\b/.test(per100gText);
-  if (isPricedPer100g && input.price !== null && input.price >= 0.99) {
+  const trapAisle = classifyAisle(input.name, input.description);
+  const isFoodSoldByWeight =
+    !NON_FOOD_INFERENCE_GUARD.test(normFull) &&
+    trapAisle !== "Pharmacie & maison" &&
+    trapAisle !== "Boissons";
+  if (isPricedPer100g && isFoodSoldByWeight && input.price !== null && input.price >= 0.99) {
     const equivLb = Math.round(input.price * (GRAMS_PER_LB / 100) * 100) / 100;
     const equivKg = Math.round(input.price * 10 * 100) / 100;
     warnings.push({
       type: "per_100g_illusion",
       emoji: "⚖️",
       badge: `⚖️ ${formatCAD(equivLb)}/lb`,
-      title: "Piège du prix affiché au 100 g",
-      detail: `Affiché à ${formatCAD(input.price)}/100g, ce produit coûte en réalité ${formatCAD(
+      title: "Prix affiché au 100 g",
+      detail: `Prix au 100 g : ${formatCAD(input.price)}/100g équivaut à ${formatCAD(
         equivLb
-      )}/lb (${formatCAD(equivKg)}/kg) — compare toujours à la livre !`,
-      severity: "warning",
+      )}/lb (${formatCAD(equivKg)}/kg). Compare à la livre avec les autres magasins.`,
+      severity: "info",
     });
   }
 

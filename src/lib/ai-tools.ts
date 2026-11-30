@@ -1,3 +1,4 @@
+import { matchesQueryIntent, passesFoodGuard } from "./query-relevance";
 import { buildProductAnalytics } from "./analytics";
 import { normalizeAppearance, type UserAppearanceSettings } from "./appearance";
 import {
@@ -366,6 +367,8 @@ async function findBestFlyerOfferForQuery(params: {
   const filtered = raw.filter((it) => {
     if (it.price === null || it.price <= 0) return false;
     if (params.excludeRebateOnly !== false && it.isRebateOnly) return false;
+    // V3.5 (P0-3) : jamais de cosmétique / quincaillerie / faux appariement de famille
+    if (!passesFoodGuard(it, params.query) || !matchesQueryIntent(it, params.query)) return false;
     if (params.halalOnly && containsPorkOrAlcohol(`${it.name} ${it.description ?? ""}`)) {
       return false;
     }
@@ -1269,6 +1272,7 @@ export async function executeAiTool(
 
         let filtered = enriched.filter((it) => {
           if (excludeRebateOnly && it.isRebateOnly) return false;
+          if (!passesFoodGuard(it, query)) return false;
           if (halalOnly && containsPorkOrAlcohol(`${it.name} ${it.description ?? ""}`)) {
             return false;
           }
@@ -1474,6 +1478,7 @@ export async function executeAiTool(
             }
             const filtered = raw.filter((it) => {
               if (it.price === null || it.price <= 0 || it.isRebateOnly) return false;
+              if (!passesFoodGuard(it, staple.query) || !matchesQueryIntent(it, staple.query)) return false;
               if (shouldHalal || halalPref) {
                 if (containsPorkOrAlcohol(`${it.name} ${it.description ?? ""}`)) return false;
               }

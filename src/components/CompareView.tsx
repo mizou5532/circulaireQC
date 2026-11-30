@@ -30,11 +30,17 @@ import {
   filterItemsByRefinements,
   getAisleEmoji,
   getFoodEmoji,
-  isStrictlyRelevantToQuery,
   type RefinementSelections,
   type RefinementStep,
 } from "@/lib/search-taxonomy";
 import { getMonthlyQcHighlights } from "@/lib/seasonality-qc";
+import { isStrictlyRelevantToQuery, passesFoodGuard } from "@/lib/query-relevance";
+import {
+  COMPARE_SORT_OPTIONS,
+  hasMixedPricingBases,
+  sortCompareItems,
+  type CompareSortKey,
+} from "@/lib/compare-sort";
 import type {
   CustomStoreFilter,
   DietaryTag,
@@ -147,7 +153,7 @@ export function CompareView({
   const [activeQuery, setActiveQuery] = useState(initialQuery || "Poitrine de poulet");
   const searchKey = `search:v2:${activeQuery.trim().toLowerCase()}:${postalCode}`;
   const [cacheTick, setCacheTick] = useState(0);
-  const [sortBy, setSortBy] = useState<"price" | "unit" | "discount">("price");
+  const [sortBy, setSortBy] = useState<CompareSortKey>("price");
 
   // Store filter can be: "Tous" | "__FAVORITES__" | "preset:<id>" | "<exact merchant name>"
   const [storeFilter, setStoreFilter] = useState<string>("Tous");
@@ -272,6 +278,8 @@ export function CompareView({
   // Step 1: Strict relevance + dietary + store/favorites/preset pre-filtering
   const baseFilteredItems = useMemo(() => {
     return rawItems.filter((i) => {
+      // V3.5 (P0-3) : garde non alimentaire TOUJOURS active (Revlon, guitare, plumeur, suif…)
+      if (!passesFoodGuard(i, activeQuery)) return false;
       if (strictRelevance && !isStrictlyRelevantToQuery(i, activeQuery)) return false;
 
       if (storeFilter === "__FAVORITES__") {
@@ -298,7 +306,9 @@ export function CompareView({
 
   const excludedByRelevance = useMemo(() => {
     if (!strictRelevance) return 0;
-    return rawItems.filter((i) => !isStrictlyRelevantToQuery(i, activeQuery)).length;
+    return rawItems.filter(
+      (i) => passesFoodGuard(i, activeQuery) && !isStrictlyRelevantToQuery(i, activeQuery)
+    ).length;
   }, [rawItems, strictRelevance, activeQuery]);
 
   // Step 2: Apply interactive Refinement Tree answers
@@ -326,24 +336,10 @@ export function CompareView({
     return Array.from(s).sort((a, b) => a.localeCompare(b, "fr-CA"));
   }, [rawItems]);
 
-  const sortedItems = useMemo(() => {
-    return [...refinedItems].sort((a, b) => {
-      if (sortBy === "unit") {
-        const ua = a.unitInfo?.per100g ?? a.unitInfo?.per100ml ?? a.unitInfo?.perUnit ?? 99999;
-        const ub = b.unitInfo?.per100g ?? b.unitInfo?.per100ml ?? b.unitInfo?.perUnit ?? 99999;
-        if (ua !== ub) return ua - ub;
-      }
-      if (sortBy === "discount") {
-        const da = a.discountPercent ?? 0;
-        const db = b.discountPercent ?? 0;
-        if (da !== db) return db - da;
-      }
-      if (a.price === null && b.price === null) return 0;
-      if (a.price === null) return 1;
-      if (b.price === null) return -1;
-      return a.price - b.price;
-    });
-  }, [refinedItems, sortBy]);
+  // V3.5 (P0-2) : tri sans mélange d'unités ($/lb vs $/100 g vs emballage) + tri par note /10
+  const sortedItems = useMemo(() => sortCompareItems(refinedItems, sortBy), [refinedItems, sortBy]);
+
+  const mixedPricingBases = useMemo(() => hasMixedPricingBases(refinedItems), [refinedItems]);
 
   const cheapestPrice = useMemo(() => {
     const valid = sortedItems.map((i) => i.price).filter((p): p is number => p !== null);
@@ -932,12 +928,15 @@ export function CompareView({
 
               <select
                 value={sortBy}
-                onChange={(e) => setSortBy(e.target.value as "price" | "unit" | "discount")}
+                onChange={(e) => setSortBy(e.target.value as CompareSortKey)}
+                aria-label="Ordre de tri des résultats"
                 className="rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] px-3 py-1.5 text-xs font-semibold"
               >
-                <option value="price">Trier : Prix croissant</option>
-                <option value="unit">Trier : Prix au 100g / lb</option>
-                <option value="discount">Trier : Plus gros rabais %</option>
+                {COMPARE_SORT_OPTIONS.map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
+                ))}
               </select>
 
               <div className="inline-flex rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] p-0.5">
@@ -970,6 +969,23 @@ export function CompareView({
           </div>
         )}
       </div>
+
+      {/* V3.5 (P0-2) : formats mélangés (vendu au poids vs emballage) → aide au tri unitaire */}
+      {!loading && sortBy === "price" && mixedPricingBases && sortedItems.length > 1 && (
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#E8D9B5] bg-[#FBF5E6] px-3 py-2 text-xs text-[#6B4E12]">
+          <span>
+            ⚖️ Formats mélangés : les articles vendus au poids sont classés selon leur équivalent{" "}
+            <strong>$/lb</strong>.
+          </span>
+          <button
+            type="button"
+            onClick={() => setSortBy("unit")}
+            className="rounded-lg bg-white px-2 py-1 font-bold text-[#114B3C] border border-[#E5DFD3] hover:bg-[#F3EFE6] cursor-pointer"
+          >
+            Trier au 100 g (recommandé)
+          </button>
+        </div>
+      )}
 
       {/* Results Display */}
       {loading ? (

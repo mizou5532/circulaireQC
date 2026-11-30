@@ -58,6 +58,7 @@ circulaireQC/
 └── src/
     ├── app/
     │   ├── layout.tsx / globals.css / page.tsx
+    │   ├── error.tsx / global-error.tsx # ★ V3.5 : filets de sécurité « Réessayer » (jamais « This page couldn't load »)
     │   ├── llms.txt/route.ts          # ★ NOUVEAU V3.4 : Découverte standard /llms.txt pour agents IA
     │   └── api/
     │       ├── mcp/route.ts           # ★ NOUVEAU V3.4 : Serveur MCP Streamable HTTP JSON-RPC 2.0 (24 outils + 4 ressources)
@@ -79,6 +80,10 @@ circulaireQC/
     │       └── profile/route.ts       # GET / PUT synchro cloud (listes, favoris, budget, apparence, portefeuille, rayons, aiAccess)
     ├── lib/
     │   ├── types.ts                   # Types complets V1–V3.4 (incl. AiAccessConfig)
+    │   ├── food-guard.ts              # ★ V3.5 : garde centrale non alimentaire (cosmétiques, guitares, quincaillerie, ferme, restos) — dépend seulement de pricing.ts
+    │   ├── query-relevance.ts         # ★ V3.5 : pertinence par intention (« beurre » → dairy_butter…) + Précision stricte, partagée Comparer/Planif/Favoris/IA
+    │   ├── compare-sort.ts            # ★ V3.5 : tri comparateur sans mélange d'unités ($/lb vendu au poids, groupes poids/volume/unité, note /10)
+    │   ├── barcode-lookup.ts          # ★ V3.5 : normalisation défensive de /api/barcode (offers toujours un tableau)
     │   ├── flyer-gestures.ts          # ★ NOUVEAU V3.4 : Logique pure pavé tactile MacBook (pincement-seulement zoom, pan 2 doigts, pinch tactile, clamp)
     │   ├── ai-key.ts                  # ★ NOUVEAU V3.4 : Génération/parsing/masquage clé API client+serveur (cqc_<SYNC>_<32hex>)
     │   ├── ai-auth.ts                 # ★ NOUVEAU V3.4 : Authentification serveur timingSafeEqual (Bearer / X-API-Key / ?apiKey) + lecture/écriture
@@ -117,7 +122,8 @@ circulaireQC/
         ├── ShoppingListView.tsx       # Multi-listes + bouton Cartes (#9) + Couponing net (#10) + Ordre personnalisé des rayons (#11)
         ├── LoyaltyWalletModal.tsx     # Portefeuille fidélité QC (Code128/EAN13/QR plein écran lumineux + scan caméra, createPortal)
         ├── PriceMatchSheet.tsx        # Preuve plein écran caisse (Maxi/Walmart) protégée `.qc-keep-light`
-        ├── BarcodeScannerModal.tsx    # Scanner caméra BarcodeDetector + saisie UPC + preuves caisse
+        ├── BarcodeScannerModal.tsx    # Scanner caméra BarcodeDetector + saisie UPC + preuves caisse (V3.5 : createPortal + secours ?hint=)
+        ├── ErrorBoundary.tsx          # ★ V3.5 : coupe-circuit local (onglets, fiche produit, scanneur) avec « Réessayer »
         ├── BudgetView.tsx             # Suivi budget hebdo, cumul économies (circulaires + coupons), historique barres
         ├── FavoritesView.tsx          # Magasins favoris + produits suivis + packs démarrage QC + cache client
         └── SettingsModal.tsx          # Centre de Réglages complet (6 onglets dont « 🤖 Connexion IA (MCP) » avec clé, snippets 1 clic et testeur MCP live)
@@ -196,7 +202,7 @@ circulaireQC/
 
 ### 🟡 En cours / Planifié (V3.5 — Plan QA complet en attente d'accord utilisateur)
 - [ ] **Plan complet documenté dans [`QA_PLAN_V35.md`](./QA_PLAN_V35.md)** suite au compte rendu QA exhaustif Bureau (Critique `#1`–`#6`, Majeur `#7`–`#18`, Moyen/Mineur `#19`–`#22`) + Mobile (`A1`–`A13`, `B14`–`B25`).
-- [ ] **Lot 1 (P0)** : Crash scanneur « Nutella 725g » (`BarcodeScannerModal.tsx` + `/api/barcode/[code]` + `error.tsx`), bug `$/lb` vs `/kg` facteur `2,2×` (`pricing.ts`), tri comparateur multi-unités + tri note `/10`, filtre anti-faux-appariements & non-food (`product-matcher.ts`, `search-taxonomy.ts`).
+- [x] **Lot 1 (P0)** ✅ : Crash scanneur « Nutella 725g » (`BarcodeScannerModal.tsx` + `/api/barcode/[code]` + `ErrorBoundary.tsx` + `error.tsx` / `global-error.tsx`), bug `$/lb` vs `/kg` facteur `2,2×` (`pricing.ts`), tri comparateur multi-unités + tri note `/10` (`compare-sort.ts`), garde non alimentaire (`food-guard.ts`) & intention de recherche (`query-relevance.ts`).
 - [ ] **Lot 2 (P0)** : Fiabilité Planificateur (anti-faux-appariements + unités explicites + signe positif) & harmonisation des scores (`analytics.ts` vs grille vs Podium `PromosView`).
 - [ ] **Lot 3 (P1)** : Déduplication (Maxi, Shoppers/Pharmaprix, double Costco Favoris, `SplitFlyerView`), refonte rayons `classifyAisle` (dont `œ → oe` pour `Œufs`, non-food prioritaire, suppression « Avec os » sur beurre), prix unitaires multipacks bière & exclusion `$/100ml` non-food.
 - [ ] **Lot 4 (P1)** : Articles sans prix (« Voir circulaire »), cohérence compteurs/signe économies (`+4,02 $` vert)/Budget multi-listes, bascule Halal ON/OFF + reset + alertes pertinentes + fallback vignettes.
@@ -234,6 +240,9 @@ circulaireQC/
 17. **Séparation client/serveur pour les clés IA** : `src/lib/ai-key.ts` utilise uniquement Web Crypto (`globalThis.crypto.getRandomValues`) et peut être importé dans les Client Components (`SettingsModal.tsx`), tandis que `src/lib/ai-auth.ts` utilise `node:crypto.timingSafeEqual` + `storage.ts` et reste strictement serveur.
 18. **Ne jamais exposer `aiAccess.apiKey` dans les sorties outils IA** : `sanitizeProfileForAiOutput()` masque toujours la clé secrète ; de plus, les outils IA en lecture seule ne doivent pas muter `updatedAt` afin de ne pas déclencher inutilement le rafraîchissement 6 s de `AppShell.tsx`.
 19. **Flush immédiat sur modification `aiAccess`** : Dans `AppShell.tsx`, `onUpdateAiAccess` annule le timer debounce de 600 ms et envoie immédiatement `PUT /api/profile` afin que le bouton *« Tester la connexion IA »* ou un collage immédiat dans Claude/ChatGPT trouve la clé à jour dans Supabase sans délai.
+21. **Cycles d'import (V3.5)** : `food-guard.ts` ne doit importer QUE `pricing.ts` ; `query-relevance.ts` est le seul module qui combine `product-matcher` + `search-taxonomy` + `food-guard`. Ne jamais importer `product-matcher` depuis `search-taxonomy.ts` ou `food-guard.ts` (cycle). `pricing.ts` garde sa propre regex `NON_FOOD_INFERENCE_GUARD` pour la même raison.
+22. **Prix au poids (V3.5)** : `parseNormalizedUnit` arbitre `/lb` vs `/kg` PAR LA VALEUR quand le texte contient l'équivalent légal (`6,28 $/kg` ≈ `2,85 × 2,2046`) et traite un jeton `lb`/`lbs` isolé (non précédé d'un nombre) comme un prix à la livre. « 2 lb » précédé d'un nombre reste un poids. Garder le test d'invariant `perLb / per100g ≈ 4,5359`.
+23. **Tri comparateur (V3.5)** : ne jamais trier sur `a.price - b.price` brut ni sur `per100g ?? per100ml ?? perUnit` mélangés — toujours passer par `sortCompareItems()` (`compare-sort.ts`).
 20. **Pièges découverts par l'audit QA du 30 nov. 2026 (à corriger en V3.5 — voir `QA_PLAN_V35.md`)** :
     - `pricing.ts` (`parseNormalizedUnit`) : Flipp envoie `postPriceText = "LB"` sans `/`, ce qui faisait rater la branche `/lb` et tomber sur `/kg` dans `description` (erreur facteur `2,20462×`).
     - `pricing.ts` (`classifyAisle`) : normalisait NFD sans `œ → oe` (classait `Œufs` en `Autres`) et testait `Fruits & légumes` avant `Pharmacie & maison` / `Garde-manger`.
@@ -289,4 +298,10 @@ circulaireQC/
 ### 2026-11-30 — Antigravity (Session 13 — Planification QA V3.5)
 - Intégration exhaustive du compte rendu QA Bureau (Critique `#1`–`#6`, Majeur `#7`–`#18`, Moyen/Mineur) + Mobile (`A1`–`A13`, `B14`–`B25`) dans **`QA_PLAN_V35.md`** avec diagnostic précis (fichier/ligne) de chaque cause racine dans le code source et plan d'exécution en **7 lots** en attente de validation utilisateur avant modification du code.
 
+### 2026-11-30 — Claude (Session 14 — V3.5 Lot 1 : Crash scanneur, $/lb, tri comparateur & garde non alimentaire)
+- **Scanneur** : `/api/barcode/[code]` renvoie toujours `offers: []` + secours par nom `?hint=` (testé en direct : Open Food Facts injoignable → offres Nutella trouvées par nom) ; `BarcodeScannerModal` normalise via `barcode-lookup.ts` et passe en `createPortal`. `ErrorBoundary.tsx` (onglets, fiche produit, scanneur) + `src/app/error.tsx` + `src/app/global-error.tsx` (API Next 16 `retry`/`reset`).
+- **Unités** : `pricing.ts` (`parseNormalizedUnit` arbitrage /lb vs /kg, `inferStandardQuebecUnitInfo` + `NON_FOOD_INFERENCE_GUARD`, piège 100 g reformulé `info`).
+- **Anti-faux-appariements** : `food-guard.ts`, `query-relevance.ts`, famille `non_food` + `bread_sliced` + craquelins dans `product-matcher.ts`, branchement `analytics.ts`, `ai-tools.ts`, `CompareView.tsx`.
+- **Tri** : `compare-sort.ts` + sélecteur « Meilleure note (/10) » + bandeau formats mélangés dans `CompareView.tsx`.
+- **Tests** : `src/lib/__tests__/v35-lot1.test.ts` (25 tests) → `npm test` 110/110, `npm run lint` 0 erreur / 0 warning, `npm run build` OK.
 
