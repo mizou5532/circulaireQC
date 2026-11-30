@@ -1,6 +1,6 @@
 # QA_PLAN_V35.md — Audit QA complet & Plan de correction V3.5
 
-> **Statut** : 🚧 **Exécution en cours (feu vert utilisateur reçu le 30 nov. 2026)** — voir le *Suivi d'exécution* ci-dessous.  
+> **Statut** : ✅ **Lots 1 à 7 exécutés et en production (30 nov. 2026)** — voir le *Suivi d'exécution* ci-dessous.  
 > **Source** : Compte rendu QA complet (Partie 1 Bureau + Partie 2 Mobile) réalisé le **30 novembre 2026** sur https://circulaire-qc.vercel.app/.  
 > **Règle multi-IA** : Ne jamais supprimer d'item de ce plan ; cocher chaque point `[x]` au fur et à mesure de sa correction avec commit + tests unitaires + vérification navigateur (bureau & mobile).
 
@@ -53,7 +53,9 @@
 - [x] Tests : `src/lib/__tests__/v35-lot6.test.ts` (7 tests) — `npm test` 173/173, lint 0/0, build OK.
 
 ### Lot 7 — Validation E2E & Production
-- [ ] Rejeu E2E Bureau + Mobile + vérification en ligne.
+- [x] Rejeu E2E Chrome headless (Playwright) **Bureau 1440×920 + Mobile iPhone 13** sur le build de production local : Nutella 725g, Comparer « poulet » & « beurre », Planificateur Pack Classique & Halal, lecteur & grille Maxi, Aubaines, Favoris (+ accès mobile via « Plus »), Budget, Réglages — **47/47 vérifications OK, 0 exception JavaScript** (après correctifs ci-dessous).
+- [x] Constats corrigés pendant le rejeu (commit `235e4ce`) : (1) un profil neuf affichait « Synchronisé multi-appareils » car l'écho de sa propre sauvegarde était pris pour une modification distante → empreinte de contenu ; (2) « Subway » restait proposé dans le filtre de bannières du Comparateur → bannières non alimentaires retirées des filtres ; (3) **débordement horizontal mobile** (page 481 px sur un écran 390 px) causé par la barre d'outils de `FlyerGrid` → `flex-wrap`, 0 débordement vérifié sur les 8 onglets à 390 px.
+- [x] Vérification en ligne sur https://circulaire-qc.vercel.app/ (déploiement Vercel `READY` du commit `235e4ce`) — voir *Journal* de `PASSATION.md`.
 
 ---
 
