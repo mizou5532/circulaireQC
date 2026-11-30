@@ -4,11 +4,21 @@ import type { FlyerItem, UserProfileState } from "./types";
 
 let supabaseClient: SupabaseClient | null = null;
 
+function getSupabaseEnv() {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL || "";
+  const serviceKey =
+    process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY || "";
+  const anonKey =
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
+    process.env.SUPABASE_ANON_KEY ||
+    "";
+  return { url, serviceKey, anonKey };
+}
+
 export function isSupabaseConfigured(): boolean {
-  return Boolean(
-    process.env.NEXT_PUBLIC_SUPABASE_URL &&
-      (process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY)
-  );
+  const { url, serviceKey, anonKey } = getSupabaseEnv();
+  return Boolean(url && (serviceKey || anonKey));
 }
 
 export function getStorageBackend(): "supabase" | "sqlite" {
@@ -19,12 +29,71 @@ function getSupabase(): SupabaseClient | null {
   if (!isSupabaseConfigured()) return null;
   if (supabaseClient) return supabaseClient;
 
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL!;
-  const key = (process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY)!;
-  supabaseClient = createClient(url, key, {
+  const { url, serviceKey, anonKey } = getSupabaseEnv();
+  supabaseClient = createClient(url, serviceKey || anonKey, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
   return supabaseClient;
+}
+
+export async function checkStorageHealth(): Promise<{
+  backend: "supabase" | "sqlite";
+  hasUrl: boolean;
+  hasServiceKey: boolean;
+  hasAnonKey: boolean;
+  tablesReady: boolean;
+  diagnostic: string;
+}> {
+  const { url, serviceKey, anonKey } = getSupabaseEnv();
+  const sb = getSupabase();
+  if (!sb) {
+    return {
+      backend: "sqlite",
+      hasUrl: Boolean(url),
+      hasServiceKey: Boolean(serviceKey),
+      hasAnonKey: Boolean(anonKey),
+      tablesReady: true,
+      diagnostic: "Mode SQLite local actif (variables Supabase absentes).",
+    };
+  }
+
+  const [snapCheck, profCheck] = await Promise.all([
+    sb.from("price_snapshots").select("id", { head: true, count: "exact" }),
+    sb.from("user_profiles").select("sync_code", { head: true, count: "exact" }),
+  ]);
+
+  if (snapCheck.error || profCheck.error) {
+    const msg = snapCheck.error?.message || profCheck.error?.message || "Erreur inconnue";
+    return {
+      backend: "supabase",
+      hasUrl: Boolean(url),
+      hasServiceKey: Boolean(serviceKey),
+      hasAnonKey: Boolean(anonKey),
+      tablesReady: false,
+      diagnostic: `Tables Supabase non accessibles (${msg}). Exécute supabase/schema.sql dans Supabase SQL Editor et vérifie SUPABASE_SERVICE_ROLE_KEY.`,
+    };
+  }
+
+  if (!serviceKey) {
+    return {
+      backend: "supabase",
+      hasUrl: Boolean(url),
+      hasServiceKey: false,
+      hasAnonKey: Boolean(anonKey),
+      tablesReady: true,
+      diagnostic:
+        "Clé SUPABASE_SERVICE_ROLE_KEY manquante : avec RLS activé, les écritures (synchro liste & historique) seront bloquées tant que SUPABASE_SERVICE_ROLE_KEY n'est pas ajoutée sur Vercel.",
+    };
+  }
+
+  return {
+    backend: "supabase",
+    hasUrl: true,
+    hasServiceKey: true,
+    hasAnonKey: Boolean(anonKey),
+    tablesReady: true,
+    diagnostic: "Supabase PostgreSQL connecté et prêt en lecture/écriture.",
+  };
 }
 
 function getIsoWeekKey(dateStr?: string | null): string {
