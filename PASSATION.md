@@ -103,8 +103,8 @@ circulaireQC/
   - [x] **Intégration Supabase complète** : `@supabase/supabase-js`, `src/lib/storage.ts` dual-backend automatique, `supabase/schema.sql`, `.env.example`, badge statut `Supabase Cloud ✓` vs `SQLite local` dans `SyncModal`.
 
 ### 🚧 En cours
-- [x] Déploiement public Vercel en ligne : `https://circulaire-qc.vercel.app/` (toutes les routes `/api/*` répondent `200 OK` et détectent `backend: "supabase"`).
-- [ ] Finaliser l'écriture Supabase sur Vercel : vérifier via `GET /api/health` que `supabase/schema.sql` est bien exécuté dans Supabase SQL Editor et que `SUPABASE_SERVICE_ROLE_KEY` est définie sur Vercel.
+- [x] **Production Vercel + Supabase 100 % opérationnelle** : `https://circulaire-qc.vercel.app/` (`GET /api/health` → `tablesReady: true`, `hasServiceKey: true`, `2 054+` relevés réels enregistrés dans Supabase PostgreSQL, synchro cloud profil/liste vérifiée).
+- [ ] En attente des premiers retours d'utilisation réelle (ordinateur + téléphone en magasin) pour les ajustements V2.1 / V3.
 
 ### 📋 À faire (Backlog V3)
 - [ ] **Notifications Web Push réelles (VAPID)** sur téléphone pour les alertes de prix cible et les sorties en avant-première.
