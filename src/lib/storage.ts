@@ -58,19 +58,30 @@ export async function checkStorageHealth(): Promise<{
   }
 
   const [snapCheck, profCheck] = await Promise.all([
-    sb.from("price_snapshots").select("id", { head: true, count: "exact" }),
-    sb.from("user_profiles").select("sync_code", { head: true, count: "exact" }),
+    sb.from("price_snapshots").select("id").limit(1),
+    sb.from("user_profiles").select("sync_code").limit(1),
   ]);
 
   if (snapCheck.error || profCheck.error) {
-    const msg = snapCheck.error?.message || profCheck.error?.message || "Erreur inconnue";
+    const err = snapCheck.error || profCheck.error;
+    const status = snapCheck.error ? snapCheck.status : profCheck.status;
+    const statusText = snapCheck.error ? snapCheck.statusText : profCheck.statusText;
+    const detail = [
+      status ? `HTTP ${status}` : "",
+      statusText || "",
+      err?.code || "",
+      err?.message || "",
+      err?.details || "",
+    ]
+      .filter(Boolean)
+      .join(" | ");
     return {
       backend: "supabase",
       hasUrl: Boolean(url),
       hasServiceKey: Boolean(serviceKey),
       hasAnonKey: Boolean(anonKey),
       tablesReady: false,
-      diagnostic: `Tables Supabase non accessibles (${msg}). Exécute supabase/schema.sql dans Supabase SQL Editor et vérifie SUPABASE_SERVICE_ROLE_KEY.`,
+      diagnostic: `Erreur Supabase (${detail || "inconnue"}).`,
     };
   }
 
