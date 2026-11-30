@@ -19,6 +19,7 @@ import {
   computeWheelZoomFactor,
   normalizeWheelDelta,
   shouldCaptureWheelPan,
+  topAlignedPan,
 } from "@/lib/flyer-gestures";
 import { formatCAD } from "@/lib/pricing";
 import { getFoodEmoji } from "@/lib/search-taxonomy";
@@ -316,7 +317,10 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
     useEffect(() => {
       if (initialZoomRef.current <= 1.02) return;
       const raf = requestAnimationFrame(() => {
-        const topAligned = clampPan({ x: 0, y: Number.MAX_SAFE_INTEGER / 4 });
+        // V3.6.1 : alignement EXACT du haut de page (l'ancienne valeur « y énorme » bornée par
+        // clampPan décalait la page de 42 % vers le bas → page vide à l'écran).
+        const vpH = viewportRef.current?.getBoundingClientRect().height || baseFitH;
+        const topAligned = topAlignedPan(canvasDimsRef.current.displayH * zoomRef.current, vpH);
         panRef.current = topAligned;
         setPanState(topAligned);
         emitCamera(zoomRef.current, topAligned);

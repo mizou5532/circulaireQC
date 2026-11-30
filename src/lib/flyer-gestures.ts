@@ -96,6 +96,16 @@ export function clampPanOffset(
   };
 }
 
+/**
+ * V3.6.1 (retest 13) — Pan qui aligne le HAUT de la page en haut du cadre (zoom conservé au
+ * changement de page). Ne JAMAIS passer par `clampPanOffset({ y: énorme })` : sa marge de
+ * confort (42 % de la page) décalait la nouvelle page vers le bas → pages 2 et 3 « vides » à 125 %.
+ */
+export function topAlignedPan(displayH: number, viewportH: number): Point2D {
+  const overflowY = Math.max(0, (Math.max(0, displayH) - Math.max(0, viewportH)) / 2);
+  return { x: 0, y: Math.round(overflowY) };
+}
+
 export interface PinchGeometry {
   distance: number;
   midX: number;

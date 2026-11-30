@@ -1,11 +1,21 @@
-const CACHE_NAME = "circulaireqc-v1";
-const STATIC_ASSETS = ["/", "/manifest.json", "/icons/icon-192.png", "/icons/icon-512.png"];
+// V3.6.1 — Service worker « réseau d'abord » pour les pages.
+// Avant : stale-while-revalidate sur TOUTES les pages et tous les scripts, avec un cache « v1 »
+// jamais renommé → un navigateur ayant déjà visité le site recevait l'ANCIENNE application
+// (retest du 30 nov. 2026 : correctifs V3.5/V3.6 invisibles malgré un déploiement à jour).
+// Règles :
+//  - Pages HTML (navigations) : réseau d'abord, cache seulement hors ligne.
+//  - /_next/static/* : fichiers à empreinte (immuables) → cache d'abord, sans risque.
+//  - /api/* : réseau d'abord, cache seulement hors ligne (en magasin sans réseau).
+//  - Changer CACHE_VERSION à chaque changement de stratégie purge tous les anciens caches.
+const CACHE_VERSION = "circulaireqc-v3.6.1";
+const STATIC_ASSETS = ["/manifest.json", "/icons/icon-192.png", "/icons/icon-512.png"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches
-      .open(CACHE_NAME)
+      .open(CACHE_VERSION)
       .then((cache) => cache.addAll(STATIC_ASSETS))
+      .catch(() => {})
       .then(() => self.skipWaiting())
   );
 });
@@ -14,50 +24,48 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) =>
-        Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
-      )
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_VERSION).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
+
+function networkFirst(request) {
+  return fetch(request)
+    .then((response) => {
+      if (response.ok) {
+        const copy = response.clone();
+        caches.open(CACHE_VERSION).then((cache) => cache.put(request, copy));
+      }
+      return response;
+    })
+    .catch(() => caches.match(request).then((cached) => cached || Response.error()));
+}
 
 self.addEventListener("fetch", (event) => {
   const { request } = event;
   if (request.method !== "GET") return;
 
   const url = new URL(request.url);
+  if (url.origin !== self.location.origin) return;
 
-  // Network-first for API data with offline cache fallback (great in grocery store aisles)
-  if (url.pathname.startsWith("/api/")) {
+  // Fichiers Next.js à empreinte : immuables → cache d'abord.
+  if (url.pathname.startsWith("/_next/static/")) {
     event.respondWith(
-      fetch(request)
-        .then((response) => {
-          if (response.ok) {
-            const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
-          }
-          return response;
-        })
-        .catch(() => caches.match(request))
+      caches.match(request).then(
+        (cached) =>
+          cached ||
+          fetch(request).then((response) => {
+            if (response.ok) {
+              const copy = response.clone();
+              caches.open(CACHE_VERSION).then((cache) => cache.put(request, copy));
+            }
+            return response;
+          })
+      )
     );
     return;
   }
 
-  // Stale-while-revalidate for same-origin static assets & pages
-  if (url.origin === self.location.origin) {
-    event.respondWith(
-      caches.match(request).then((cached) => {
-        const networkFetch = fetch(request)
-          .then((response) => {
-            if (response.ok) {
-              const copy = response.clone();
-              caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
-            }
-            return response;
-          })
-          .catch(() => cached);
-        return cached || networkFetch;
-      })
-    );
-  }
+  // Pages, API et tout le reste : réseau d'abord (jamais une ancienne version si le réseau répond).
+  event.respondWith(networkFirst(request));
 });
