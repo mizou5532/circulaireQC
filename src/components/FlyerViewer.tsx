@@ -45,6 +45,17 @@ export function FlyerViewer({
   onAddToList,
 }: FlyerViewerProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+  const panStateRef = useRef<{
+    active: boolean;
+    moved: boolean;
+    startX: number;
+    startY: number;
+    scrollLeft: number;
+    scrollTop: number;
+  }>({ active: false, moved: false, startX: 0, startY: 0, scrollLeft: 0, scrollTop: 0 });
+  const [isPanning, setIsPanning] = useState(false);
+
   const fetchKey = `${flyer.id}:${postalCode}`;
   const [fetchState, setFetchState] = useState<{
     key: string;
@@ -325,7 +336,7 @@ export function FlyerViewer({
           </div>
 
           {viewMode === "visual" && (
-            <div className="hidden md:flex items-center gap-1 rounded-xl border border-[#E5DFD3] bg-[#F7F5F0] px-1.5 py-0.5">
+            <div className="flex items-center gap-1 rounded-xl border border-[#E5DFD3] bg-[#F7F5F0] px-1.5 py-0.5">
               <button
                 onClick={() => setZoom((z) => Math.max(0.6, Math.round((z - 0.25) * 100) / 100))}
                 className="rounded-lg p-1 text-[#535C57] hover:bg-white hover:text-[#181C1A] cursor-pointer"
@@ -333,7 +344,7 @@ export function FlyerViewer({
               >
                 <ZoomOut className="h-4 w-4" />
               </button>
-              <span className="min-w-[3rem] text-center font-mono text-xs font-bold text-[#181C1A]">
+              <span className="min-w-[2.75rem] text-center font-mono text-xs font-bold text-[#181C1A]">
                 {Math.round(zoom * 100)}%
               </span>
               <button
@@ -439,7 +450,58 @@ export function FlyerViewer({
           )}
 
           {/* Interactive tiled flyer canvas */}
-          <div className="flex-1 overflow-auto bg-[#252A27] p-3 sm:p-6 flex justify-center items-start">
+          <div
+            ref={viewportRef}
+            onWheel={(e) => {
+              if (e.ctrlKey || e.metaKey) {
+                e.preventDefault();
+                setZoom((z) =>
+                  Math.max(
+                    0.6,
+                    Math.min(2.2, Math.round((z + (e.deltaY < 0 ? 0.15 : -0.15)) * 100) / 100)
+                  )
+                );
+              }
+            }}
+            onMouseDown={(e) => {
+              const vp = viewportRef.current;
+              if (!vp || e.button !== 0) return;
+              panStateRef.current = {
+                active: true,
+                moved: false,
+                startX: e.clientX,
+                startY: e.clientY,
+                scrollLeft: vp.scrollLeft,
+                scrollTop: vp.scrollTop,
+              };
+            }}
+            onMouseMove={(e) => {
+              const vp = viewportRef.current;
+              const p = panStateRef.current;
+              if (!vp || !p.active) return;
+              const dx = e.clientX - p.startX;
+              const dy = e.clientY - p.startY;
+              if (Math.abs(dx) > 5 || Math.abs(dy) > 5) {
+                if (!p.moved) {
+                  p.moved = true;
+                  setIsPanning(true);
+                }
+                vp.scrollLeft = p.scrollLeft - dx;
+                vp.scrollTop = p.scrollTop - dy;
+              }
+            }}
+            onMouseUp={() => {
+              panStateRef.current.active = false;
+              setIsPanning(false);
+            }}
+            onMouseLeave={() => {
+              panStateRef.current.active = false;
+              setIsPanning(false);
+            }}
+            className={`flex-1 overflow-auto bg-[#252A27] p-3 sm:p-6 flex justify-center items-start ${
+              isPanning ? "cursor-grabbing select-none" : "cursor-grab"
+            }`}
+          >
             <div
               className="relative bg-white shadow-2xl rounded-md overflow-hidden shrink-0"
               style={{
@@ -497,7 +559,13 @@ export function FlyerViewer({
                         tabIndex={0}
                         onMouseEnter={() => setHoveredItemId(it.id)}
                         onMouseLeave={() => setHoveredItemId(null)}
-                        onClick={() => onSelectItem(it)}
+                        onClick={() => {
+                          if (panStateRef.current.moved) {
+                            panStateRef.current.moved = false;
+                            return;
+                          }
+                          onSelectItem(it);
+                        }}
                         onKeyDown={(e) => {
                           if (e.key === "Enter" || e.key === " ") {
                             e.preventDefault();

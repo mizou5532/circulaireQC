@@ -79,6 +79,16 @@ export function ProductModal({
     key: string;
     data: ProductAnalyticsResponse | null;
   }>({ key: "", data: null });
+  const [detailState, setDetailState] = useState<{
+    id: number;
+    description: string | null;
+    disclaimerText: string | null;
+    brand: string | null;
+    dollarsOff: number | null;
+    percentOff: number | null;
+    originalPrice: number | null;
+    unitInfo: FlyerItem["unitInfo"];
+  } | null>(null);
   const [targetPriceInput, setTargetPriceInput] = useState<string>(
     item?.price ? (item.price * 0.9).toFixed(2) : ""
   );
@@ -87,6 +97,39 @@ export function ProductModal({
   const requestKey = item ? `${item.id}:${postalCode}:${range}` : "";
   const analytics = analyticsState.key === requestKey ? analyticsState.data : null;
   const loading = Boolean(item && analyticsState.key !== requestKey);
+  const enriched = item && detailState?.id === item.id ? detailState : null;
+
+  useEffect(() => {
+    if (!item || !item.id) return;
+    let cancelled = false;
+    fetch(`/api/item/${item.id}?postalCode=${encodeURIComponent(postalCode)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then(
+        (
+          res: {
+            item?: {
+              id: number;
+              description: string | null;
+              disclaimerText: string | null;
+              brand: string | null;
+              dollarsOff: number | null;
+              percentOff: number | null;
+              originalPrice: number | null;
+              unitInfo: FlyerItem["unitInfo"];
+            };
+          } | null
+        ) => {
+          if (!cancelled && res?.item) {
+            setDetailState(res.item);
+          }
+        }
+      )
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [item, postalCode]);
 
   useEffect(() => {
     if (!item) return;
@@ -201,16 +244,20 @@ export function ProductModal({
                   <span className="rounded-md bg-[#EFEAE0] px-2 py-0.5 text-xs font-medium text-[#535C57]">
                     {item.aisle}
                   </span>
-                  {item.discountPercent && item.discountPercent >= 10 && (
-                    <span className="rounded-md bg-[#FCECE7] px-2 py-0.5 text-xs font-bold text-[#D94E28]">
-                      -{item.discountPercent} %
-                    </span>
-                  )}
-                  {item.unitInfo?.displayBadge && (
+                  {(enriched?.percentOff ?? item.discountPercent) &&
+                    (enriched?.percentOff ?? item.discountPercent ?? 0) >= 10 && (
+                      <span className="rounded-md bg-[#FCECE7] px-2 py-0.5 text-xs font-bold text-[#D94E28]">
+                        -{enriched?.percentOff ?? item.discountPercent} %
+                        {enriched?.dollarsOff ? ` (-${formatCAD(enriched.dollarsOff)})` : ""}
+                      </span>
+                    )}
+                  {(enriched?.unitInfo ?? item.unitInfo)?.displayBadge && (
                     <span className="inline-flex items-center gap-1 rounded-md bg-[#E6F2EE] px-2 py-0.5 text-xs font-mono font-semibold text-[#114B3C]">
                       <Scale className="h-3 w-3" />
-                      {item.unitInfo.displayBadge}
-                      {item.unitInfo.secondaryBadge ? ` · ${item.unitInfo.secondaryBadge}` : ""}
+                      {(enriched?.unitInfo ?? item.unitInfo)?.displayBadge}
+                      {(enriched?.unitInfo ?? item.unitInfo)?.secondaryBadge
+                        ? ` · ${(enriched?.unitInfo ?? item.unitInfo)?.secondaryBadge}`
+                        : ""}
                     </span>
                   )}
                 </div>
@@ -218,9 +265,21 @@ export function ProductModal({
                 <h2 className="text-lg sm:text-xl font-extrabold text-[#181C1A] leading-snug">
                   {item.name}
                 </h2>
-                {(item.description || item.saleStory) && (
+                {(enriched?.description ||
+                  item.description ||
+                  item.saleStory ||
+                  enriched?.disclaimerText) && (
                   <p className="mt-1 text-sm text-[#535C57]">
-                    {[item.description, item.saleStory].filter(Boolean).join(" · ")}
+                    {[
+                      enriched?.brand && !item.name.toLowerCase().includes(enriched.brand.toLowerCase())
+                        ? enriched.brand
+                        : null,
+                      enriched?.description || item.description,
+                      item.saleStory,
+                      enriched?.disclaimerText,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
                   </p>
                 )}
               </div>
@@ -230,11 +289,13 @@ export function ProductModal({
                   <span className="text-3xl font-extrabold font-mono text-[#D94E28] tabular-nums">
                     {item.priceDisplay}
                   </span>
-                  {item.originalPrice && item.price && item.originalPrice > item.price && (
-                    <span className="text-sm font-mono text-[#7F8782] line-through tabular-nums">
-                      {formatCAD(item.originalPrice)}
-                    </span>
-                  )}
+                  {(enriched?.originalPrice ?? item.originalPrice) &&
+                    item.price &&
+                    (enriched?.originalPrice ?? item.originalPrice ?? 0) > item.price && (
+                      <span className="text-sm font-mono text-[#7F8782] line-through tabular-nums">
+                        {formatCAD(enriched?.originalPrice ?? item.originalPrice)}
+                      </span>
+                    )}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">

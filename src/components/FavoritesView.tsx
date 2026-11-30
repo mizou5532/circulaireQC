@@ -23,6 +23,8 @@ interface FavoritesViewProps {
   onRemoveFavoriteMerchant: (merchantId: number) => void;
   onAddFavoriteProduct: (query: string, targetPrice: number | null) => void;
   onRemoveFavoriteProduct: (id: string) => void;
+  onAddStarterStores: () => void;
+  onAddStarterProducts: () => void;
   onSelectItem: (item: FlyerItem) => void;
   onAddToList: (item: FlyerItem) => void;
 }
@@ -36,6 +38,8 @@ export function FavoritesView({
   onRemoveFavoriteMerchant,
   onAddFavoriteProduct,
   onRemoveFavoriteProduct,
+  onAddStarterStores,
+  onAddStarterProducts,
   onSelectItem,
   onAddToList,
 }: FavoritesViewProps) {
@@ -105,9 +109,19 @@ export function FavoritesView({
         </div>
 
         {favoriteMerchants.length === 0 ? (
-          <div className="rounded-xl bg-[#FAF8F4] border border-[#EFEAE0] p-6 text-center text-xs text-[#535C57]">
-            Aucun magasin favori pour l&apos;instant. Clique sur le cœur d&apos;un circulaire (Maxi,
-            IGA, Metro, Super C…) dans l&apos;onglet <strong>Circulaires</strong>.
+          <div className="rounded-xl bg-[#FAF8F4] border border-[#EFEAE0] p-6 text-center space-y-3">
+            <p className="text-xs text-[#535C57]">
+              Aucun magasin favori pour l&apos;instant. Épingle tes bannières en 1 clic ou clique
+              sur le cœur d&apos;un circulaire.
+            </p>
+            <button
+              type="button"
+              onClick={onAddStarterStores}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#114B3C] px-4 py-2 text-xs font-bold text-white hover:bg-[#0C392D] cursor-pointer"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              Épingler les grandes épiceries QC (Maxi, Super C, IGA, Metro, Provigo, Walmart)
+            </button>
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -242,9 +256,19 @@ export function FavoritesView({
         </form>
 
         {favoriteProducts.length === 0 ? (
-          <div className="rounded-xl bg-[#FAF8F4] border border-[#EFEAE0] p-6 text-center text-xs text-[#535C57]">
-            Ajoute un produit ci-dessus (par exemple <strong>Beurre</strong> sous{" "}
-            <strong>4,99 $</strong>) pour voir instantanément les meilleures aubaines cette semaine.
+          <div className="rounded-xl bg-[#FAF8F4] border border-[#EFEAE0] p-6 text-center space-y-3">
+            <p className="text-xs text-[#535C57]">
+              Ajoute un produit ci-dessus ou démarre avec notre panier d&apos;essentiels québécois
+              pour voir immédiatement quels prix cibles sont atteints cette semaine.
+            </p>
+            <button
+              type="button"
+              onClick={onAddStarterProducts}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#D94E28] px-4 py-2 text-xs font-bold text-white hover:bg-[#BD3E1B] cursor-pointer"
+            >
+              <Flame className="h-3.5 w-3.5" />
+              Suivre les essentiels QC (Beurre, Poulet, Fromage, Œufs, Café, Fraises)
+            </button>
           </div>
         ) : (
           <div className="space-y-3">

@@ -1,0 +1,121 @@
+import { NextRequest, NextResponse } from "next/server";
+import {
+  countSnapshotsForPostalCode,
+  getDatabaseSummaryStats,
+  getTopWeeklyDeals,
+  recordPriceSnapshots,
+} from "@/lib/db";
+import { fetchFlyerDetail, fetchFlyersByPostalCode, sanitizePostalCode } from "@/lib/flipp";
+import { formatCAD } from "@/lib/pricing";
+import type { FlyerItem, GroceryAisle } from "@/lib/types";
+
+export const dynamic = "force-dynamic";
+
+const inflightSeedByPostal = new Map<string, Promise<void>>();
+
+async function ensurePostalCodeSeeded(postalCode: string): Promise<void> {
+  if (countSnapshotsForPostalCode(postalCode) >= 120) return;
+
+  const existing = inflightSeedByPostal.get(postalCode);
+  if (existing) {
+    await existing;
+    return;
+  }
+
+  const job = (async () => {
+    try {
+      const { flyers } = await fetchFlyersByPostalCode(postalCode);
+      // Pick distinct major Quebec grocery banners (Maxi, Super C, IGA, Metro, Provigo, Walmart, Adonis...)
+      const seenMerchants = new Set<string>();
+      const targets = flyers.filter((f) => {
+        if (!f.isMajorQuebecGrocery) return false;
+        const mKey = f.merchant.toLowerCase();
+        if (seenMerchants.has(mKey)) return false;
+        seenMerchants.add(mKey);
+        return true;
+      }).slice(0, 6);
+
+      const results = await Promise.allSettled(
+        targets.map((f) => fetchFlyerDetail(f.id, postalCode))
+      );
+      for (const r of results) {
+        if (r.status === "fulfilled") {
+          recordPriceSnapshots(r.value.items, postalCode);
+        }
+      }
+    } finally {
+      inflightSeedByPostal.delete(postalCode);
+    }
+  })();
+
+  inflightSeedByPostal.set(postalCode, job);
+  await job;
+}
+
+export async function GET(request: NextRequest) {
+  try {
+    const sp = request.nextUrl.searchParams;
+    const postalCode = sanitizePostalCode(sp.get("postalCode"));
+    const aisle = sp.get("aisle") || "Tous";
+    const limit = Math.min(Math.max(Number(sp.get("limit") ?? 24), 1), 60);
+
+    await ensurePostalCodeSeeded(postalCode);
+
+    const rows = getTopWeeklyDeals({ postalCode, aisle, limit });
+    const deals: FlyerItem[] = rows.map((r) => {
+      const discountPercent =
+        r.original_price && r.original_price > r.price
+          ? Math.round(((r.original_price - r.price) / r.original_price) * 100)
+          : null;
+
+      return {
+        id: r.flyer_item_id,
+        flyerId: r.flyer_id,
+        merchant: r.merchant_name,
+        merchantId: r.merchant_id ?? undefined,
+        merchantLogo: null,
+        name: r.product_name,
+        brand: r.brand,
+        description: null,
+        saleStory: r.sale_story,
+        price: r.price,
+        originalPrice: r.original_price,
+        priceDisplay: formatCAD(r.price),
+        prePriceText: null,
+        postPriceText: null,
+        cutoutImageUrl: r.cutout_image_url,
+        validFrom: r.valid_from,
+        validTo: r.valid_to,
+        left: 0,
+        right: 0,
+        top: 0,
+        bottom: 0,
+        aisle: (r.aisle as GroceryAisle) || "Autres",
+        normalizedKey: r.normalized_key,
+        unitInfo: r.unit_badge
+          ? {
+              quantity: 100,
+              rawUnit: "g",
+              per100g: r.per_100g,
+              perLb: r.per_lb,
+              per100ml: r.per_100ml,
+              perUnit: null,
+              displayBadge: r.unit_badge,
+              secondaryBadge:
+                r.per_lb && !r.unit_badge.includes("/lb") ? `${formatCAD(r.per_lb)}/lb` : null,
+            }
+          : null,
+        discountPercent,
+      };
+    });
+
+    const dbStats = getDatabaseSummaryStats();
+    return NextResponse.json({ postalCode, aisle, deals, dbStats });
+  } catch (error) {
+    console.error("[API /deals]", error);
+    return NextResponse.json(
+      { error: "Impossible de charger les meilleures aubaines de la semaine." },
+      { status: 500 }
+    );
+  }
+}

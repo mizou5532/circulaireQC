@@ -215,6 +215,93 @@ export function getDatabaseSummaryStats(): {
   };
 }
 
+export interface SnapshotDealRow {
+  flyer_id: number;
+  flyer_item_id: number;
+  merchant_id: number | null;
+  merchant_name: string;
+  product_name: string;
+  normalized_key: string;
+  brand: string | null;
+  aisle: string | null;
+  price: number;
+  original_price: number | null;
+  per_100g: number | null;
+  per_lb: number | null;
+  per_100ml: number | null;
+  unit_badge: string | null;
+  sale_story: string | null;
+  cutout_image_url: string | null;
+  valid_from: string | null;
+  valid_to: string | null;
+}
+
+export function getTopWeeklyDeals(params: {
+  postalCode: string;
+  aisle?: string;
+  limit?: number;
+}): SnapshotDealRow[] {
+  const db = getDb();
+  const cleanPostal = params.postalCode.toUpperCase().replace(/\s+/g, "");
+  const limit = Math.min(Math.max(params.limit ?? 36, 1), 100);
+  const nowIso = new Date().toISOString();
+
+  const whereAisle = params.aisle && params.aisle !== "Tous" ? "AND aisle = ?" : "";
+  const sql = `
+    SELECT
+      flyer_id, flyer_item_id, merchant_id, merchant_name,
+      product_name, normalized_key, brand, aisle,
+      price, original_price, per_100g, per_lb, per_100ml, unit_badge,
+      sale_story, cutout_image_url, valid_from, valid_to
+    FROM price_snapshots
+    WHERE postal_code = ?
+      AND price >= 0.99 AND price <= 25
+      AND cutout_image_url IS NOT NULL
+      AND (valid_to IS NULL OR valid_to >= ?)
+      ${whereAisle}
+    ORDER BY
+      CASE WHEN original_price IS NOT NULL AND original_price > price
+           THEN ((original_price - price) / original_price)
+           ELSE 0 END DESC,
+      CASE WHEN unit_badge IS NOT NULL THEN 1 ELSE 0 END DESC,
+      CASE WHEN aisle IN ('Viandes & poissons', 'Fruits & légumes', 'Produits laitiers & œufs') THEN 1 ELSE 0 END DESC,
+      price ASC
+    LIMIT 300
+  `;
+
+  const rawRows = (
+    whereAisle
+      ? db.prepare(sql).all(cleanPostal, nowIso, params.aisle!)
+      : db.prepare(sql).all(cleanPostal, nowIso)
+  ) as unknown as SnapshotDealRow[];
+
+  // Diversify across products & stores (max 1 per normalized_key, max 4 per merchant)
+  const seenKeys = new Set<string>();
+  const storeCounts = new Map<string, number>();
+  const diversified: SnapshotDealRow[] = [];
+
+  for (const row of rawRows) {
+    if (seenKeys.has(row.normalized_key)) continue;
+    const sc = storeCounts.get(row.merchant_name) ?? 0;
+    if (sc >= 4 && rawRows.length > limit * 2) continue;
+    seenKeys.add(row.normalized_key);
+    storeCounts.set(row.merchant_name, sc + 1);
+    diversified.push(row);
+    if (diversified.length >= limit) break;
+  }
+
+  return diversified;
+}
+
+export function countSnapshotsForPostalCode(postalCode: string): number {
+  const db = getDb();
+  const cleanPostal = postalCode.toUpperCase().replace(/\s+/g, "");
+  const row = db
+    .prepare(`SELECT COUNT(*) as c FROM price_snapshots WHERE postal_code = ?`)
+    .get(cleanPostal) as { c?: number } | undefined;
+  return Number(row?.c ?? 0);
+}
+
 export function generateSyncCode(): string {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   const part = (len: number) =>

@@ -28,6 +28,7 @@ import { PriceMatchSheet, type PriceMatchProofData } from "./PriceMatchSheet";
 import { ProductModal } from "./ProductModal";
 import { ShoppingListView } from "./ShoppingListView";
 import { SyncModal } from "./SyncModal";
+import { TopDealsStrip } from "./TopDealsStrip";
 
 type NavTab = "circulaires" | "comparer" | "liste" | "favoris";
 
@@ -83,7 +84,7 @@ export function AppShell() {
     }, 2400);
   }, []);
 
-  // Hydrate profile from localStorage + pull latest cloud state if syncCode exists
+  // Hydrate profile from localStorage or ?sync= QR link + pull latest cloud state
   useEffect(() => {
     let cancelled = false;
 
@@ -105,21 +106,51 @@ export function AppShell() {
         // ignore corrupted storage
       }
 
+      // Check if opened via QR code / phone sync URL: /?sync=QC-XXXX-XXXX
+      const urlSyncCode =
+        typeof window !== "undefined"
+          ? new URLSearchParams(window.location.search).get("sync")?.trim().toUpperCase()
+          : null;
+
+      if (urlSyncCode) {
+        try {
+          const r = await fetch(`/api/profile?code=${encodeURIComponent(urlSyncCode)}`);
+          if (r.ok) {
+            const data = (await r.json()) as { exists?: boolean; profile?: UserProfileState };
+            if (data?.exists && data.profile) {
+              initial = data.profile;
+              localStorage.setItem(STORAGE_KEY, JSON.stringify(data.profile));
+              showToast(`Liste synchronisée (${urlSyncCode}) !`);
+            }
+          }
+        } catch {
+          // ignore offline
+        }
+        // Clean query param from URL bar
+        try {
+          const cleanUrl = new URL(window.location.href);
+          cleanUrl.searchParams.delete("sync");
+          window.history.replaceState({}, "", cleanUrl.toString());
+        } catch {
+          // ignore history errors
+        }
+      }
+
       if (cancelled) return;
       setProfile(initial);
       setHydrated(true);
 
-      // Mobile in-store ergonomics: jump straight to shopping list on phone when items exist
+      // Mobile in-store ergonomics: jump straight to shopping list on phone when items exist or synced via QR
       if (
         typeof window !== "undefined" &&
         window.innerWidth < 768 &&
-        initial.shoppingList.length > 0
+        (initial.shoppingList.length > 0 || Boolean(urlSyncCode))
       ) {
         setActiveTab("liste");
       }
 
       // Background cloud refresh if profile exists on server
-      if (initial.syncCode) {
+      if (initial.syncCode && !urlSyncCode) {
         try {
           const r = await fetch(`/api/profile?code=${encodeURIComponent(initial.syncCode)}`);
           if (!r.ok || cancelled) return;
@@ -140,7 +171,7 @@ export function AppShell() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [showToast]);
 
   // Persist locally & debounce cloud sync to SQLite whenever profile changes
   useEffect(() => {
@@ -506,19 +537,28 @@ export function AppShell() {
                   onAddToList={(it) => handleAddToList(it)}
                 />
               ) : (
-                <FlyerGrid
-                  flyers={flyers}
-                  loading={flyersLoading}
-                  postalCode={profile.postalCode}
-                  favoriteMerchants={profile.favoriteMerchants}
-                  onOpenFlyer={(f) => setSelectedFlyer(f)}
-                  onToggleFavoriteMerchant={handleToggleFavoriteMerchant}
-                  onRefresh={() => loadFlyers(profile.postalCode, true)}
-                  onQuickSearch={(q) => {
-                    setCompareQuery(q);
-                    setActiveTab("comparer");
-                  }}
-                />
+                <div className="space-y-5">
+                  <FlyerGrid
+                    flyers={flyers}
+                    loading={flyersLoading}
+                    postalCode={profile.postalCode}
+                    favoriteMerchants={profile.favoriteMerchants}
+                    onOpenFlyer={(f) => setSelectedFlyer(f)}
+                    onToggleFavoriteMerchant={handleToggleFavoriteMerchant}
+                    onRefresh={() => loadFlyers(profile.postalCode, true)}
+                    onQuickSearch={(q) => {
+                      setCompareQuery(q);
+                      setActiveTab("comparer");
+                    }}
+                  />
+                  <TopDealsStrip
+                    postalCode={profile.postalCode}
+                    isInList={isInList}
+                    onSelectItem={(it) => setSelectedItem(it)}
+                    onAddToList={(it) => handleAddToList(it)}
+                    onStatsUpdated={setDbStats}
+                  />
+                </div>
               ))}
 
             {activeTab === "comparer" && (
@@ -656,6 +696,53 @@ export function AppShell() {
                     favoriteProducts: prev.favoriteProducts.filter((p) => p.id !== id),
                   }))
                 }
+                onAddStarterStores={() => {
+                  const targets = ["maxi", "super c", "iga", "metro", "provigo", "walmart"];
+                  const seen = new Set<number>();
+                  const found = flyers
+                    .filter((f) => {
+                      const low = f.merchant.toLowerCase();
+                      if (!targets.some((t) => low.includes(t))) return false;
+                      if (seen.has(f.merchantId)) return false;
+                      seen.add(f.merchantId);
+                      return true;
+                    })
+                    .map((f) => ({
+                      merchantId: f.merchantId,
+                      merchantName: f.merchant,
+                      merchantLogo: f.merchantLogo,
+                    }));
+                  if (found.length) {
+                    updateProfile((prev) => ({
+                      ...prev,
+                      favoriteMerchants: found,
+                    }));
+                    showToast(`${found.length} grandes bannières QC épinglées !`);
+                  }
+                }}
+                onAddStarterProducts={() => {
+                  const starters: Array<{ query: string; label: string; target: number }> = [
+                    { query: "beurre", label: "Beurre 454 g", target: 4.99 },
+                    { query: "poitrine de poulet", label: "Poitrine de poulet", target: 4.99 },
+                    { query: "fromage cheddar", label: "Fromage cheddar", target: 4.99 },
+                    { query: "oeufs", label: "Œufs (12 un.)", target: 3.49 },
+                    { query: "cafe", label: "Café moulu / grains", target: 11.99 },
+                    { query: "fraises", label: "Fraises fraîches", target: 2.99 },
+                  ];
+                  const now = new Date().toISOString();
+                  updateProfile((prev) => ({
+                    ...prev,
+                    favoriteProducts: starters.map((s, idx) => ({
+                      id: `starter-${Date.now()}-${idx}`,
+                      query: s.query,
+                      label: s.label,
+                      targetPrice: s.target,
+                      preferredUnit: "item",
+                      createdAt: now,
+                    })),
+                  }));
+                  showToast("6 essentiels QC ajoutés aux alertes !");
+                }}
                 onSelectItem={(it) => setSelectedItem(it)}
                 onAddToList={(it) => handleAddToList(it)}
               />

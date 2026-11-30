@@ -1,13 +1,16 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import QRCode from "qrcode";
 import {
   Check,
   Cloud,
   Copy,
   Database,
+  Link2,
   Loader2,
   MapPin,
+  QrCode,
   RefreshCw,
   ShieldCheck,
   Smartphone,
@@ -61,12 +64,38 @@ export function SyncModal({
   const [postalInput, setPostalInput] = useState(postalCode);
   const [linkInput, setLinkInput] = useState("");
   const [copied, setCopied] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [linkStatus, setLinkStatus] = useState<string | null>(null);
   const [linking, setLinking] = useState(false);
   const [syncingFlyers, setSyncingFlyers] = useState(false);
   const [syncFeedback, setSyncFeedback] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (!open || !syncCode || typeof window === "undefined") return;
+    let cancelled = false;
+    const syncUrl = `${window.location.origin}/?sync=${encodeURIComponent(syncCode)}`;
+    QRCode.toDataURL(syncUrl, {
+      width: 180,
+      margin: 1,
+      color: { dark: "#114B3C", light: "#FFFFFF" },
+    })
+      .then((url) => {
+        if (!cancelled) setQrDataUrl(url);
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [open, syncCode]);
+
   if (!open) return null;
+
+  const syncUrl =
+    typeof window !== "undefined"
+      ? `${window.location.origin}/?sync=${encodeURIComponent(syncCode)}`
+      : `/?sync=${encodeURIComponent(syncCode)}`;
 
   return (
     <div
@@ -93,39 +122,76 @@ export function SyncModal({
         </div>
 
         <div className="p-5 space-y-4">
-          {/* Desktop <-> Phone Cloud Sync */}
+          {/* Desktop <-> Phone Cloud Sync + QR Code */}
           <div className="qc-card p-4 space-y-3">
             <div className="flex items-center gap-2 font-extrabold text-sm text-[#181C1A]">
               <Smartphone className="h-4 w-4 text-[#114B3C]" />
               Synchroniser ton ordinateur et ton téléphone
             </div>
             <p className="text-xs text-[#535C57] leading-relaxed">
-              Prépare ta liste d&apos;achats sur ordinateur, puis entre ce code sur ton téléphone
-              pour retrouver instantanément ta liste, tes favoris et tes preuves Imbattable au
-              magasin.
+              Prépare ta liste d&apos;achats sur ordinateur, puis <strong>scanne le code QR</strong>{" "}
+              avec ton téléphone (ou entre le code) pour ouvrir ta liste directement en mode{" "}
+              <strong>En magasin</strong>.
             </p>
 
-            <div className="flex items-center justify-between gap-2 rounded-xl bg-[#F3FAF7] border border-[#B6DDD0] px-3.5 py-2.5">
-              <div>
-                <div className="text-[10px] font-bold uppercase tracking-wider text-[#114B3C]">
-                  Ton code de synchro actif
+            <div className="flex flex-col sm:flex-row items-center gap-4 rounded-xl bg-[#F3FAF7] border border-[#B6DDD0] p-3.5">
+              {qrDataUrl ? (
+                <div className="shrink-0 rounded-xl bg-white p-2 border border-[#D4EAE2] shadow-xs">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={qrDataUrl}
+                    alt={`QR code de synchro ${syncCode}`}
+                    className="h-28 w-28"
+                  />
                 </div>
-                <div className="font-mono text-lg font-extrabold text-[#114B3C] tracking-wider">
-                  {syncCode}
+              ) : (
+                <div className="h-28 w-28 shrink-0 rounded-xl bg-white border border-[#D4EAE2] flex items-center justify-center">
+                  <QrCode className="h-8 w-8 text-[#114B3C]/40" />
+                </div>
+              )}
+
+              <div className="flex-1 min-w-0 text-center sm:text-left space-y-2 w-full">
+                <div>
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-[#114B3C]">
+                    Ton code de synchro actif
+                  </div>
+                  <div className="font-mono text-xl font-extrabold text-[#114B3C] tracking-wider">
+                    {syncCode}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap justify-center sm:justify-start gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(syncCode);
+                      setCopied(true);
+                      setTimeout(() => setCopied(false), 1800);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#114B3C] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#0C392D] cursor-pointer"
+                  >
+                    {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                    {copied ? "Code copié !" : "Copier le code"}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(syncUrl);
+                      setCopiedLink(true);
+                      setTimeout(() => setCopiedLink(false), 1800);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#114B3C]/30 bg-white px-3 py-1.5 text-xs font-bold text-[#114B3C] hover:bg-[#E6F2EE] cursor-pointer"
+                  >
+                    {copiedLink ? (
+                      <Check className="h-3.5 w-3.5" />
+                    ) : (
+                      <Link2 className="h-3.5 w-3.5" />
+                    )}
+                    {copiedLink ? "Lien copié !" : "Lien téléphone"}
+                  </button>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  navigator.clipboard?.writeText(syncCode);
-                  setCopied(true);
-                  setTimeout(() => setCopied(false), 1800);
-                }}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#114B3C] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#0C392D] cursor-pointer"
-              >
-                {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                {copied ? "Copié !" : "Copier"}
-              </button>
             </div>
 
             <form

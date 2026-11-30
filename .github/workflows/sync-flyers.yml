@@ -1,0 +1,24 @@
+name: Sync Quebec Flyers History
+
+on:
+  schedule:
+    # Quebec grocery flyers publish in preview Tue evening / Wed morning and start Thu morning (UTC = EST+5)
+    - cron: "0 1 * * 3"  # Mardi 20h HNE (mercredi 01h UTC)
+    - cron: "0 13 * * 3" # Mercredi 08h HNE (13h UTC)
+    - cron: "0 13 * * 4" # Jeudi 08h HNE (13h UTC)
+  workflow_dispatch:
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    if: ${{ vars.CIRCULAIREQC_URL != '' }}
+    steps:
+      - name: Trigger CirculaireQC flyer ingestion for major Quebec regions
+        run: |
+          for POSTAL in H2X1Y4 G1R4P5 J1H1R4 G7H5A9; do
+            echo "Syncing flyers for $POSTAL..."
+            curl -fsS -X POST "${{ vars.CIRCULAIREQC_URL }}/api/sync-flyers" \
+              -H "Content-Type: application/json" \
+              -d "{\"postalCode\":\"$POSTAL\",\"limit\":12}"
+            echo ""
+          done

@@ -71,6 +71,7 @@ async function fetchJson<T>(url: string): Promise<T> {
       "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) CirculaireQC/1.0",
       Accept: "application/json",
     },
+    signal: AbortSignal.timeout(10000),
     next: { revalidate: 900 },
   });
   if (!res.ok) {
@@ -426,3 +427,103 @@ export async function searchFlyerItems(
   setCached(cacheKey, items, 10 * 60 * 1000);
   return items;
 }
+
+export interface EnrichedItemDetail {
+  id: number;
+  name: string;
+  brand: string | null;
+  description: string | null;
+  disclaimerText: string | null;
+  saleStory: string | null;
+  dollarsOff: number | null;
+  percentOff: number | null;
+  price: number | null;
+  originalPrice: number | null;
+  cutoutImageUrl: string | null;
+  validFrom: string | null;
+  validTo: string | null;
+  unitInfo: ReturnType<typeof parseNormalizedUnit>;
+}
+
+interface RawItemDetailWrapper {
+  item?: {
+    id?: number;
+    name?: string;
+    brand?: string | null;
+    description?: string | null;
+    disclaimer_text?: string | null;
+    sale_story?: string | null;
+    dollars_off?: number | null;
+    percent_off?: number | null;
+    price?: string | number | null;
+    current_price?: string | number | null;
+    original_price?: string | number | null;
+    pre_price_text?: string | null;
+    post_price_text?: string | null;
+    cutout_image_url?: string | null;
+    valid_from?: string | null;
+    valid_to?: string | null;
+  };
+}
+
+export async function fetchItemDetail(
+  itemId: number,
+  postalCodeRaw?: string | null
+): Promise<EnrichedItemDetail | null> {
+  const postalCode = sanitizePostalCode(postalCodeRaw);
+  const cacheKey = `item_detail:${postalCode}:${itemId}`;
+  const cached = getCached<EnrichedItemDetail | null>(cacheKey);
+  if (cached !== null) return cached;
+
+  const raw = await fetchJson<RawItemDetailWrapper>(
+    `${FLIPP_BASE}/items/${itemId}?locale=fr-ca&postal_code=${encodeURIComponent(postalCode)}`
+  );
+  const it = raw.item;
+  if (!it || !it.name) return null;
+
+  const price = parseNumericPrice(
+    it.current_price ?? it.price,
+    it.pre_price_text,
+    it.sale_story
+  );
+  const dollarsOff =
+    typeof it.dollars_off === "number" && it.dollars_off > 0
+      ? Math.round(it.dollars_off * 100) / 100
+      : null;
+  const parsedOriginal = parseNumericPrice(it.original_price);
+  const originalPrice =
+    parsedOriginal ??
+    (price !== null && dollarsOff !== null ? Math.round((price + dollarsOff) * 100) / 100 : null);
+
+  const unitInfo = parseNormalizedUnit(
+    price,
+    it.name,
+    it.description,
+    it.post_price_text,
+    it.sale_story
+  );
+
+  const enriched: EnrichedItemDetail = {
+    id: it.id ?? itemId,
+    name: it.name.trim(),
+    brand: it.brand ?? null,
+    description: it.description ?? null,
+    disclaimerText: it.disclaimer_text ?? null,
+    saleStory: it.sale_story ?? null,
+    dollarsOff,
+    percentOff:
+      typeof it.percent_off === "number" && it.percent_off > 0
+        ? Math.round(it.percent_off)
+        : null,
+    price,
+    originalPrice,
+    cutoutImageUrl: normalizeHttpsUrl(it.cutout_image_url),
+    validFrom: it.valid_from ?? null,
+    validTo: it.valid_to ?? null,
+    unitInfo,
+  };
+
+  setCached(cacheKey, enriched, 30 * 60 * 1000);
+  return enriched;
+}
+
