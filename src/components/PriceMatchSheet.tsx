@@ -49,7 +49,7 @@ export function PriceMatchSheet({ proof, targetStore, onClose }: PriceMatchSheet
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[70] flex flex-col bg-white text-[#181C1A]"
+      className="qc-keep-light fixed inset-0 z-[70] flex flex-col bg-white text-[#181C1A]"
       role="dialog"
       aria-modal="true"
       aria-label="Preuve circulaire Imbattable"

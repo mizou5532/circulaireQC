@@ -71,15 +71,16 @@ circulaireQC/
     │   ├── seasonality-qc.ts          # Calendrier saisonnier 12 mois QC + produits du mois (#8)
     │   ├── barcode-svg.ts             # Générateur pur TS Code 128C/128B & EAN-13 SVG haute netteté (#9)
     │   ├── shopping-helpers.ts        # Calculateur Couponing net (#10) + ordre personnalisé des rayons & parcours (#11)
+    │   ├── appearance.ts              # Thèmes (6 surfaces jour/nuit/OLED/auto), 7 palettes couleurs, dispositions & préférences
     │   ├── costco.ts                  # Intégration live Costco Québec
-    │   ├── db.ts                      # Implémentation locale node:sqlite (Vercel-safe /tmp, extras_json V3)
+    │   ├── db.ts                      # Implémentation locale node:sqlite (Vercel-safe /tmp, extras_json V3/V3.1)
     │   ├── storage.ts                 # Façade asynchrone dual-backend (Supabase PostgreSQL -> fallback SQLite)
     │   ├── flipp.ts                   # Client Flipp/Wishabi + enrichissement V2/V3
     │   ├── analytics.ts               # Moteur Indice Vraie Aubaine précis (similarité marque+tokens + clôture ONS)
-    │   └── __tests__/                 # 43 tests unitaires automatisés (`npm test` via tsx --test)
+    │   └── __tests__/                 # 49 tests unitaires automatisés (`npm test` via tsx --test)
     └── components/
-        ├── AppShell.tsx               # Navigation Desktop/Mobile, multi-listes, split-screen, portefeuille fidélité, polling 6s
-        ├── FlyerGrid.tsx              # Accueil Logos HD + Sélecteur multi-circulaires + bouton Comparer 2 circulaires
+        ├── AppShell.tsx               # Navigation Desktop/Mobile, icône ⚙️ Réglages, multi-listes, split-screen, thèmes live
+        ├── FlyerGrid.tsx              # Accueil Logos HD (cartes vitrine / grille dense / liste éditoriale) + multi-circulaires
         ├── RecordsStrip.tsx           # Raretés & Records de la semaine (Plus bas historiques + Rabais rares ≥35 %, Halal/Favoris)
         ├── TopDealsStrip.tsx          # Vedettes auto-collectées + filtre Halal + cache client
         ├── FlyerPageCanvas.tsx        # Moteur Ultra-HD TMS natif réutilisable + Encerclage rapide + halos 8/10+ / Halal / recherche
@@ -91,23 +92,23 @@ circulaireQC/
         ├── PriceChart.tsx             # Graphique SVG interactif (lissé classique & escalier Keepa + ligne prix régulier)
         ├── ShoppingListView.tsx       # Multi-listes + bouton Cartes (#9) + Couponing net (#10) + Ordre personnalisé des rayons (#11)
         ├── LoyaltyWalletModal.tsx     # Portefeuille fidélité QC (Code128/EAN13/QR plein écran lumineux + scan caméra, createPortal)
-        ├── PriceMatchSheet.tsx        # Preuve plein écran caisse (Maxi/Walmart)
+        ├── PriceMatchSheet.tsx        # Preuve plein écran caisse (Maxi/Walmart) protégée `.qc-keep-light`
         ├── BarcodeScannerModal.tsx    # Scanner caméra BarcodeDetector + saisie UPC + preuves caisse
         ├── BudgetView.tsx             # Suivi budget hebdo, cumul économies (circulaires + coupons), historique barres
         ├── FavoritesView.tsx          # Magasins favoris + produits suivis + packs démarrage QC + cache client
-        └── SyncModal.tsx              # QR Code téléphone, choix style stats (Essentiel/Courbe/Expert), statut Supabase
+        └── SettingsModal.tsx          # Centre de Réglages complet (5 onglets : Thème/Couleurs, Disposition, Épicerie/Lecteur, Synchro/Région, Données/Backup)
 ```
 
 ---
 
 ## 3. État d'avancement
 
-### ✅ Fait (V1 + V1.5 + V2 + V2.1–V2.4 + V3 Complète `#1` à `#11`)
+### ✅ Fait (V1 + V1.5 + V2 + V2.1–V2.4 + V3 Complète `#1` à `#11` + V3.1 Centre de Réglages & Thèmes)
 - [x] **V1** : Circulaires QC en direct, visionneuse plein écran tuilée, comparateur `$/100g` & `$/lb`, historique & Indice Vraie Aubaine, liste d'achats desktop/mobile, mode Imbattable plein écran, favoris/alertes, PWA hors-ligne.
 - [x] **V1.5** : Vedettes auto-collectées (`/api/deals`), enrichissement détail Flipp (`/api/item/[id]`), drag-pan + zoom, Code QR synchro (`/?sync=`), packs de démarrage QC, workflow Cron GitHub Actions.
 - [x] **V2 (fonctionnalités 1, 2, 3, 4, 5, 7, 8, 9, 10-Halal + Supabase)** : Planificateur panier, Cette semaine vs Semaine prochaine, Simulateur 1/2 arrêts/Imbattable, Fidélité QC, Réduflation, Scanner UPC caméra, Budget, Liste familiale temps réel 6s, Halal/QC/Bio, Supabase PostgreSQL en production (`https://circulaire-qc.vercel.app/`).
 - [x] **V2.1–V2.4** : Accueil Logos HD vectoriels (15 grandes enseignes QC), correctif TMS bottom-up Ultra-HD sans flou, grandes images Comparer, cache client 0 ms, multi-listes illimitées, stats anti-aberrations ONS + fiche Produit-First + 3 styles d'analyse, Costco Québec live, filtres magasins personnalisés.
-- [x] **V3 Complète (`#1` à `#11`) — 100 % implémentée & validée par 43 tests unitaires + tests d'intégration API** :
+- [x] **V3 Complète (`#1` à `#11`) — 100 % implémentée & validée par 49 tests unitaires + tests d'intégration API** :
   - [x] **#1 — Mode « Encerclage rapide »** dans `FlyerViewer.tsx` + `FlyerPageCanvas.tsx` (1 clic = encercle et ajoute/retire de la liste sans ouvrir la fiche ; bouton `📊 Fiche` au survol ; micro-vibration mobile ; compteur flottant).
   - [x] **#2 — Filtre « Vraies aubaines 8/10+ » & « 🌙 Halal » sur le circulaire visuel** + tri de la vue *Grille & Prix* par note `/10` (`estimateQuickDealScore10` dans `pricing.ts`).
   - [x] **#3 — Recherche instantanée DANS le circulaire ouvert** avec saut de page, surbrillance pulsante ambre/or, centrage caméra et raccourci `/` (`FlyerViewer.tsx` + `FlyerPageCanvas.tsx`).
@@ -119,6 +120,11 @@ circulaireQC/
   - [x] **#9 — Portefeuille de cartes de fidélité** (`src/lib/barcode-svg.ts` Code 128C/128B & EAN-13 SVG pur TS + QR via `qrcode`, `LoyaltyWalletModal.tsx` avec affichage plein écran blanc pur à la caisse + scan caméra `BarcodeDetector` + `createPortal`, persisté dans `extras_json` SQLite + Supabase).
   - [x] **#10 — Cumul de rabais (« Calculateur Couponing »)** (`src/lib/shopping-helpers.ts` + tiroir inline `+ Coupon` dans `ShoppingListView.tsx` : coupon papier/Websaver, Checkout 51/Caddle/Eclipsa, bonus points perso → prix net réel ≥ 0,00 $ et économies cumulées dans `BudgetView.tsx`).
   - [x] **#11 — Ordre personnalisé des rayons selon TON magasin** (`src/lib/shopping-helpers.ts` + éditeur tactile `↑`/`↓` + glisser-déposer Desktop + 3 modèles de parcours + profils par bannière dans `ShoppingListView.tsx`, persisté dans `extras_json` SQLite + Supabase).
+- [x] **V3.1 — Centre de Réglages (`⚙️`), Thèmes, Couleurs & Dispositions** :
+  - Icône compacte `⚙️` dans l'en-tête (`AppShell.tsx`) ouvrant `SettingsModal.tsx` (`createPortal`, 5 onglets : *Thème & Couleurs*, *Disposition*, *Épicerie & Lecteur*, *Synchro & Région*, *Données & Backup*).
+  - **6 ambiances de surface** (*Papier chaud*, *Blanc pur*, *Parchemin*, *Mode Nuit*, *Noir OLED*, *Auto Système*) + **7 palettes de couleurs d'accentuation** (*Forêt & Érable*, *Saint-Laurent*, *Érable d'automne*, *Bleuet Boréal*, *Prune & Miel*, *Sauge & Olive*, *Charbon Chic*) avec contraste WCAG dédié `--brand-solid` vs `--brand-ink` en mode sombre et script anti-flash dans `layout.tsx`.
+  - **Dispositions** : vue circulaires *Cartes vitrine* / *Grille dense* / *Liste éditoriale* (`FlyerGrid.tsx`), largeur Desktop (`1240px` / `1600px` / `100%`), position du panneau liste (`Gauche` / `Droite` / `Masqué`), densité, style des coins (`Net` / `Doux` / `Arrondi+`), taille du texte, réduction d'animations, visibilité des bandes *Records* & *Vedettes*, onglet de démarrage et réglages par défaut du lecteur circulaire (`FlyerViewer.tsx`).
+  - **Export / Import JSON** complet du profil + persistance cloud `appearance` dans `extras_json` (SQLite + Supabase + `/api/profile`).
 
 ### 📋 Backlog ultérieur (V4)
 - [ ] Notifications Web Push VAPID, Supabase Realtime WebSockets, Supabase Auth optionnel, recettes/garde-manger.
@@ -130,13 +136,14 @@ circulaireQC/
 2. **React 19 ESLint (`react-hooks/set-state-in-effect`)** : Ne jamais appeler `setState` de façon synchrone dans un `useEffect`. Pour les lectures cache client, lire `getClientCache()` pendant le rendu et incrémenter un compteur `tick` uniquement dans le `.then()` asynchrone.
 3. **Flipp `/flipp/items/{id}`** : Le champ prix s'appelle `current_price` (et non `price`), et le lien direct marchand s'appelle `ttm_url`.
 4. **Tuiles Wishabi (`FlyerPageCanvas.tsx` / `FlyerViewer.tsx`)** : Le système de coordonnées est **OpenLayers TMS bottom-up** (`tileY = (flyer.height / res) - (r + 1) * 256 - pageTopPx`). **Ne jamais imbriquer deux CSS `scale()` sous `willChange: "transform"`** : le navigateur rasterise sinon un bitmap basse résolution et rend le zoom flou. Toujours calculer `displayW`/`displayH` directement aux pixels réels avec `res = 1.0` et utiliser uniquement `translate3d()` pour le pan.
-5. **Modaux en mode plein écran** : Le Top Layer Fullscreen du navigateur masque tout élément hors de `document.fullscreenElement`. Toujours utiliser `createPortal(..., document.fullscreenElement ?? document.body)` dans `ProductModal`, `PriceMatchSheet` et `LoyaltyWalletModal`.
+5. **Modaux en mode plein écran** : Le Top Layer Fullscreen du navigateur masque tout élément hors de `document.fullscreenElement`. Toujours utiliser `createPortal(..., document.fullscreenElement ?? document.body)` dans `ProductModal`, `PriceMatchSheet`, `LoyaltyWalletModal` et `SettingsModal`.
 6. **URLs HTTP Wishabi** : Toujours normaliser via `normalizeHttpsUrl()`.
 7. **Supabase `42501 permission denied for table`** : Nécessite les `GRANT ALL ON TABLE ... TO service_role` + `GRANT USAGE, SELECT ON ALL SEQUENCES ... TO service_role` (inclus dans `supabase/schema.sql`).
 8. **Faux positifs d'historique de prix** : Ne jamais faire de `ILIKE '%mot%'` sur un seul mot générique (`poulet`). Exiger 2+ tokens + scoring de marque + clôture ONS (`0.48×`–`2.15×`), et calculer `min/median/max` uniquement sur les correspondances exactes.
 9. **Logos de bannières flous Flipp** : Flipp renvoie des icônes PNG/JPG compressées (~80 px) pour Walmart, Pharmaprix, Maxi, Adonis, etc. Toujours passer par `resolveHighResBannerLogo(merchantName, fallbackUrl)` (`src/lib/search-taxonomy.ts`) et stocker les logos vectoriels HD dans `public/icons/logos/`.
 10. **Costco Québec** : Absent de Flipp au Québec — alimenté en direct via `src/lib/costco.ts` (IDs circulaires `>= 990000000`, IDs articles `880000000..989999999`, logo `/icons/costco-logo.svg`).
 11. **Accords féminins/pluriels en français dans les regex** : Utiliser `desossee?s?`, `poitrines?`, `hachee?s?` avec `\b` pour ne pas rater « Poitrine de poulet désossée » (corrigé et verrouillé par `pricing.test.ts`).
+12. **Surfaces claires protégées en mode Sombre / OLED** : Les écrans caisse (`PriceMatchSheet`, code-barres plein écran `LoyaltyWalletModal`, QR code `SettingsModal`) et les vitrines de logos bannières (`FlyerGrid`) portent la classe `.qc-keep-light` afin de rester sur fond blanc net même en mode Nuit / OLED.
 
 ---
 
@@ -167,8 +174,14 @@ circulaireQC/
 - **Lot 1 (`48bcb83`)** : `#1` Encerclage rapide, `#2` Filtre Aubaines 8/10+ & Halal + tri `/10`, `#3` Recherche instantanée dans le circulaire (`/`), `#4` Comparaison côte à côte 2 circulaires (`FlyerPageCanvas.tsx` + `SplitFlyerView.tsx`) + script `npm test`.
 - **Lot 2 (`43e5b8a`)** : `#5` Détecteur de pièges QC (`detectFlyerTraps`) + `#6` Section Raretés & Records (`/api/records` + `RecordsStrip.tsx`).
 - **Lot 3 (`dd84725`)** : `#7` Conseiller Stockage & Congélation (`storage-guide.ts`) + `#8` Calendrier saisonnier QC 12 mois (`seasonality-qc.ts`).
-- **Lot 4** : `#9` Portefeuille de cartes de fidélité QC (`barcode-svg.ts` + `LoyaltyWalletModal.tsx` avec Code 128C/128B, EAN-13, QR & scan caméra, `createPortal`), `#10` Calculateur Couponing net (`shopping-helpers.ts` + tiroir inline `ShoppingListView.tsx` + répercussion `BudgetView.tsx`), `#11` Ordre personnalisé des rayons tactile `↑`/`↓` + glisser-déposer + modèles de parcours (`ShoppingListView.tsx`), persistance cloud complète via `extras_json` (`db.ts`, `storage.ts`, `/api/profile`).
-- **Validation** : `npm test` (43/43 pass), `npm run lint` (0 erreur, 0 avertissement), `npm run build` (OK), tests d'intégration API en direct (`/api/health`, `/api/profile` PUT+GET, `/api/flyers`, `/api/records` + `halal=1`, `/api/search`, `/api/analytics`).
+- **Lot 4 (`13d4f45`)** : `#9` Portefeuille de cartes de fidélité QC (`barcode-svg.ts` + `LoyaltyWalletModal.tsx`), `#10` Calculateur Couponing net (`shopping-helpers.ts` + `ShoppingListView.tsx` + `BudgetView.tsx`), `#11` Ordre personnalisé des rayons, vérifié en production sur Vercel + Supabase.
+
+### 2026-11-29 — Antigravity (Session 9 — V3.1 Centre de Réglages `⚙️`, Thèmes, Couleurs & Dispositions)
+- **Nouveau module `src/lib/appearance.ts` + `src/components/SettingsModal.tsx`** : icône compacte `⚙️` dans le header ouvrant un centre de réglages 5 onglets (*Thème & Couleurs*, *Disposition*, *Épicerie & Lecteur*, *Synchro & Région*, *Données & Backup*), remplaçant `SyncModal.tsx`.
+- **Thématisation globale (`src/app/globals.css` + `src/app/layout.tsx`)** : 6 surfaces (*Papier chaud*, *Blanc pur*, *Parchemin*, *Mode Nuit*, *Noir OLED*, *Auto*), 7 palettes de couleurs d'accentuation, coins (`sharp`/`rounded`/`pill`), taille de texte (`sm`/`md`/`lg`), réduction d'animations, script anti-flash au démarrage, protection `.qc-keep-light` sur codes-barres caisse, preuves Imbattable et vitrines logos.
+- **Dispositions live (`AppShell.tsx`, `FlyerGrid.tsx`, `FlyerViewer.tsx`)** : vues circulaires *Cartes vitrine* / *Grille dense* / *Liste éditoriale*, largeur Desktop (`1240px`/`1600px`/`100%`), position panneau liste (`gauche`/`droite`/`masqué`), densité, visibilité *Records*/*Vedettes*, onglet de démarrage, défauts visionneuse, export/import JSON et persistance cloud `appearance` (`db.ts`, `storage.ts`, `/api/profile`).
+- **Validation** : `npm test` (49/49 pass avec `appearance.test.ts`), `npm run lint` (0 erreur, 0 avertissement), `npm run build` (OK).
+
 
 
 

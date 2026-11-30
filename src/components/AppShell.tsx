@@ -12,9 +12,18 @@ import {
   PiggyBank,
   Scale,
   ScanBarcode,
+  Settings,
   ShoppingBasket,
   Sparkles,
 } from "lucide-react";
+import {
+  APPEARANCE_STORAGE_KEY,
+  DEFAULT_APPEARANCE,
+  applyAppearanceToDocument,
+  getContainerMaxWidthClass,
+  normalizeAppearance,
+  type UserAppearanceSettings,
+} from "@/lib/appearance";
 import { getClientCache, setClientCache } from "@/lib/client-cache";
 import { classifyAisle, formatCAD } from "@/lib/pricing";
 import { computeListMetrics } from "@/lib/shopping-helpers";
@@ -41,9 +50,9 @@ import { PlannerView } from "./PlannerView";
 import { PriceMatchSheet, type PriceMatchProofData } from "./PriceMatchSheet";
 import { ProductModal } from "./ProductModal";
 import { RecordsStrip } from "./RecordsStrip";
+import { SettingsModal, type SettingsSectionId } from "./SettingsModal";
 import { ShoppingListView, type ItemCouponPatch } from "./ShoppingListView";
 import { SplitFlyerView } from "./SplitFlyerView";
-import { SyncModal } from "./SyncModal";
 import { TopDealsStrip } from "./TopDealsStrip";
 
 type NavTab = "circulaires" | "comparer" | "planificateur" | "liste" | "favoris" | "budget";
@@ -82,6 +91,7 @@ function defaultProfile(): UserProfileState {
     weeklyBudgetTarget: 150,
     familySyncEnabled: true,
     analyticsViewStyle: "courbe",
+    appearance: { ...DEFAULT_APPEARANCE },
     customStoreFilters: [],
     favoriteMerchants: [],
     favoriteProducts: [],
@@ -124,6 +134,7 @@ function mergeProfileDefaults(raw: Partial<UserProfileState>): UserProfileState 
     weeklyBudgetTarget: Number(raw.weeklyBudgetTarget ?? base.weeklyBudgetTarget),
     familySyncEnabled: raw.familySyncEnabled ?? true,
     analyticsViewStyle: raw.analyticsViewStyle ?? "courbe",
+    appearance: normalizeAppearance(raw.appearance),
     customStoreFilters: raw.customStoreFilters ?? [],
     favoriteMerchants: raw.favoriteMerchants ?? [],
     favoriteProducts: raw.favoriteProducts ?? [],
@@ -164,16 +175,49 @@ export function AppShell() {
   const [selectedItem, setSelectedItem] = useState<FlyerItem | null>(null);
   const [priceMatchProof, setPriceMatchProof] = useState<PriceMatchProofData | null>(null);
   const [compareQuery, setCompareQuery] = useState<string>("");
-  const [syncModalOpen, setSyncModalOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsSection, setSettingsSection] = useState<SettingsSectionId>("theme");
   const [scannerOpen, setScannerOpen] = useState(false);
   const [walletOpen, setWalletOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const profileUpdatedAtRef = useRef<string>(profile.updatedAt);
 
+  const appearance = useMemo<UserAppearanceSettings>(
+    () => normalizeAppearance(profile.appearance),
+    [profile.appearance]
+  );
+
+  const openSettings = useCallback((section: SettingsSectionId = "theme") => {
+    setSettingsSection(section);
+    setSettingsOpen(true);
+  }, []);
+
   useEffect(() => {
     profileUpdatedAtRef.current = profile.updatedAt;
   }, [profile.updatedAt]);
+
+  // Apply live appearance settings (surface, accent palette, radius, density, font scale)
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const mq = window.matchMedia?.("(prefers-color-scheme: dark)");
+    const apply = () => applyAppearanceToDocument(appearance, Boolean(mq?.matches));
+    apply();
+
+    if (hydrated) {
+      try {
+        localStorage.setItem(APPEARANCE_STORAGE_KEY, JSON.stringify(appearance));
+      } catch {
+        // ignore quota errors
+      }
+    }
+
+    if (appearance.surface === "auto" && mq) {
+      const listener = () => apply();
+      mq.addEventListener?.("change", listener);
+      return () => mq.removeEventListener?.("change", listener);
+    }
+  }, [appearance, hydrated]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -243,8 +287,13 @@ export function AppShell() {
       }
 
       if (cancelled) return;
+      const initialAppearance = normalizeAppearance(initial.appearance);
       setProfile(initial);
       setHydrated(true);
+
+      if (initialAppearance.sidebarPosition === "hidden") {
+        setShowDesktopDrawer(false);
+      }
 
       if (
         typeof window !== "undefined" &&
@@ -252,6 +301,8 @@ export function AppShell() {
         (initial.shoppingList.length > 0 || Boolean(urlSyncCode))
       ) {
         setActiveTab("liste");
+      } else if (initialAppearance.defaultStartTab !== "circulaires") {
+        setActiveTab(initialAppearance.defaultStartTab);
       }
 
       if (initial.syncCode && !urlSyncCode) {
@@ -848,11 +899,27 @@ export function AppShell() {
       ]),
   };
 
+  const containerMaxWidth = getContainerMaxWidthClass(appearance.containerWidth);
+  const densityGapClass =
+    appearance.density === "compact"
+      ? "gap-3.5"
+      : appearance.density === "comfortable"
+        ? "gap-6"
+        : "gap-5";
+  const densityStackClass =
+    appearance.density === "compact"
+      ? "space-y-3.5"
+      : appearance.density === "comfortable"
+        ? "space-y-6"
+        : "space-y-5";
+
   return (
     <div className="min-h-screen flex flex-col pb-20 md:pb-6">
       {/* Top Navigation Header */}
       <header className="sticky top-0 z-30 border-b border-[#E5DFD3] bg-white/95 backdrop-blur-sm">
-        <div className="mx-auto max-w-[1600px] px-3 sm:px-5 h-15 flex items-center justify-between gap-2.5">
+        <div
+          className={`mx-auto ${containerMaxWidth} px-3 sm:px-5 h-15 flex items-center justify-between gap-2.5`}
+        >
           {/* Brand Logo */}
           <button
             type="button"
@@ -925,7 +992,7 @@ export function AppShell() {
             })}
           </nav>
 
-          {/* Right Controls: Loyalty Wallet + Barcode Scanner + Postal Code / Sync + Desktop Drawer Toggle */}
+          {/* Right Controls: Loyalty Wallet + Barcode Scanner + Postal Code / Sync + Desktop Drawer Toggle + Settings Icon */}
           <div className="flex items-center gap-1.5 sm:gap-2">
             <button
               type="button"
@@ -953,7 +1020,8 @@ export function AppShell() {
             </button>
 
             <button
-              onClick={() => setSyncModalOpen(true)}
+              type="button"
+              onClick={() => openSettings("sync")}
               className="inline-flex items-center gap-1.5 rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] px-2.5 sm:px-3 py-1.5 text-xs font-bold text-[#181C1A] hover:border-[#114B3C] transition cursor-pointer"
               title="Code postal, synchro QR téléphone, famille temps réel et Supabase"
             >
@@ -973,6 +1041,7 @@ export function AppShell() {
               activeTab === "comparer" ||
               activeTab === "planificateur") && (
               <button
+                type="button"
                 onClick={() => setShowDesktopDrawer((v) => !v)}
                 className="hidden xl:inline-flex items-center gap-1.5 rounded-xl border border-[#E5DFD3] bg-white px-3 py-1.5 text-xs font-bold text-[#114B3C] hover:bg-[#F3FAF7] cursor-pointer"
                 title="Afficher/masquer le panneau Mes Listes"
@@ -991,13 +1060,30 @@ export function AppShell() {
                 </span>
               </button>
             )}
+
+            {/* Compact Settings Icon Button */}
+            <button
+              type="button"
+              onClick={() => openSettings("theme")}
+              className="inline-flex h-8.5 w-8.5 items-center justify-center rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] text-[#535C57] hover:border-[#114B3C] hover:text-[#114B3C] hover:bg-[#E6F2EE] transition cursor-pointer shrink-0"
+              aria-label="Ouvrir les réglages"
+              title="Réglages : thème, couleurs, disposition et préférences"
+            >
+              <Settings className="h-4 w-4" />
+            </button>
           </div>
         </div>
       </header>
 
       {/* Main Content + Desktop Persistent Shopping List Sidebar */}
-      <main className="mx-auto w-full max-w-[1600px] flex-1 px-3 sm:px-5 pt-4 sm:pt-5">
-        <div className="flex items-start gap-5">
+      <main
+        className={`mx-auto w-full ${containerMaxWidth} flex-1 px-3 sm:px-5 pt-4 sm:pt-5`}
+      >
+        <div
+          className={`flex items-start ${densityGapClass} ${
+            appearance.sidebarPosition === "left" ? "xl:flex-row-reverse" : ""
+          }`}
+        >
           <div className="flex-1 min-w-0">
             {activeTab === "circulaires" &&
               (splitViewActive ? (
@@ -1021,6 +1107,10 @@ export function AppShell() {
                     (m) => m.merchantId === selectedFlyer.merchantId
                   )}
                   isInList={isInList}
+                  defaultViewMode={appearance.defaultFlyerView}
+                  defaultQuickCircle={appearance.defaultQuickCircle}
+                  defaultShowHotspots={appearance.defaultShowHotspots}
+                  defaultFullscreenBackdrop={appearance.defaultFullscreenBackdrop}
                   onToggleFavoriteMerchant={handleToggleFavoriteMerchant}
                   onClose={() => setSelectedFlyer(null)}
                   onSelectItem={(it) => setSelectedItem(it)}
@@ -1040,12 +1130,14 @@ export function AppShell() {
                   }}
                 />
               ) : (
-                <div className="space-y-5">
+                <div className={densityStackClass}>
                   <FlyerGrid
                     flyers={flyers}
                     loading={flyersLoading}
                     postalCode={profile.postalCode}
                     favoriteMerchants={profile.favoriteMerchants}
+                    gridStyle={appearance.flyerGridStyle}
+                    density={appearance.density}
                     onOpenFlyer={(f) => setSelectedFlyer(f)}
                     onToggleFavoriteMerchant={handleToggleFavoriteMerchant}
                     onRefresh={() => loadFlyers(profile.postalCode, true)}
@@ -1058,22 +1150,26 @@ export function AppShell() {
                       setSplitViewActive(true);
                     }}
                   />
-                  <RecordsStrip
-                    postalCode={profile.postalCode}
-                    defaultHalal={profile.halalPreference}
-                    favoriteMerchants={profile.favoriteMerchants}
-                    isInList={isInList}
-                    onSelectItem={(it) => setSelectedItem(it)}
-                    onAddToList={(it) => handleAddToList(it)}
-                  />
-                  <TopDealsStrip
-                    postalCode={profile.postalCode}
-                    defaultHalal={profile.halalPreference}
-                    isInList={isInList}
-                    onSelectItem={(it) => setSelectedItem(it)}
-                    onAddToList={(it) => handleAddToList(it)}
-                    onStatsUpdated={setDbStats}
-                  />
+                  {appearance.showRecordsStrip && (
+                    <RecordsStrip
+                      postalCode={profile.postalCode}
+                      defaultHalal={profile.halalPreference}
+                      favoriteMerchants={profile.favoriteMerchants}
+                      isInList={isInList}
+                      onSelectItem={(it) => setSelectedItem(it)}
+                      onAddToList={(it) => handleAddToList(it)}
+                    />
+                  )}
+                  {appearance.showTopDealsStrip && (
+                    <TopDealsStrip
+                      postalCode={profile.postalCode}
+                      defaultHalal={profile.halalPreference}
+                      isInList={isInList}
+                      onSelectItem={(it) => setSelectedItem(it)}
+                      onAddToList={(it) => handleAddToList(it)}
+                      onStatsUpdated={setDbStats}
+                    />
+                  )}
                 </div>
               ))}
 
@@ -1414,22 +1510,60 @@ export function AppShell() {
         }}
       />
 
-      {/* Sync & Settings Modal */}
-      <SyncModal
-        open={syncModalOpen}
-        syncCode={profile.syncCode}
-        postalCode={profile.postalCode}
-        priceMatchStore={profile.priceMatchStore}
-        analyticsViewStyle={profile.analyticsViewStyle ?? "courbe"}
+      {/* Comprehensive Settings & Personalization Modal */}
+      <SettingsModal
+        key={settingsOpen ? `open-${settingsSection}` : "closed"}
+        open={settingsOpen}
+        initialSection={settingsSection}
+        profile={profile}
+        appearance={appearance}
         dbStats={dbStats}
-        familySyncEnabled={profile.familySyncEnabled}
+        onClose={() => setSettingsOpen(false)}
+        onUpdateAppearance={(patch) => {
+          updateProfile((prev) => ({
+            ...prev,
+            appearance: normalizeAppearance({
+              ...normalizeAppearance(prev.appearance),
+              ...patch,
+            }),
+          }));
+          if (patch.sidebarPosition === "hidden") {
+            setShowDesktopDrawer(false);
+          } else if (patch.sidebarPosition === "left" || patch.sidebarPosition === "right") {
+            setShowDesktopDrawer(true);
+          }
+        }}
+        onResetAppearance={() => {
+          updateProfile((prev) => ({
+            ...prev,
+            appearance: { ...DEFAULT_APPEARANCE },
+          }));
+          setShowDesktopDrawer(true);
+          showToast("Apparence réinitialisée par défaut !");
+        }}
         onToggleFamilySync={() =>
           updateProfile((prev) => ({
             ...prev,
             familySyncEnabled: !prev.familySyncEnabled,
           }))
         }
-        onClose={() => setSyncModalOpen(false)}
+        onToggleHalalPreference={() =>
+          updateProfile((prev) => ({
+            ...prev,
+            halalPreference: !prev.halalPreference,
+          }))
+        }
+        onToggleLoyaltyCard={(card: LoyaltyProgram) =>
+          updateProfile((prev) => ({
+            ...prev,
+            loyaltyCards: prev.loyaltyCards.includes(card)
+              ? prev.loyaltyCards.filter((c) => c !== card)
+              : [...prev.loyaltyCards, card],
+          }))
+        }
+        onChangeBudgetTarget={(target) => {
+          updateProfile((prev) => ({ ...prev, weeklyBudgetTarget: target }));
+        }}
         onChangePostalCode={(code) => {
           const clean = code.toUpperCase().replace(/[^A-Z0-9]/g, "");
           if (/^[A-Z]\d[A-Z]\d[A-Z]\d$/.test(clean)) {
@@ -1448,7 +1582,11 @@ export function AppShell() {
           updateProfile((prev) => ({ ...prev, analyticsViewStyle: style }));
           showToast(
             `Style des statistiques : ${
-              style === "essentiel" ? "Essentiel (/10)" : style === "expert" ? "Expert Keepa" : "Courbe classique"
+              style === "essentiel"
+                ? "Essentiel (/10)"
+                : style === "expert"
+                  ? "Expert Keepa"
+                  : "Courbe classique"
             }`
           );
         }}
@@ -1496,6 +1634,27 @@ export function AppShell() {
           } catch {
             return { ok: false, message: "Erreur lors de la collecte des circulaires." };
           }
+        }}
+        onImportProfileJson={(raw) => {
+          if (!raw || typeof raw !== "object") {
+            return { ok: false, message: "Format de sauvegarde invalide." };
+          }
+          const merged = mergeProfileDefaults({
+            ...raw,
+            syncCode: profile.syncCode,
+            updatedAt: new Date().toISOString(),
+          });
+          setProfile(merged);
+          try {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+          } catch {
+            // ignore quota errors
+          }
+          showToast("Sauvegarde restaurée avec succès !");
+          return {
+            ok: true,
+            message: `Restauré : ${(merged.shoppingLists ?? []).length} liste(s), ${(merged.loyaltyWallet ?? []).length} carte(s), thème appliqué.`,
+          };
         }}
       />
 

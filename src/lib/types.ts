@@ -322,6 +322,7 @@ export interface UserProfileState {
   weeklyBudgetTarget: number;
   familySyncEnabled: boolean;
   analyticsViewStyle?: AnalyticsViewStyle;
+  appearance?: import("./appearance").UserAppearanceSettings;
   customStoreFilters?: CustomStoreFilter[];
   favoriteMerchants: FavoriteMerchant[];
   favoriteProducts: FavoriteProduct[];

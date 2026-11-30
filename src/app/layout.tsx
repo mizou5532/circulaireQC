@@ -38,12 +38,37 @@ export const viewport: Viewport = {
   maximumScale: 5,
 };
 
+const APPEARANCE_BOOTSTRAP_SCRIPT = `
+(function(){
+  try {
+    var raw = localStorage.getItem("circulaireqc_appearance_v1");
+    if (!raw) return;
+    var a = JSON.parse(raw);
+    var root = document.documentElement;
+    var surface = a.surface || "warm";
+    var prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+    var effective = surface === "auto" ? (prefersDark ? "dark" : "warm") : surface;
+    root.dataset.surface = effective;
+    root.dataset.colorMode = (effective === "dark" || effective === "oled") ? "dark" : "light";
+    if (a.accent) root.dataset.accent = a.accent;
+    if (a.density) root.dataset.density = a.density;
+    if (a.cornerStyle) root.dataset.radius = a.cornerStyle;
+    if (a.fontScale) root.dataset.fontScale = a.fontScale;
+    if (a.reduceMotion) root.dataset.reduceMotion = "true";
+  } catch(e) {}
+})();
+`;
+
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html
       lang="fr-CA"
+      suppressHydrationWarning
       className={`${jakarta.variable} ${jetbrainsMono.variable} h-full antialiased`}
     >
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: APPEARANCE_BOOTSTRAP_SCRIPT }} />
+      </head>
       <body className="min-h-full flex flex-col bg-[#F7F5F0] text-[#181C1A] font-sans">
         <PwaRegister />
         {children}

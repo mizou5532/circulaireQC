@@ -38,6 +38,10 @@ interface FlyerViewerProps {
   postalCode: string;
   isFavoriteMerchant: boolean;
   isInList: (flyerItemId: number) => boolean;
+  defaultViewMode?: "visual" | "grid";
+  defaultQuickCircle?: boolean;
+  defaultShowHotspots?: boolean;
+  defaultFullscreenBackdrop?: "matched" | "black" | "white";
   onToggleFavoriteMerchant: (flyer: FlyerSummary) => void;
   onClose: () => void;
   onSelectItem: (item: FlyerItem) => void;
@@ -54,6 +58,10 @@ export function FlyerViewer({
   postalCode,
   isFavoriteMerchant,
   isInList,
+  defaultViewMode = "visual",
+  defaultQuickCircle = false,
+  defaultShowHotspots = true,
+  defaultFullscreenBackdrop = "matched",
   onToggleFavoriteMerchant,
   onClose,
   onSelectItem,
@@ -66,7 +74,7 @@ export function FlyerViewer({
   const canvasRef = useRef<FlyerPageCanvasHandle | null>(null);
   const inFlyerSearchInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [backdrop, setBackdrop] = useState<FullscreenBackdrop>("matched");
+  const [backdrop, setBackdrop] = useState<FullscreenBackdrop>(defaultFullscreenBackdrop);
   const [pagePopoverOpen, setPagePopoverOpen] = useState(false);
 
   const fetchKey = `flyer_detail:${flyer.id}:${postalCode}`;
@@ -82,22 +90,23 @@ export function FlyerViewer({
   const error = errorState.key === fetchKey ? errorState.msg : null;
   const loading = !detail && !error;
 
-  const [viewMode, setViewMode] = useState<"visual" | "grid">(() =>
-    cachedDetail &&
-    (!cachedDetail.flyer.path ||
-      !cachedDetail.pages.length ||
-      !cachedDetail.flyer.resolutions.length)
+  const [viewMode, setViewMode] = useState<"visual" | "grid">(() => {
+    if (defaultViewMode === "grid") return "grid";
+    return cachedDetail &&
+      (!cachedDetail.flyer.path ||
+        !cachedDetail.pages.length ||
+        !cachedDetail.flyer.resolutions.length)
       ? "grid"
-      : "visual"
-  );
+      : "visual";
+  });
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [currentPageIdx, setCurrentPageIdx] = useState(0);
   const [zoom, setZoom] = useState(1);
   const [panOffset, setPanOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const [showHotspots, setShowHotspots] = useState(true);
+  const [showHotspots, setShowHotspots] = useState(defaultShowHotspots);
 
   // V3 #1: Quick Circle Mode
-  const [quickCircleMode, setQuickCircleMode] = useState(false);
+  const [quickCircleMode, setQuickCircleMode] = useState(defaultQuickCircle);
 
   // V3 #2: Visual Deal 8/10+ & Halal Filter
   const [visualFilter, setVisualFilter] = useState<VisualFilterMode>("all");

@@ -14,6 +14,7 @@ import {
   Store,
   X,
 } from "lucide-react";
+import type { DensityId, FlyerGridStyleId } from "@/lib/appearance";
 import type { FavoriteMerchant, FlyerSummary } from "@/lib/types";
 
 interface FlyerGridProps {
@@ -21,6 +22,8 @@ interface FlyerGridProps {
   loading: boolean;
   postalCode: string;
   favoriteMerchants: FavoriteMerchant[];
+  gridStyle?: FlyerGridStyleId;
+  density?: DensityId;
   onOpenFlyer: (flyer: FlyerSummary) => void;
   onToggleFavoriteMerchant: (flyer: FlyerSummary) => void;
   onRefresh: () => void;
@@ -123,6 +126,8 @@ export function FlyerGrid({
   loading,
   postalCode,
   favoriteMerchants,
+  gridStyle = "cards",
+  density = "standard",
   onOpenFlyer,
   onToggleFavoriteMerchant,
   onRefresh,
@@ -359,8 +364,16 @@ export function FlyerGrid({
               : "Essaie un autre filtre ou clique sur « Toutes »."}
           </p>
         </div>
-      ) : (
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3.5 sm:gap-4">
+      ) : gridStyle === "list" ? (
+        <div
+          className={
+            density === "compact"
+              ? "space-y-1.5"
+              : density === "comfortable"
+                ? "space-y-3"
+                : "space-y-2"
+          }
+        >
           {displayedGroups.map((group) => {
             const isFav = favIds.has(group.merchantId);
             const count = group.flyers.length;
@@ -368,20 +381,142 @@ export function FlyerGrid({
               <div
                 key={group.key}
                 onClick={() => handleGroupClick(group)}
-                className="qc-card qc-card-interactive group flex flex-col overflow-hidden cursor-pointer bg-white"
+                className={`qc-card qc-card-interactive group flex items-center gap-3 sm:gap-4 cursor-pointer bg-white ${
+                  density === "compact" ? "px-3 py-2" : "px-3.5 sm:px-4 py-3"
+                }`}
               >
-                {/* Clean HD Logo Showcase Stage */}
-                <div className="relative flex h-32 w-full items-center justify-center bg-gradient-to-b from-white to-[#FAF8F4] border-b border-[#EFEAE0] px-6 py-5">
+                {/* Crisp Logo Stage */}
+                <div className="qc-keep-light flex h-12 w-20 sm:h-14 sm:w-24 shrink-0 items-center justify-center rounded-xl border border-[#EFEAE0] bg-white p-2">
                   {group.merchantLogo ? (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img
                       src={group.merchantLogo}
                       alt={`Logo ${group.merchant}`}
                       loading="lazy"
-                      className="max-h-20 max-w-[140px] object-contain transition duration-200 group-hover:scale-105"
+                      className="max-h-full max-w-full object-contain"
                     />
                   ) : (
-                    <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-[#E6F2EE] text-xl font-black text-[#114B3C]">
+                    <span className="text-sm font-black text-[#114B3C]">
+                      {group.merchant.slice(0, 2).toUpperCase()}
+                    </span>
+                  )}
+                </div>
+
+                {/* Details */}
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <h2 className="font-extrabold text-sm sm:text-base text-[#181C1A] truncate">
+                      {group.merchant}
+                    </h2>
+                    {group.hasPreview && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-[#B87A14] px-2 py-0.5 text-[10px] font-extrabold text-white">
+                        <Sparkles className="h-2.5 w-2.5" />
+                        Avant-première
+                      </span>
+                    )}
+                    {!group.hasPreview && group.hasNew && (
+                      <span className="inline-flex items-center rounded-full bg-[#114B3C] px-2 py-0.5 text-[10px] font-extrabold text-white">
+                        Nouveau
+                      </span>
+                    )}
+                    {!group.hasPreview && !group.hasNew && group.hasEndingSoon && (
+                      <span className="inline-flex items-center gap-0.5 rounded-full bg-[#D94E28] px-2 py-0.5 text-[10px] font-extrabold text-white">
+                        <Clock className="h-2.5 w-2.5" />
+                        Finit bientôt
+                      </span>
+                    )}
+                    {count > 1 && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-[#E6F2EE] px-2 py-0.5 text-[10px] font-extrabold text-[#114B3C]">
+                        <Layers className="h-2.5 w-2.5" />
+                        {count} circulaires
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-[#535C57]">
+                    <span className="truncate">
+                      {count > 1
+                        ? `${count} cahiers disponibles — choisir`
+                        : group.primaryFlyer.name}
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#7F8782] shrink-0">
+                      <Calendar className="h-3 w-3" />
+                      {formatRangeFr(group.primaryFlyer.validFrom, group.primaryFlyer.validTo)}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Actions */}
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onToggleFavoriteMerchant(group.primaryFlyer);
+                    }}
+                    className={`rounded-full p-1.5 border transition cursor-pointer ${
+                      isFav
+                        ? "border-[#D94E28] bg-[#D94E28] text-white"
+                        : "border-[#E5DFD3] bg-white text-[#7F8782] hover:border-[#D94E28] hover:text-[#D94E28]"
+                    }`}
+                    aria-label={`Favori ${group.merchant}`}
+                  >
+                    <Heart className={`h-3.5 w-3.5 ${isFav ? "fill-current" : ""}`} />
+                  </button>
+                  <span className="hidden sm:inline-flex items-center gap-1 rounded-xl bg-[#E6F2EE] px-3 py-1.5 text-xs font-bold text-[#114B3C] group-hover:bg-[#114B3C] group-hover:text-white transition">
+                    Ouvrir
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </span>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        <div
+          className={`grid ${
+            gridStyle === "compact"
+              ? "grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6"
+              : "grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5"
+          } ${
+            density === "compact"
+              ? "gap-2.5"
+              : density === "comfortable"
+                ? "gap-4 sm:gap-5"
+                : "gap-3.5 sm:gap-4"
+          }`}
+        >
+          {displayedGroups.map((group) => {
+            const isFav = favIds.has(group.merchantId);
+            const count = group.flyers.length;
+            const isCompactCard = gridStyle === "compact";
+            return (
+              <div
+                key={group.key}
+                onClick={() => handleGroupClick(group)}
+                className="qc-card qc-card-interactive group flex flex-col overflow-hidden cursor-pointer bg-white"
+              >
+                {/* Clean HD Logo Showcase Stage (protected white bg for crisp logos in dark mode) */}
+                <div
+                  className={`qc-keep-light relative flex w-full items-center justify-center bg-gradient-to-b from-white to-[#FAF8F4] border-b border-[#EFEAE0] ${
+                    isCompactCard ? "h-24 px-4 py-3" : "h-32 px-6 py-5"
+                  }`}
+                >
+                  {group.merchantLogo ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={group.merchantLogo}
+                      alt={`Logo ${group.merchant}`}
+                      loading="lazy"
+                      className={`${
+                        isCompactCard ? "max-h-14 max-w-[110px]" : "max-h-20 max-w-[140px]"
+                      } object-contain transition duration-200 group-hover:scale-105`}
+                    />
+                  ) : (
+                    <div
+                      className={`flex items-center justify-center rounded-2xl bg-[#E6F2EE] font-black text-[#114B3C] ${
+                        isCompactCard ? "h-12 w-12 text-base" : "h-16 w-16 text-xl"
+                      }`}
+                    >
                       {group.merchant.slice(0, 2).toUpperCase()}
                     </div>
                   )}
@@ -426,9 +561,17 @@ export function FlyerGrid({
                 </div>
 
                 {/* Company Info Footer */}
-                <div className="p-3.5 flex flex-col gap-1.5 flex-1">
+                <div
+                  className={`flex flex-col gap-1.5 flex-1 ${
+                    isCompactCard ? "p-2.5" : "p-3.5"
+                  }`}
+                >
                   <div className="flex items-center justify-between gap-2">
-                    <h2 className="font-extrabold text-sm sm:text-base text-[#181C1A] truncate">
+                    <h2
+                      className={`font-extrabold text-[#181C1A] truncate ${
+                        isCompactCard ? "text-xs sm:text-sm" : "text-sm sm:text-base"
+                      }`}
+                    >
                       {group.merchant}
                     </h2>
                     {count > 1 && (

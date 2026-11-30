@@ -1,0 +1,352 @@
+export type SurfaceThemeId = "warm" | "crisp" | "sand" | "dark" | "oled" | "auto";
+
+export type AccentPaletteId =
+  | "foret"
+  | "laurent"
+  | "erable"
+  | "bleuet"
+  | "prune"
+  | "sauge"
+  | "charbon";
+
+export type ContainerWidthId = "compact" | "standard" | "wide";
+
+export type SidebarPositionId = "right" | "left" | "hidden";
+
+export type FlyerGridStyleId = "cards" | "compact" | "list";
+
+export type DensityId = "comfortable" | "standard" | "compact";
+
+export type CornerStyleId = "sharp" | "rounded" | "pill";
+
+export type FontScaleId = "sm" | "md" | "lg";
+
+export type StartTabId = "circulaires" | "comparer" | "planificateur" | "liste";
+
+export type DefaultFlyerViewId = "visual" | "grid";
+
+export type FullscreenBackdropId = "matched" | "black" | "white";
+
+export interface UserAppearanceSettings {
+  surface: SurfaceThemeId;
+  accent: AccentPaletteId;
+  containerWidth: ContainerWidthId;
+  sidebarPosition: SidebarPositionId;
+  flyerGridStyle: FlyerGridStyleId;
+  density: DensityId;
+  cornerStyle: CornerStyleId;
+  fontScale: FontScaleId;
+  showRecordsStrip: boolean;
+  showTopDealsStrip: boolean;
+  reduceMotion: boolean;
+  defaultStartTab: StartTabId;
+  defaultFlyerView: DefaultFlyerViewId;
+  defaultQuickCircle: boolean;
+  defaultShowHotspots: boolean;
+  defaultFullscreenBackdrop: FullscreenBackdropId;
+}
+
+export const APPEARANCE_STORAGE_KEY = "circulaireqc_appearance_v1";
+
+export const DEFAULT_APPEARANCE: UserAppearanceSettings = {
+  surface: "warm",
+  accent: "foret",
+  containerWidth: "standard",
+  sidebarPosition: "right",
+  flyerGridStyle: "cards",
+  density: "standard",
+  cornerStyle: "rounded",
+  fontScale: "md",
+  showRecordsStrip: true,
+  showTopDealsStrip: true,
+  reduceMotion: false,
+  defaultStartTab: "circulaires",
+  defaultFlyerView: "visual",
+  defaultQuickCircle: false,
+  defaultShowHotspots: true,
+  defaultFullscreenBackdrop: "matched",
+};
+
+export interface SurfaceOption {
+  id: SurfaceThemeId;
+  label: string;
+  desc: string;
+  previewBg: string;
+  previewCard: string;
+  previewBorder: string;
+  previewInk: string;
+  isDark?: boolean;
+}
+
+export const SURFACE_OPTIONS: SurfaceOption[] = [
+  {
+    id: "warm",
+    label: "Papier chaud",
+    desc: "Éditorial chaleureux (défaut)",
+    previewBg: "#F7F5F0",
+    previewCard: "#FFFFFF",
+    previewBorder: "#E5DFD3",
+    previewInk: "#181C1A",
+  },
+  {
+    id: "crisp",
+    label: "Blanc pur",
+    desc: "Ultra-lumineux et neutre",
+    previewBg: "#F4F6F8",
+    previewCard: "#FFFFFF",
+    previewBorder: "#DCE2E8",
+    previewInk: "#0F172A",
+  },
+  {
+    id: "sand",
+    label: "Parchemin",
+    desc: "Doux pour les yeux",
+    previewBg: "#EFE9DC",
+    previewCard: "#FAF7F0",
+    previewBorder: "#DCD2BE",
+    previewInk: "#231F18",
+  },
+  {
+    id: "dark",
+    label: "Mode Nuit",
+    desc: "Ardoise sombre reposante",
+    previewBg: "#111615",
+    previewCard: "#1A2220",
+    previewBorder: "#2B3734",
+    previewInk: "#F1F5F3",
+    isDark: true,
+  },
+  {
+    id: "oled",
+    label: "Noir OLED",
+    desc: "Noir pur, idéal sur mobile",
+    previewBg: "#050706",
+    previewCard: "#111614",
+    previewBorder: "#232D2A",
+    previewInk: "#F4F7F6",
+    isDark: true,
+  },
+  {
+    id: "auto",
+    label: "Auto (Système)",
+    desc: "Suit l'appareil jour/nuit",
+    previewBg: "linear-gradient(135deg, #F7F5F0 50%, #111615 50%)",
+    previewCard: "#FFFFFF",
+    previewBorder: "#B7B3A8",
+    previewInk: "#181C1A",
+  },
+];
+
+export interface AccentOption {
+  id: AccentPaletteId;
+  label: string;
+  tagline: string;
+  primary: string;
+  primaryDarkMode: string;
+  accent: string;
+  soft: string;
+}
+
+export const ACCENT_OPTIONS: AccentOption[] = [
+  {
+    id: "foret",
+    label: "Forêt & Érable",
+    tagline: "Identité CirculaireQC",
+    primary: "#114B3C",
+    primaryDarkMode: "#34B88B",
+    accent: "#D94E28",
+    soft: "#E6F2EE",
+  },
+  {
+    id: "laurent",
+    label: "Saint-Laurent",
+    tagline: "Bleu Québec & framboise",
+    primary: "#1D4ED8",
+    primaryDarkMode: "#60A5FA",
+    accent: "#E11D48",
+    soft: "#E8F0FE",
+  },
+  {
+    id: "erable",
+    label: "Érable d'automne",
+    tagline: "Terracotta & ambre doré",
+    primary: "#B93815",
+    primaryDarkMode: "#FB923C",
+    accent: "#D97706",
+    soft: "#FCECE7",
+  },
+  {
+    id: "bleuet",
+    label: "Bleuet Boréal",
+    tagline: "Indigo & sarcelle nordique",
+    primary: "#4338CA",
+    primaryDarkMode: "#818CF8",
+    accent: "#0D9488",
+    soft: "#EEF2FF",
+  },
+  {
+    id: "prune",
+    label: "Prune & Miel",
+    tagline: "Bourgogne riche & miel",
+    primary: "#7E225B",
+    primaryDarkMode: "#F472B6",
+    accent: "#CA8A04",
+    soft: "#FAEAF4",
+  },
+  {
+    id: "sauge",
+    label: "Sauge & Olive",
+    tagline: "Botanique & terre cuite",
+    primary: "#3F6212",
+    primaryDarkMode: "#A3E635",
+    accent: "#C2410C",
+    soft: "#ECF5DF",
+  },
+  {
+    id: "charbon",
+    label: "Charbon Chic",
+    tagline: "Minimaliste & émeraude",
+    primary: "#1F2937",
+    primaryDarkMode: "#94A3B8",
+    accent: "#059669",
+    soft: "#ECEFF3",
+  },
+];
+
+const VALID_SURFACES = new Set<SurfaceThemeId>(["warm", "crisp", "sand", "dark", "oled", "auto"]);
+const VALID_ACCENTS = new Set<AccentPaletteId>([
+  "foret",
+  "laurent",
+  "erable",
+  "bleuet",
+  "prune",
+  "sauge",
+  "charbon",
+]);
+const VALID_WIDTHS = new Set<ContainerWidthId>(["compact", "standard", "wide"]);
+const VALID_SIDEBARS = new Set<SidebarPositionId>(["right", "left", "hidden"]);
+const VALID_GRID_STYLES = new Set<FlyerGridStyleId>(["cards", "compact", "list"]);
+const VALID_DENSITIES = new Set<DensityId>(["comfortable", "standard", "compact"]);
+const VALID_CORNERS = new Set<CornerStyleId>(["sharp", "rounded", "pill"]);
+const VALID_FONT_SCALES = new Set<FontScaleId>(["sm", "md", "lg"]);
+const VALID_START_TABS = new Set<StartTabId>(["circulaires", "comparer", "planificateur", "liste"]);
+const VALID_FLYER_VIEWS = new Set<DefaultFlyerViewId>(["visual", "grid"]);
+const VALID_BACKDROPS = new Set<FullscreenBackdropId>(["matched", "black", "white"]);
+
+export function normalizeAppearance(
+  raw?: Partial<UserAppearanceSettings> | null
+): UserAppearanceSettings {
+  if (!raw || typeof raw !== "object") return { ...DEFAULT_APPEARANCE };
+
+  return {
+    surface:
+      raw.surface && VALID_SURFACES.has(raw.surface) ? raw.surface : DEFAULT_APPEARANCE.surface,
+    accent: raw.accent && VALID_ACCENTS.has(raw.accent) ? raw.accent : DEFAULT_APPEARANCE.accent,
+    containerWidth:
+      raw.containerWidth && VALID_WIDTHS.has(raw.containerWidth)
+        ? raw.containerWidth
+        : DEFAULT_APPEARANCE.containerWidth,
+    sidebarPosition:
+      raw.sidebarPosition && VALID_SIDEBARS.has(raw.sidebarPosition)
+        ? raw.sidebarPosition
+        : DEFAULT_APPEARANCE.sidebarPosition,
+    flyerGridStyle:
+      raw.flyerGridStyle && VALID_GRID_STYLES.has(raw.flyerGridStyle)
+        ? raw.flyerGridStyle
+        : DEFAULT_APPEARANCE.flyerGridStyle,
+    density:
+      raw.density && VALID_DENSITIES.has(raw.density) ? raw.density : DEFAULT_APPEARANCE.density,
+    cornerStyle:
+      raw.cornerStyle && VALID_CORNERS.has(raw.cornerStyle)
+        ? raw.cornerStyle
+        : DEFAULT_APPEARANCE.cornerStyle,
+    fontScale:
+      raw.fontScale && VALID_FONT_SCALES.has(raw.fontScale)
+        ? raw.fontScale
+        : DEFAULT_APPEARANCE.fontScale,
+    showRecordsStrip:
+      typeof raw.showRecordsStrip === "boolean"
+        ? raw.showRecordsStrip
+        : DEFAULT_APPEARANCE.showRecordsStrip,
+    showTopDealsStrip:
+      typeof raw.showTopDealsStrip === "boolean"
+        ? raw.showTopDealsStrip
+        : DEFAULT_APPEARANCE.showTopDealsStrip,
+    reduceMotion:
+      typeof raw.reduceMotion === "boolean" ? raw.reduceMotion : DEFAULT_APPEARANCE.reduceMotion,
+    defaultStartTab:
+      raw.defaultStartTab && VALID_START_TABS.has(raw.defaultStartTab)
+        ? raw.defaultStartTab
+        : DEFAULT_APPEARANCE.defaultStartTab,
+    defaultFlyerView:
+      raw.defaultFlyerView && VALID_FLYER_VIEWS.has(raw.defaultFlyerView)
+        ? raw.defaultFlyerView
+        : DEFAULT_APPEARANCE.defaultFlyerView,
+    defaultQuickCircle:
+      typeof raw.defaultQuickCircle === "boolean"
+        ? raw.defaultQuickCircle
+        : DEFAULT_APPEARANCE.defaultQuickCircle,
+    defaultShowHotspots:
+      typeof raw.defaultShowHotspots === "boolean"
+        ? raw.defaultShowHotspots
+        : DEFAULT_APPEARANCE.defaultShowHotspots,
+    defaultFullscreenBackdrop:
+      raw.defaultFullscreenBackdrop && VALID_BACKDROPS.has(raw.defaultFullscreenBackdrop)
+        ? raw.defaultFullscreenBackdrop
+        : DEFAULT_APPEARANCE.defaultFullscreenBackdrop,
+  };
+}
+
+export function resolveEffectiveSurface(
+  surface: SurfaceThemeId,
+  systemPrefersDark: boolean
+): Exclude<SurfaceThemeId, "auto"> {
+  if (surface === "auto") {
+    return systemPrefersDark ? "dark" : "warm";
+  }
+  return surface;
+}
+
+export function isDarkSurface(effectiveSurface: Exclude<SurfaceThemeId, "auto">): boolean {
+  return effectiveSurface === "dark" || effectiveSurface === "oled";
+}
+
+export function getThemeColorForAppearance(
+  appearance: UserAppearanceSettings,
+  systemPrefersDark = false
+): string {
+  const effective = resolveEffectiveSurface(appearance.surface, systemPrefersDark);
+  if (effective === "oled") return "#050706";
+  if (effective === "dark") return "#111615";
+  const accent = ACCENT_OPTIONS.find((a) => a.id === appearance.accent);
+  return accent?.primary ?? "#114B3C";
+}
+
+export function getContainerMaxWidthClass(width: ContainerWidthId): string {
+  if (width === "compact") return "max-w-[1240px]";
+  if (width === "wide") return "max-w-none";
+  return "max-w-[1600px]";
+}
+
+export function applyAppearanceToDocument(
+  appearance: UserAppearanceSettings,
+  systemPrefersDark = false
+): void {
+  if (typeof document === "undefined") return;
+  const root = document.documentElement;
+  const effectiveSurface = resolveEffectiveSurface(appearance.surface, systemPrefersDark);
+  const dark = isDarkSurface(effectiveSurface);
+
+  root.dataset.surface = effectiveSurface;
+  root.dataset.colorMode = dark ? "dark" : "light";
+  root.dataset.accent = appearance.accent;
+  root.dataset.density = appearance.density;
+  root.dataset.radius = appearance.cornerStyle;
+  root.dataset.fontScale = appearance.fontScale;
+  root.dataset.reduceMotion = appearance.reduceMotion ? "true" : "false";
+
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) {
+    meta.setAttribute("content", getThemeColorForAppearance(appearance, systemPrefersDark));
+  }
+}
