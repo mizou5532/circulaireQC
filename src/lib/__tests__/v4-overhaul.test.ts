@@ -345,8 +345,8 @@ describe("V4 — Navigation & Zoom multi-accessoires (Souris B / Trackpad A / Ta
 });
 
 describe("V4 — Service Worker cache bump", () => {
-  it("CACHE_VERSION est bien passé à circulaireqc-v4.0.0", () => {
+  it("CACHE_VERSION est bien en v4.x", () => {
     const sw = readFileSync(join(process.cwd(), "public/sw.js"), "utf8");
-    assert.match(sw, /CACHE_VERSION = "circulaireqc-v4\.0\.0"/);
+    assert.match(sw, /CACHE_VERSION = "circulaireqc-v4\.\d+\.\d+"/);
   });
 });

@@ -66,6 +66,8 @@ interface CompareViewProps {
   initialQuery?: string;
   onQueryChange?: (query: string) => void;
   priceMatchStore: string;
+  defaultTimingFilter?: OfferTimingFilter;
+  defaultSort?: CompareSortKey;
   loyaltyCards?: LoyaltyProgram[];
   flyers?: FlyerSummary[];
   favoriteMerchants?: FavoriteMerchant[];
@@ -153,6 +155,8 @@ export function CompareView({
   initialQuery = "",
   onQueryChange,
   priceMatchStore,
+  defaultTimingFilter = "active",
+  defaultSort = "price",
   loyaltyCards = [],
   flyers = [],
   favoriteMerchants = [],
@@ -169,13 +173,13 @@ export function CompareView({
   const [activeQuery, setActiveQuery] = useState(initialQuery || "Poitrine de poulet");
   const searchKey = `search:v2:${activeQuery.trim().toLowerCase()}:${postalCode}`;
   const [cacheTick, setCacheTick] = useState(0);
-  const [sortBy, setSortBy] = useState<CompareSortKey>("price");
+  const [sortBy, setSortBy] = useState<CompareSortKey>(defaultSort);
 
   // Store filter can be: "Tous" | "__FAVORITES__" | "preset:<id>" | "<exact merchant name>"
   const [storeFilter, setStoreFilter] = useState<string>("Tous");
   const [dietaryFilter, setDietaryFilter] = useState<DietaryTag | "all">("all");
   // V4 : filtre temporel intelligent (masque automatiquement les offres limitées expirées ex. fin de semaine Pharmaprix)
-  const [timingFilter, setTimingFilter] = useState<OfferTimingFilter>("active");
+  const [timingFilter, setTimingFilter] = useState<OfferTimingFilter>(defaultTimingFilter);
   const [showExpired, setShowExpired] = useState(false);
   const [strictRelevance, setStrictRelevance] = useState(true);
   const [refinements, setRefinements] = useState<RefinementSelections>({});

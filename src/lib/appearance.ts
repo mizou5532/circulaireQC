@@ -29,6 +29,11 @@ export type DefaultFlyerViewId = "visual" | "grid";
 
 export type FullscreenBackdropId = "matched" | "black" | "white";
 
+export type DefaultTimingFilterId = "active" | "upcoming" | "all";
+export type DefaultFavOfferSortId = "unit" | "per_container" | "price" | "score" | "discount";
+export type DefaultPromosSortId = "score" | "discount" | "price" | "unit";
+export type DefaultCompareSortId = "price" | "unit" | "score" | "discount";
+
 export interface UserAppearanceSettings {
   uiMode: UiModeId;
   surface: SurfaceThemeId;
@@ -47,6 +52,15 @@ export interface UserAppearanceSettings {
   defaultQuickCircle: boolean;
   defaultShowHotspots: boolean;
   defaultFullscreenBackdrop: FullscreenBackdropId;
+  /** V4.1 : Réglages avancés de confort et de tris par défaut partout dans l'application */
+  autoOpenInspector: boolean;
+  defaultRailCollapsed: boolean;
+  defaultRightDockOpen: boolean;
+  showExpiredOnFlyer: boolean;
+  defaultTimingFilter: DefaultTimingFilterId;
+  defaultFavOfferSort: DefaultFavOfferSortId;
+  defaultPromosSort: DefaultPromosSortId;
+  defaultCompareSort: DefaultCompareSortId;
 }
 
 export const APPEARANCE_STORAGE_KEY = "circulaireqc_appearance_v1";
@@ -69,6 +83,14 @@ export const DEFAULT_APPEARANCE: UserAppearanceSettings = {
   defaultQuickCircle: false,
   defaultShowHotspots: true,
   defaultFullscreenBackdrop: "matched",
+  autoOpenInspector: true,
+  defaultRailCollapsed: false,
+  defaultRightDockOpen: true,
+  showExpiredOnFlyer: true,
+  defaultTimingFilter: "active",
+  defaultFavOfferSort: "unit",
+  defaultPromosSort: "score",
+  defaultCompareSort: "price",
 };
 
 export interface SurfaceOption {
@@ -261,6 +283,16 @@ const VALID_START_TABS = new Set<StartTabId>([
 ]);
 const VALID_FLYER_VIEWS = new Set<DefaultFlyerViewId>(["visual", "grid"]);
 const VALID_BACKDROPS = new Set<FullscreenBackdropId>(["matched", "black", "white"]);
+const VALID_TIMING_FILTERS = new Set<DefaultTimingFilterId>(["active", "upcoming", "all"]);
+const VALID_FAV_SORTS = new Set<DefaultFavOfferSortId>([
+  "unit",
+  "per_container",
+  "price",
+  "score",
+  "discount",
+]);
+const VALID_PROMOS_SORTS = new Set<DefaultPromosSortId>(["score", "discount", "price", "unit"]);
+const VALID_COMPARE_SORTS = new Set<DefaultCompareSortId>(["price", "unit", "score", "discount"]);
 
 export function normalizeAppearance(
   raw?: Partial<UserAppearanceSettings> | null
@@ -325,6 +357,38 @@ export function normalizeAppearance(
       raw.defaultFullscreenBackdrop && VALID_BACKDROPS.has(raw.defaultFullscreenBackdrop)
         ? raw.defaultFullscreenBackdrop
         : DEFAULT_APPEARANCE.defaultFullscreenBackdrop,
+    autoOpenInspector:
+      typeof raw.autoOpenInspector === "boolean"
+        ? raw.autoOpenInspector
+        : DEFAULT_APPEARANCE.autoOpenInspector,
+    defaultRailCollapsed:
+      typeof raw.defaultRailCollapsed === "boolean"
+        ? raw.defaultRailCollapsed
+        : DEFAULT_APPEARANCE.defaultRailCollapsed,
+    defaultRightDockOpen:
+      typeof raw.defaultRightDockOpen === "boolean"
+        ? raw.defaultRightDockOpen
+        : DEFAULT_APPEARANCE.defaultRightDockOpen,
+    showExpiredOnFlyer:
+      typeof raw.showExpiredOnFlyer === "boolean"
+        ? raw.showExpiredOnFlyer
+        : DEFAULT_APPEARANCE.showExpiredOnFlyer,
+    defaultTimingFilter:
+      raw.defaultTimingFilter && VALID_TIMING_FILTERS.has(raw.defaultTimingFilter)
+        ? raw.defaultTimingFilter
+        : DEFAULT_APPEARANCE.defaultTimingFilter,
+    defaultFavOfferSort:
+      raw.defaultFavOfferSort && VALID_FAV_SORTS.has(raw.defaultFavOfferSort)
+        ? raw.defaultFavOfferSort
+        : DEFAULT_APPEARANCE.defaultFavOfferSort,
+    defaultPromosSort:
+      raw.defaultPromosSort && VALID_PROMOS_SORTS.has(raw.defaultPromosSort)
+        ? raw.defaultPromosSort
+        : DEFAULT_APPEARANCE.defaultPromosSort,
+    defaultCompareSort:
+      raw.defaultCompareSort && VALID_COMPARE_SORTS.has(raw.defaultCompareSort)
+        ? raw.defaultCompareSort
+        : DEFAULT_APPEARANCE.defaultCompareSort,
   };
 }
 

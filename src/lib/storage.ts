@@ -356,31 +356,69 @@ export async function getWeeklyRecordCandidatesStore(params: {
   if (!sb) return sqlite.getWeeklyRecordCandidates(params);
 
   const cleanPostal = params.postalCode.toUpperCase().replace(/\s+/g, "");
-  const limit = Math.min(Math.max(params.limit ?? 900, 100), 1400);
+  const limit = Math.min(Math.max(params.limit ?? 1400, 100), 1800);
   const nowIso = new Date().toISOString();
 
-  // Fetch deterministically (NO volatile observed_at DESC that shifts every time a user views a flyer!)
-  const { data: activeData, error: activeError } = await sb
-    .from("price_snapshots")
-    .select(
-      "flyer_id, flyer_item_id, merchant_id, merchant_name, product_name, normalized_key, brand, aisle, price, original_price, per_100g, per_lb, per_100ml, unit_badge, sale_story, cutout_image_url, valid_from, valid_to"
-    )
-    .eq("postal_code", cleanPostal)
-    .gte("price", 0.79)
-    .lte("price", 40)
-    .not("cutout_image_url", "is", null)
-    .or(`valid_to.is.null,valid_to.gte.${nowIso}`)
-    .order("original_price", { ascending: false, nullsFirst: false })
-    .order("price", { ascending: true })
-    .order("flyer_item_id", { ascending: true })
-    .limit(1800);
+  const selectCols =
+    "flyer_id, flyer_item_id, merchant_id, merchant_name, product_name, normalized_key, brand, aisle, price, original_price, per_100g, per_lb, per_100ml, unit_badge, sale_story, cutout_image_url, valid_from, valid_to";
 
-  if (activeError || !activeData) {
-    console.error("[Supabase getWeeklyRecordCandidates]", activeError?.message);
+  // V4.1 Dual-query pattern (each <= 950 rows, respecting Supabase PostgREST's 1000-row default cap):
+  // - Query A: Affordable discounted items with verified original_price (ordered by price ASC, not $40 hardware!)
+  // - Query B: Core Quebec grocery aisles even when Flipp omits original_price (Maxi, Super C, IGA, Metro front-page deals!)
+  const [discountedRes, groceryRes] = await Promise.all([
+    sb
+      .from("price_snapshots")
+      .select(selectCols)
+      .eq("postal_code", cleanPostal)
+      .gte("price", 0.79)
+      .lte("price", 35)
+      .not("cutout_image_url", "is", null)
+      .not("original_price", "is", null)
+      .or(`valid_to.is.null,valid_to.gte.${nowIso}`)
+      .order("price", { ascending: true })
+      .order("flyer_item_id", { ascending: true })
+      .limit(950),
+    sb
+      .from("price_snapshots")
+      .select(selectCols)
+      .eq("postal_code", cleanPostal)
+      .gte("price", 0.79)
+      .lte("price", 35)
+      .not("cutout_image_url", "is", null)
+      .in("aisle", [
+        "Viandes & poissons",
+        "Fruits & légumes",
+        "Produits laitiers & œufs",
+        "Boissons",
+        "Garde-manger",
+        "Boulangerie",
+        "Surgelés",
+      ])
+      .or(`valid_to.is.null,valid_to.gte.${nowIso}`)
+      .order("price", { ascending: true })
+      .order("flyer_item_id", { ascending: true })
+      .limit(950),
+  ]);
+
+  if (discountedRes.error && groceryRes.error) {
+    console.error(
+      "[Supabase getWeeklyRecordCandidates]",
+      discountedRes.error?.message ?? groceryRes.error?.message
+    );
     return sqlite.getWeeklyRecordCandidates(params);
   }
 
-  let rawRows = activeData as sqlite.SnapshotDealRow[];
+  const seenIds = new Set<number>();
+  let rawRows: sqlite.SnapshotDealRow[] = [];
+  for (const row of [
+    ...((discountedRes.data ?? []) as sqlite.SnapshotDealRow[]),
+    ...((groceryRes.data ?? []) as sqlite.SnapshotDealRow[]),
+  ]) {
+    if (seenIds.has(row.flyer_item_id)) continue;
+    seenIds.add(row.flyer_item_id);
+    rawRows.push(row);
+  }
+
   if (params.merchants && params.merchants.length > 0) {
     const allowed = new Set(params.merchants.map((m) => m.toLowerCase().trim()));
     rawRows = rawRows.filter((r) => allowed.has(r.merchant_name.toLowerCase().trim()));

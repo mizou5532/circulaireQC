@@ -287,6 +287,27 @@ export type FavoriteProductCategory =
   | "Maison"
   | "Autres";
 
+export type FavoriteOfferSort = "unit" | "per_container" | "price" | "score" | "discount";
+
+export interface FavoriteProductFilters {
+  /** "general" = toutes les marques compatibles (sauf exclusions); "precise" = critères exacts */
+  scope?: "general" | "precise";
+  /** Marques retenues en mode précis (vide = toutes) */
+  brands?: string[];
+  /** Variantes / attributs retenus (ex. "2 %", "Sans lactose", "Bio", "Sans sucre", "Halal") */
+  includeVariants?: string[];
+  /** Mots / sous-catégories exclus (ex. "chocolat", "évaporé", "pané") */
+  excludeTerms?: string[];
+  /** Formats autorisés (ex. "single", "pack_small", "pack_medium", "pack_12", "pack_bulk", "weight_lb", "standard") */
+  allowedFormats?: Array<
+    "single" | "pack_small" | "pack_medium" | "pack_12" | "pack_bulk" | "weight_lb" | "standard"
+  >;
+  /** Bannières autorisées (vide = toutes) */
+  allowedMerchants?: string[];
+  /** Exclure les alternatives végétales (avoine, amande, soya, coco, Silk...) — activé auto pour "lait" */
+  excludePlantBased?: boolean;
+}
+
 export interface FavoriteProduct {
   id: string;
   query: string;
@@ -301,6 +322,9 @@ export interface FavoriteProduct {
   restockIntervalDays?: number | null;
   lastPurchasedAt?: string | null;
   notes?: string | null;
+  /** V4.1 : Personnalisation Général/Précis (marques, variantes, exclusions) + tri des offres */
+  filters?: FavoriteProductFilters;
+  offerSort?: FavoriteOfferSort;
 }
 
 export interface ShoppingListItem {

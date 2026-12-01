@@ -38,6 +38,14 @@ describe("appearance settings & theming", () => {
       defaultQuickCircle: true,
       defaultShowHotspots: false,
       defaultFullscreenBackdrop: "black",
+      autoOpenInspector: false,
+      defaultRailCollapsed: true,
+      defaultRightDockOpen: false,
+      showExpiredOnFlyer: false,
+      defaultTimingFilter: "all",
+      defaultFavOfferSort: "per_container",
+      defaultPromosSort: "discount",
+      defaultCompareSort: "unit",
     };
     assert.deepEqual(normalizeAppearance(custom), custom);
     assert.equal(normalizeAppearance({ surface: "mist" }).surface, "mist");

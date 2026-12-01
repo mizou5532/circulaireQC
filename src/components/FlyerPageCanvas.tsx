@@ -17,6 +17,9 @@ import {
   computePinchGeometry,
   computePinchTransform,
   computeSmoothWheelZoomFactor,
+  DEFAULT_FLYER_START_ZOOM,
+  MAX_FLYER_ZOOM_LEVEL,
+  MIN_FLYER_ZOOM_LEVEL,
   normalizeWheelDelta,
   resolveWheelAction,
   shouldCaptureWheelPan,
@@ -47,6 +50,8 @@ interface FlyerPageCanvasProps {
   backgroundStyle: React.CSSProperties;
   isFullscreen?: boolean;
   showHotspots: boolean;
+  /** V4.1 : afficher les offres expirées (estompées) ou les masquer sur le circulaire */
+  showExpiredHotspots?: boolean;
   quickCircleMode: boolean;
   visualFilter: VisualFilterMode;
   itemScores: Map<number, number>;
@@ -58,6 +63,9 @@ interface FlyerPageCanvasProps {
   inputMode?: FlyerInputMode;
   zoomSensitivity?: FlyerZoomSensitivity;
   inertiaEnabled?: boolean;
+  /** V4.1 : zoom de départ configurable (défaut 0.60 = 60 %) & retour en haut au changement de page */
+  defaultZoom?: number;
+  scrollTopOnPageChange?: boolean;
   onDetectedDeviceChange?: (device: WheelDetectedDevice | "touch") => void;
   isInList: (flyerItemId: number) => boolean;
   onSelectItem: (item: FlyerItem) => void;
@@ -73,8 +81,8 @@ interface FlyerPageCanvasProps {
 }
 
 const TILE_SIZE = 256;
-export const MIN_FLYER_ZOOM = 0.55;
-export const MAX_FLYER_ZOOM = 3.2;
+export const MIN_FLYER_ZOOM = MIN_FLYER_ZOOM_LEVEL;
+export const MAX_FLYER_ZOOM = MAX_FLYER_ZOOM_LEVEL;
 
 interface SafariGestureEvent extends UIEvent {
   scale: number;
@@ -93,6 +101,7 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
       backgroundStyle,
       isFullscreen = false,
       showHotspots,
+      showExpiredHotspots = true,
       quickCircleMode,
       visualFilter,
       itemScores,
@@ -102,6 +111,8 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
       inputMode = "auto",
       zoomSensitivity = "normal",
       inertiaEnabled = true,
+      defaultZoom = DEFAULT_FLYER_START_ZOOM,
+      scrollTopOnPageChange = true,
       onDetectedDeviceChange,
       isInList,
       onSelectItem,
@@ -109,7 +120,7 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
       onRemoveFromListByFlyerItemId,
       onZoomChange,
       minHeightClass = "min-h-[68vh]",
-      initialZoom = 1,
+      initialZoom = DEFAULT_FLYER_START_ZOOM,
       prefetchPage = null,
     },
     ref
@@ -117,7 +128,10 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
     const viewportRef = useRef<HTMLDivElement | null>(null);
     const stageRef = useRef<HTMLDivElement | null>(null);
 
-    const startZoom = Math.max(MIN_FLYER_ZOOM, Math.min(MAX_FLYER_ZOOM, initialZoom || 1));
+    const startZoom = Math.max(
+      MIN_FLYER_ZOOM,
+      Math.min(MAX_FLYER_ZOOM, initialZoom || defaultZoom || DEFAULT_FLYER_START_ZOOM)
+    );
     const [committedZoom, setCommittedZoom] = useState(startZoom);
     const [committedPan, setCommittedPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
     const [isPanning, setIsPanning] = useState(false);
@@ -141,15 +155,28 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
       lastEmitTs: 0,
     });
 
-    const prefsRef = useRef({ inputMode, zoomSensitivity, inertiaEnabled });
+    const userInteractedRef = useRef(false);
+    const prefsRef = useRef({
+      inputMode,
+      zoomSensitivity,
+      inertiaEnabled,
+      defaultZoom,
+      scrollTopOnPageChange,
+    });
     const canvasDimsRef = useRef<{ displayW: number; displayH: number }>({
       displayW: baseFitW,
       displayH: baseFitH,
     });
 
     useEffect(() => {
-      prefsRef.current = { inputMode, zoomSensitivity, inertiaEnabled };
-    }, [inputMode, zoomSensitivity, inertiaEnabled]);
+      prefsRef.current = {
+        inputMode,
+        zoomSensitivity,
+        inertiaEnabled,
+        defaultZoom,
+        scrollTopOnPageChange,
+      };
+    }, [inputMode, zoomSensitivity, inertiaEnabled, defaultZoom, scrollTopOnPageChange]);
 
     const dragRef = useRef({
       active: false,
@@ -311,15 +338,50 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
       c.rafId = requestAnimationFrame(tick);
     }, [applyGpuTransform, clampPan, onZoomChange, scheduleSettleCommit]);
 
+    const computeTopPan = useCallback(
+      (targetZoom: number) => {
+        const vp = viewportRef.current;
+        const rect = vp?.getBoundingClientRect();
+        const vpH = rect?.height || baseFitH;
+        const dispH = canvasDimsRef.current.displayH * targetZoom;
+        if (dispH <= vpH) return { x: 0, y: 0 };
+        const raw = topAlignedPan(dispH, vpH);
+        // +12px breathing room so the top border of the circular sits crisply below the top bar
+        return { x: 0, y: raw.y + 12 };
+      },
+      [baseFitH]
+    );
+
+    const doesPageFitViewport = useCallback(
+      (targetZoom: number) => {
+        const vp = viewportRef.current;
+        const rect = vp?.getBoundingClientRect();
+        const vpW = rect?.width || baseFitW;
+        const vpH = rect?.height || baseFitH;
+        const dispW = canvasDimsRef.current.displayW * targetZoom;
+        const dispH = canvasDimsRef.current.displayH * targetZoom;
+        return dispW <= vpW + 2 && dispH <= vpH + 2;
+      },
+      [baseFitW, baseFitH]
+    );
+
     const resetCamera = useCallback(() => {
       const c = camRef.current;
+      const targetZ = Math.max(
+        MIN_FLYER_ZOOM,
+        Math.min(MAX_FLYER_ZOOM, prefsRef.current.defaultZoom || DEFAULT_FLYER_START_ZOOM)
+      );
+      const topPan = prefsRef.current.scrollTopOnPageChange
+        ? computeTopPan(targetZ)
+        : { x: 0, y: 0 };
+      userInteractedRef.current = false;
       c.vx = 0;
       c.vy = 0;
-      c.targetZoom = 1;
-      c.targetPanX = 0;
-      c.targetPanY = 0;
+      c.targetZoom = targetZ;
+      c.targetPanX = topPan.x;
+      c.targetPanY = topPan.y;
       startPhysicsLoop();
-    }, [startPhysicsLoop]);
+    }, [computeTopPan, startPhysicsLoop]);
 
     const zoomAnchoredTo = useCallback(
       (nextZoomRaw: number, clientX?: number, clientY?: number, immediate = false) => {
@@ -328,11 +390,12 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
         const nextZoom = Math.max(MIN_FLYER_ZOOM, Math.min(MAX_FLYER_ZOOM, nextZoomRaw));
         if (Math.abs(nextZoom - prevZoom) < 0.0005) return;
 
+        userInteractedRef.current = true;
         const ratio = nextZoom / Math.max(0.01, prevZoom);
         const vp = viewportRef.current;
         let nextPan = { x: c.targetPanX, y: c.targetPanY };
 
-        if (nextZoom <= 1.01 && nextZoom < prevZoom) {
+        if (doesPageFitViewport(nextZoom) && nextZoom < prevZoom) {
           nextPan = { x: 0, y: 0 };
         } else if (vp && clientX !== undefined && clientY !== undefined) {
           const rect = vp.getBoundingClientRect();
@@ -372,7 +435,14 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
           startPhysicsLoop();
         }
       },
-      [applyGpuTransform, clampPan, onZoomChange, scheduleSettleCommit, startPhysicsLoop]
+      [
+        applyGpuTransform,
+        clampPan,
+        doesPageFitViewport,
+        onZoomChange,
+        scheduleSettleCommit,
+        startPhysicsLoop,
+      ]
     );
 
     /**
@@ -476,27 +546,26 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
       };
     }, []);
 
-    // V3.5 / V3.6.1 : zoom conservé au changement de page -> alignement exact EN HAUT de la page
-    const initialZoomRef = useRef(startZoom);
+    // V4.1 : Toujours aligner EXACTEMENT en HAUT de la page à l'ouverture et à chaque changement de page
+    // (quel que soit le niveau de zoom : 40 %, 60 %, 100 %, 150 % — et y compris après ResizeObserver).
+    const baseDisplayH = visualCanvas?.baseDisplayH ?? baseFitH;
     useEffect(() => {
-      if (initialZoomRef.current <= 1.02) return;
+      if (!scrollTopOnPageChange) return;
+      if (userInteractedRef.current) return;
       const raf = requestAnimationFrame(() => {
-        const vpH = viewportRef.current?.getBoundingClientRect().height || baseFitH;
-        const topAligned = topAlignedPan(
-          canvasDimsRef.current.displayH * camRef.current.zoom,
-          vpH
-        );
-        camRef.current.panX = topAligned.x;
-        camRef.current.panY = topAligned.y;
-        camRef.current.targetPanX = topAligned.x;
-        camRef.current.targetPanY = topAligned.y;
-        setCommittedPan(topAligned);
+        if (userInteractedRef.current) return;
+        const topPan = computeTopPan(camRef.current.zoom);
+        camRef.current.panX = topPan.x;
+        camRef.current.panY = topPan.y;
+        camRef.current.targetPanX = topPan.x;
+        camRef.current.targetPanY = topPan.y;
+        setCommittedPan(topPan);
         applyGpuTransform();
-        onZoomChange?.(camRef.current.zoom, topAligned);
+        onZoomChange?.(camRef.current.zoom, topPan);
       });
       return () => cancelAnimationFrame(raf);
       // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
+    }, [activePage.id, baseDisplayH, baseFitH, scrollTopOnPageChange]);
 
     // V3.5 (P1-13) : préchargement silencieux des tuiles de la page suivante (après ~1,2 s)
     useEffect(() => {
@@ -521,6 +590,7 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
     const centerOnItem = useCallback(
       (item: FlyerItem) => {
         if (!visualCanvas) return;
+        userInteractedRef.current = true;
         const targetZ = Math.max(camRef.current.targetZoom, 1.35);
         const s = visualCanvas.fitScale * targetZ;
         const itemCenterX =
@@ -593,19 +663,23 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
 
         // Non-zoom wheel / 2-finger MacBook trackpad scroll -> smooth pan!
         const c = camRef.current;
-        const capturePan = shouldCaptureWheelPan({
-          isFullscreen,
-          zoom: c.targetZoom,
-          pan: { x: c.targetPanX, y: c.targetPanY },
-          deltaX: e.deltaX,
-          deltaY: e.deltaY,
-        });
+        const pageOverflows = !doesPageFitViewport(c.targetZoom);
+        const capturePan =
+          pageOverflows ||
+          shouldCaptureWheelPan({
+            isFullscreen,
+            zoom: c.targetZoom,
+            pan: { x: c.targetPanX, y: c.targetPanY },
+            deltaX: e.deltaX,
+            deltaY: e.deltaY,
+          });
 
         if (!capturePan) {
           return;
         }
 
         e.preventDefault();
+        userInteractedRef.current = true;
         const dx = normalizeWheelDelta(e.deltaX, e.deltaMode);
         const dy = normalizeWheelDelta(e.deltaY, e.deltaMode);
         const nextPan = clampPan(
@@ -627,6 +701,7 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
       const handleGestureStart = (rawEvent: Event) => {
         const e = rawEvent as SafariGestureEvent;
         e.preventDefault();
+        userInteractedRef.current = true;
         onDetectedDeviceChange?.("pinch");
         const rect = vp.getBoundingClientRect();
         safariGestureRef.current = {
@@ -652,7 +727,7 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
         );
         const ratio = nextZoom / Math.max(0.01, g.startZoom);
         const nextPan =
-          nextZoom <= 1.0 && nextZoom < g.startZoom
+          doesPageFitViewport(nextZoom) && nextZoom < g.startZoom
             ? { x: 0, y: 0 }
             : clampPan(
                 {
@@ -687,6 +762,7 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
 
         if (e.touches.length === 2) {
           e.preventDefault();
+          userInteractedRef.current = true;
           const t0 = e.touches[0];
           const t1 = e.touches[1];
           const geom = computePinchGeometry(
@@ -716,6 +792,7 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
 
           if (isDoubleTap && !quickCircleMode) {
             e.preventDefault();
+            userInteractedRef.current = true;
             touchStateRef.current = {
               ...ts,
               mode: "one_hand_zoom",
@@ -778,7 +855,7 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
             maxZoom: MAX_FLYER_ZOOM,
           });
           const clamped =
-            result.zoom <= 1.0 && result.zoom < ts.startZoom
+            doesPageFitViewport(result.zoom) && result.zoom < ts.startZoom
               ? { x: 0, y: 0 }
               : clampPan(result.pan, result.zoom);
           c.zoom = result.zoom;
@@ -808,7 +885,7 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
             const cy = ts.anchorY - (rect.top + rect.height / 2);
             const ratio = nextZoom / Math.max(0.01, ts.startZoom);
             const nextPan =
-              nextZoom <= 1.0 && nextZoom < ts.startZoom
+              doesPageFitViewport(nextZoom) && nextZoom < ts.startZoom
                 ? { x: 0, y: 0 }
                 : clampPan(
                     {
@@ -829,6 +906,7 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
         } else if (e.touches.length === 1 && ts.mode === "pan") {
           const canTouchPan =
             isFullscreen ||
+            !doesPageFitViewport(c.zoom) ||
             c.zoom > 1.02 ||
             Math.abs(c.panX) > 1 ||
             Math.abs(c.panY) > 1;
@@ -839,6 +917,7 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
           const dy = t.clientY - ts.startTouch.y;
           if (Math.abs(dx) > 6 || Math.abs(dy) > 6) {
             e.preventDefault();
+            userInteractedRef.current = true;
             const stepX = t.clientX - ts.lastTouch.x;
             const stepY = t.clientY - ts.lastTouch.y;
             ts.lastTouch = { x: t.clientX, y: t.clientY };
@@ -881,11 +960,11 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
           c.dragging = false;
           setIsPanning(false);
           if (ts.mode === "one_hand_zoom" && !ts.oneHandMoved) {
-            // Quick double-tap without drag -> smooth spring toggle 100% <-> 185%
+            // Quick double-tap without drag -> toggle default zoom <-> 150%
             if (c.targetZoom > 1.25) {
               resetCamera();
             } else {
-              zoomAnchoredTo(1.85, ts.anchorX, ts.anchorY, false);
+              zoomAnchoredTo(1.5, ts.anchorX, ts.anchorY, false);
             }
           } else if (Math.abs(c.vx) > 1.2 || Math.abs(c.vy) > 1.2) {
             startPhysicsLoop();
@@ -920,6 +999,7 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
       quickCircleMode,
       zoomAnchoredTo,
       clampPan,
+      doesPageFitViewport,
       applyGpuTransform,
       onZoomChange,
       onDetectedDeviceChange,
@@ -961,7 +1041,7 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
         ref={viewportRef}
         style={{
           ...backgroundStyle,
-          touchAction: isFullscreen || committedZoom > 1.02 ? "none" : "pan-y",
+          touchAction: "none",
         }}
         onMouseDown={(e) => {
           if (e.button !== 0) return;
@@ -985,6 +1065,7 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
           const dx = e.clientX - d.startClientX;
           const dy = e.clientY - d.startClientY;
           if (Math.abs(dx) > 5 || Math.abs(dy) > 5) {
+            userInteractedRef.current = true;
             const c = camRef.current;
             if (!d.moved) {
               d.moved = true;
@@ -1040,7 +1121,7 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
           if (camRef.current.targetZoom > 1.25) {
             resetCamera();
           } else {
-            zoomAnchoredTo(1.85, e.clientX, e.clientY, false);
+            zoomAnchoredTo(1.5, e.clientX, e.clientY, false);
           }
         }}
         className={`relative flex-1 overflow-hidden overscroll-none flex items-center justify-center select-none ${
@@ -1050,6 +1131,7 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
         {/* Single GPU Transform Layer (commits to native pixels once gesture settles!) */}
         <div
           ref={stageRef}
+          data-flyer-stage="true"
           style={{
             transform: `translate3d(${committedPan.x}px, ${committedPan.y}px, 0)`,
             width: `${visualCanvas.displayW}px`,
@@ -1098,7 +1180,7 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
               const topPx = (-it.top / visualCanvas.res - visualCanvas.pageTopPx) * s;
               const wPx = ((it.right - it.left) / visualCanvas.res) * s;
               const hPx = ((it.top - it.bottom) / visualCanvas.res) * s;
-              if (wPx < 18 || hPx < 18) return null;
+              if (wPx < 14 || hPx < 14) return null;
 
               const hovered = hoveredItemId === it.id && !isPanning;
               const added = isInList(it.id);
@@ -1107,6 +1189,7 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
               const nearBottom = topPx + hPx > visualCanvas.displayH - 56;
               const timing = itemTimingMap.get(it.id);
               const isExpiredOffer = Boolean(timing?.isExpired);
+              if (isExpiredOffer && !showExpiredHotspots) return null;
               const isLimitedDays = Boolean(timing?.isLimitedDays);
 
               const score10 = itemScores.get(it.id) ?? 5.5;

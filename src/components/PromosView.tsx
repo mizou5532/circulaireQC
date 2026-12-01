@@ -3,10 +3,12 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
+  ArrowUpDown,
   Award,
   Check,
   ChevronDown,
   ChevronUp,
+  Coffee,
   Flame,
   Gift,
   Heart,
@@ -14,6 +16,7 @@ import {
   Leaf,
   Plus,
   RefreshCw,
+  Search,
   ShieldCheck,
   ShoppingBag,
   Sparkles,
@@ -22,6 +25,7 @@ import {
   Utensils,
   X,
 } from "lucide-react";
+import type { DefaultPromosSortId } from "@/lib/appearance";
 import { getClientCache, setClientCache } from "@/lib/client-cache";
 import { matchesOfferTimingFilter, resolveOfferTiming } from "@/lib/offer-timing";
 import { analyzeProductAnatomy } from "@/lib/product-anatomy";
@@ -31,7 +35,7 @@ import type {
   WeeklyPromosResponse,
 } from "@/lib/promos-engine";
 import { getFoodEmoji } from "@/lib/search-taxonomy";
-import { formatCAD } from "@/lib/pricing";
+import { formatCAD, searchTextMatches } from "@/lib/pricing";
 import type { FavoriteMerchant, FlyerItem, OfferTimingFilter } from "@/lib/types";
 
 type AspectTab =
@@ -39,12 +43,15 @@ type AspectTab =
   | "proteines"
   | "fruits_legumes"
   | "essentiels"
+  | "boissons_collations"
   | "fidelite_eclair"
   | "duel";
 
 interface PromosViewProps {
   postalCode: string;
   defaultHalal: boolean;
+  defaultTimingFilter?: OfferTimingFilter;
+  defaultSort?: DefaultPromosSortId;
   favoriteMerchants: FavoriteMerchant[];
   isInList: (flyerItemId: number) => boolean;
   isWatched?: (name: string) => boolean;
@@ -58,6 +65,7 @@ const ASPECT_TABS: Array<{ id: AspectTab; label: string; emoji: string }> = [
   { id: "proteines", label: "Viandes & protéines", emoji: "🥩" },
   { id: "fruits_legumes", label: "Fruits & légumes", emoji: "🥬" },
   { id: "essentiels", label: "Essentiels & laitiers", emoji: "🧈" },
+  { id: "boissons_collations", label: "Boissons & collations", emoji: "🥤" },
   { id: "fidelite_eclair", label: "Points & éclair", emoji: "🎁" },
   { id: "duel", label: "Duel bannières", emoji: "🏆" },
 ];
@@ -433,6 +441,8 @@ function PromoDealCard({
 export function PromosView({
   postalCode,
   defaultHalal,
+  defaultTimingFilter = "active",
+  defaultSort = "score",
   favoriteMerchants,
   isInList,
   isWatched,
@@ -444,7 +454,9 @@ export function PromosView({
   const [halalOnly, setHalalOnly] = useState(defaultHalal);
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [noTrapsOnly, setNoTrapsOnly] = useState(false);
-  const [timingFilter, setTimingFilter] = useState<OfferTimingFilter>("active");
+  const [timingFilter, setTimingFilter] = useState<OfferTimingFilter>(defaultTimingFilter);
+  const [sortBy, setSortBy] = useState<DefaultPromosSortId>(defaultSort);
+  const [searchQuery, setSearchQuery] = useState("");
   const [selectedBanner, setSelectedBanner] = useState<string | null>(null);
   const [showHowItWorks, setShowHowItWorks] = useState(false);
   const [refreshNonce, setRefreshNonce] = useState(0);
@@ -459,7 +471,7 @@ export function PromosView({
     [favoritesOnly, favoriteMerchants]
   );
 
-  const cacheKey = `promos:v2:${postalCode}:${halalOnly ? "1" : "0"}:${noTrapsOnly ? "1" : "0"}:${favNamesParam}`;
+  const cacheKey = `promos:v41:${postalCode}:${halalOnly ? "1" : "0"}:${noTrapsOnly ? "1" : "0"}:${favNamesParam}`;
   void cacheTick;
   const data = getClientCache<WeeklyPromosResponse>(cacheKey) ?? null;
   const loading = !data && !errorMsg;
@@ -497,9 +509,16 @@ export function PromosView({
     };
   }, [cacheKey, postalCode, halalOnly, noTrapsOnly, favNamesParam, refreshNonce]);
 
-  const filterByBannerAndTiming = (list: PromoDealItem[]) =>
-    list.filter((i) => {
+  const filterAndSortDeals = (list: PromoDealItem[]) => {
+    const q = searchQuery.trim();
+    const filtered = list.filter((i) => {
       if (selectedBanner && i.merchant.toLowerCase() !== selectedBanner.toLowerCase()) {
+        return false;
+      }
+      if (
+        q.length >= 2 &&
+        !searchTextMatches(`${i.name} ${i.brand ?? ""} ${i.merchant} ${i.aisle}`, q)
+      ) {
         return false;
       }
       const timing = resolveOfferTiming({
@@ -512,37 +531,73 @@ export function PromosView({
       return matchesOfferTimingFilter(timing, timingFilter, false);
     });
 
-  // V3.5 (P1-11) : « Voir tout » affiche TOUTES les aubaines vérifiées (et plus seulement le Top)
+    if (sortBy === "score") return filtered;
+    return [...filtered].sort((a, b) => {
+      if (sortBy === "discount") {
+        const da = a.discountPercent ?? -1;
+        const db = b.discountPercent ?? -1;
+        if (db !== da) return db - da;
+        return b.quickScore10 - a.quickScore10;
+      }
+      if (sortBy === "price") {
+        const pa = a.price ?? 999;
+        const pb = b.price ?? 999;
+        if (pa !== pb) return pa - pb;
+        return b.quickScore10 - a.quickScore10;
+      }
+      // sortBy === "unit"
+      const unitMetric = (it: PromoDealItem): number | null => {
+        const u = it.unitInfo;
+        if (u?.per100g !== null && u?.per100g !== undefined) return u.per100g;
+        if (u?.per100ml !== null && u?.per100ml !== undefined) return u.per100ml;
+        if (u?.perLb !== null && u?.perLb !== undefined) return u.perLb / 4.53592;
+        return null;
+      };
+      const ua = unitMetric(a);
+      const ub = unitMetric(b);
+      if (ua !== null && ub !== null && Math.abs(ua - ub) > 0.005) return ua - ub;
+      if (ua !== null && ub === null) return -1;
+      if (ua === null && ub !== null) return 1;
+      return b.quickScore10 - a.quickScore10;
+    });
+  };
+
+  // V3.5/V4.1 : « Voir tout » affiche TOUTES les aubaines vérifiées (jusqu'à 120)
   const [showAllGreat, setShowAllGreat] = useState(false);
   const surprises = useMemo(
     () =>
-      filterByBannerAndTiming(
+      filterAndSortDeals(
         showAllGreat && (data?.allGreatDeals?.length ?? 0) > 0
           ? (data?.allGreatDeals ?? [])
           : (data?.biggestSurprises ?? [])
       ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data?.biggestSurprises, data?.allGreatDeals, selectedBanner, showAllGreat, timingFilter]
+    [data?.biggestSurprises, data?.allGreatDeals, selectedBanner, showAllGreat, timingFilter, sortBy, searchQuery]
   );
   const proteins = useMemo(
-    () => filterByBannerAndTiming(data?.proteinShocks ?? []),
+    () => filterAndSortDeals(data?.proteinShocks ?? []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data?.proteinShocks, selectedBanner, timingFilter]
+    [data?.proteinShocks, selectedBanner, timingFilter, sortBy, searchQuery]
   );
   const produce = useMemo(
-    () => filterByBannerAndTiming(data?.produceSurprises ?? []),
+    () => filterAndSortDeals(data?.produceSurprises ?? []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data?.produceSurprises, selectedBanner, timingFilter]
+    [data?.produceSurprises, selectedBanner, timingFilter, sortBy, searchQuery]
   );
   const essentials = useMemo(
-    () => filterByBannerAndTiming(data?.pantryDairyHits ?? []),
+    () => filterAndSortDeals(data?.pantryDairyHits ?? []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data?.pantryDairyHits, selectedBanner, timingFilter]
+    [data?.pantryDairyHits, selectedBanner, timingFilter, sortBy, searchQuery]
+  );
+  const beveragesSnacks = useMemo(
+    () => filterAndSortDeals(data?.beveragesSnacksHits ?? []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [data?.beveragesSnacksHits, selectedBanner, timingFilter, sortBy, searchQuery]
   );
   const loyaltyFlash = useMemo(
-    () => filterByBannerAndTiming(data?.loyaltyAndFlash ?? []),
+    () => filterAndSortDeals(data?.loyaltyAndFlash ?? []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data?.loyaltyAndFlash, selectedBanner, timingFilter]
+    [data?.loyaltyAndFlash, selectedBanner, timingFilter, sortBy, searchQuery]
   );
 
   const activeItems =
@@ -554,11 +609,18 @@ export function PromosView({
           ? produce
           : aspect === "essentiels"
             ? essentials
-            : aspect === "fidelite_eclair"
-              ? loyaltyFlash
-              : [];
+            : aspect === "boissons_collations"
+              ? beveragesSnacks
+              : aspect === "fidelite_eclair"
+                ? loyaltyFlash
+                : [];
 
-  const showPodium = aspect === "surprises" && !selectedBanner && surprises.length >= 3;
+  const showPodium =
+    aspect === "surprises" &&
+    !selectedBanner &&
+    sortBy === "score" &&
+    searchQuery.trim().length < 2 &&
+    surprises.length >= 3;
   const gridItems = showPodium ? surprises.slice(3) : activeItems;
 
   const activeCategoryMeta: Record<
@@ -568,7 +630,7 @@ export function PromosView({
     surprises: {
       title: "Sélection vérifiée de la semaine",
       subtitle:
-        "Classé par note /10 (prix au 100 g, rabais confirmés), records historiques en départage — au plus 3 offres par bannière dans le Top.",
+        "Classé par note /10 (prix au 100 g, rabais confirmés et repères québécois), records historiques en départage.",
       icon: <Sparkles className="h-4 w-4" />,
     },
     proteines: {
@@ -583,8 +645,13 @@ export function PromosView({
     },
     essentiels: {
       title: "Essentiels, produits laitiers & garde-manger",
-      subtitle: "Beurre, fromages, café, pâtes, huiles et incontournables sous leur prix habituel.",
+      subtitle: "Beurre, lait, fromages, yogourt, pâtes, huiles et incontournables sous leur prix habituel.",
       icon: <ShoppingBag className="h-4 w-4" />,
+    },
+    boissons_collations: {
+      title: "Boissons, café & collations",
+      subtitle: "Boissons énergisantes (Red Bull), café, jus, eau pétillante, croustilles et crème glacée.",
+      icon: <Coffee className="h-4 w-4" />,
     },
     fidelite_eclair: {
       title: "Points fidélité & offres éclair",
@@ -780,6 +847,61 @@ export function PromosView({
             </button>
           </div>
         </div>
+
+        {/* V4.1 Inline Search + Sort Bar inside Aubaines */}
+        {aspect !== "duel" && (
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <div className="relative flex-1 min-w-[200px] max-w-sm">
+              <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-[#7F8782]" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Filtrer les aubaines (ex. poulet, fromage, Red Bull…)"
+                className="w-full rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] py-1.5 pl-8.5 pr-7 text-xs font-medium text-[#181C1A] focus:border-[#114B3C] focus:bg-white focus:outline-none"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery("")}
+                  aria-label="Effacer le filtre"
+                  className="absolute right-2 top-2 text-[#7F8782] hover:text-[#181C1A] cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+
+            <div
+              className="flex flex-wrap items-center gap-1"
+              role="group"
+              aria-label="Trier les aubaines"
+            >
+              <ArrowUpDown className="h-3.5 w-3.5 text-[#7F8782] mr-0.5 hidden sm:inline" />
+              {(
+                [
+                  { id: "score", label: "Note /10" },
+                  { id: "discount", label: "Rabais %" },
+                  { id: "price", label: "Prix bas" },
+                  { id: "unit", label: "$/100g-ml" },
+                ] as Array<{ id: DefaultPromosSortId; label: string }>
+              ).map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => setSortBy(s.id)}
+                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
+                    sortBy === s.id
+                      ? "border-[#114B3C] bg-[#114B3C] text-white"
+                      : "border-[#E5DFD3] bg-[#FAF8F4] text-[#535C57] hover:border-[#114B3C]"
+                  }`}
+                >
+                  {s.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Compact Quick Banner Filter Chips */}
         {data && data.bannerLeaderboard.length > 0 && aspect !== "duel" && (

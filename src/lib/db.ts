@@ -323,7 +323,7 @@ export function getWeeklyRecordCandidates(params: {
 } {
   const db = getDb();
   const cleanPostal = params.postalCode.toUpperCase().replace(/\s+/g, "");
-  const limit = Math.min(Math.max(params.limit ?? 900, 100), 1400);
+  const limit = Math.min(Math.max(params.limit ?? 1400, 100), 1800);
   const nowIso = new Date().toISOString();
 
   const activeSql = `
@@ -334,18 +334,18 @@ export function getWeeklyRecordCandidates(params: {
       sale_story, cutout_image_url, valid_from, valid_to
     FROM price_snapshots
     WHERE postal_code = ?
-      AND price >= 0.79 AND price <= 40
+      AND price >= 0.79 AND price <= 35
       AND cutout_image_url IS NOT NULL
       AND (valid_to IS NULL OR valid_to >= ?)
     ORDER BY
+      CASE WHEN aisle IN ('Viandes & poissons', 'Fruits & légumes', 'Produits laitiers & œufs', 'Boissons', 'Garde-manger', 'Boulangerie', 'Surgelés')
+           THEN 1 ELSE 0 END DESC,
       CASE WHEN original_price IS NOT NULL AND original_price > price
            THEN ((original_price - price) / original_price)
            ELSE 0 END DESC,
-      CASE WHEN aisle IN ('Viandes & poissons', 'Fruits & légumes', 'Produits laitiers & œufs', 'Garde-manger', 'Boulangerie')
-           THEN 1 ELSE 0 END DESC,
       price ASC,
       flyer_item_id ASC
-    LIMIT 1800
+    LIMIT 2400
   `;
 
   let rawRows = db.prepare(activeSql).all(cleanPostal, nowIso) as unknown as SnapshotDealRow[];

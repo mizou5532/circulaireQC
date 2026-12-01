@@ -46,7 +46,11 @@ import {
   SURFACE_OPTIONS,
   type ContainerWidthId,
   type CornerStyleId,
+  type DefaultCompareSortId,
+  type DefaultFavOfferSortId,
   type DefaultFlyerViewId,
+  type DefaultPromosSortId,
+  type DefaultTimingFilterId,
   type DensityId,
   type FlyerGridStyleId,
   type FontScaleId,
@@ -57,6 +61,7 @@ import {
   type UserAppearanceSettings,
 } from "@/lib/appearance";
 import {
+  clampDefaultStartZoom,
   DEFAULT_FLYER_DEVICE_NAV_PREFS,
   type FlyerDeviceNavPrefs,
   type FlyerInputMode,
@@ -1223,6 +1228,82 @@ export function SettingsModal({
                         />
                       </div>
                     </div>
+
+                    {/* V4.1 Starting Zoom Picker (25% -> 150%, default 60%) + Top-of-page toggle */}
+                    <div className="space-y-2.5 pt-3 border-t border-[#EFEAE0]">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="text-xs font-extrabold text-[#181C1A]">
+                            Zoom de départ à l&apos;ouverture du circulaire
+                          </div>
+                          <p className="text-[11px] text-[#535C57]">
+                            Choisis la taille d&apos;affichage idéale pour cet écran (zoom libre de 25 % à 400 %).
+                          </p>
+                        </div>
+                        <span className="rounded-lg bg-[#E6F2EE] border border-[#B6DDD0] px-2.5 py-1 font-mono text-xs font-black text-[#114B3C]">
+                          {Math.round((deviceNavPrefs.defaultZoom ?? 0.6) * 100)} %
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap gap-1.5">
+                        {[0.4, 0.5, 0.6, 0.75, 1.0, 1.25].map((preset) => {
+                          const active = Math.abs((deviceNavPrefs.defaultZoom ?? 0.6) - preset) < 0.02;
+                          return (
+                            <button
+                              key={preset}
+                              type="button"
+                              onClick={() =>
+                                onChangeDeviceNavPrefs({
+                                  ...deviceNavPrefs,
+                                  defaultZoom: preset,
+                                })
+                              }
+                              className={`rounded-xl border px-2.5 py-1.5 font-mono text-xs font-bold transition cursor-pointer ${
+                                active
+                                  ? "border-[#114B3C] bg-[#114B3C] text-white"
+                                  : "border-[#E5DFD3] bg-[#FAF8F4] text-[#535C57] hover:border-[#114B3C]"
+                              }`}
+                            >
+                              {Math.round(preset * 100)} %{preset === 0.6 ? " (défaut)" : ""}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className="flex items-center gap-3">
+                        <span className="font-mono text-[10px] font-bold text-[#7F8782]">25 %</span>
+                        <input
+                          type="range"
+                          min={25}
+                          max={150}
+                          step={5}
+                          value={Math.round((deviceNavPrefs.defaultZoom ?? 0.6) * 100)}
+                          onChange={(e) =>
+                            onChangeDeviceNavPrefs({
+                              ...deviceNavPrefs,
+                              defaultZoom: clampDefaultStartZoom(Number(e.target.value) / 100),
+                            })
+                          }
+                          aria-label="Zoom de départ du circulaire en pourcentage"
+                          className="flex-1 accent-[#114B3C] cursor-pointer"
+                        />
+                        <span className="font-mono text-[10px] font-bold text-[#7F8782]">150 %</span>
+                      </div>
+
+                      <div className="border-t border-[#EFEAE0] pt-1">
+                        <ToggleRow
+                          title="Toujours ouvrir tout en haut de la page au changement de page"
+                          description="Lorsque tu passes à la page suivante ou précédente, le lecteur t'amène automatiquement au sommet de la page."
+                          checked={deviceNavPrefs.scrollTopOnPageChange ?? true}
+                          onToggle={() =>
+                            onChangeDeviceNavPrefs({
+                              ...deviceNavPrefs,
+                              scrollTopOnPageChange: !(deviceNavPrefs.scrollTopOnPageChange ?? true),
+                            })
+                          }
+                        />
+                      </div>
+                    </div>
                   </div>
                 )}
 
@@ -1294,6 +1375,34 @@ export function SettingsModal({
 
                   <div className="divide-y divide-[#EFEAE0] border-t border-[#EFEAE0] pt-1">
                     <ToggleRow
+                      title="Ouvrir l'inspecteur latéral au clic sur un produit"
+                      description="Affiche les détails et prix concurrents dans la barre de droite sans fenêtre pop-up (désactive pour ouvrir directement la fiche complète)."
+                      checked={appearance.autoOpenInspector}
+                      onToggle={() =>
+                        onUpdateAppearance({ autoOpenInspector: !appearance.autoOpenInspector })
+                      }
+                    />
+                    <ToggleRow
+                      title="Replier la colonne des sections (gauche) par défaut"
+                      description="Donne plus d'espace horizontal à la page du circulaire dès l'ouverture."
+                      checked={appearance.defaultRailCollapsed}
+                      onToggle={() =>
+                        onUpdateAppearance({
+                          defaultRailCollapsed: !appearance.defaultRailCollapsed,
+                        })
+                      }
+                    />
+                    <ToggleRow
+                      title="Ouvrir le panneau Ma Liste / Inspecteur (droite) par défaut"
+                      description="Garde ta liste d'achats visible à droite pendant que tu consultes le circulaire."
+                      checked={appearance.defaultRightDockOpen}
+                      onToggle={() =>
+                        onUpdateAppearance({
+                          defaultRightDockOpen: !appearance.defaultRightDockOpen,
+                        })
+                      }
+                    />
+                    <ToggleRow
                       title="Activer le Mode Encerclage rapide par défaut"
                       description="1 clic sur un produit dans le circulaire l'encercle et l'ajoute directement à ta liste."
                       checked={appearance.defaultQuickCircle}
@@ -1311,6 +1420,142 @@ export function SettingsModal({
                         })
                       }
                     />
+                    <ToggleRow
+                      title="Afficher les offres expirées (grisées) sur le circulaire"
+                      description="Indique visuellement les spéciaux de fin de semaine déjà terminés (désactive pour les masquer complètement)."
+                      checked={appearance.showExpiredOnFlyer}
+                      onToggle={() =>
+                        onUpdateAppearance({
+                          showExpiredOnFlyer: !appearance.showExpiredOnFlyer,
+                        })
+                      }
+                    />
+                  </div>
+                </div>
+
+                {/* V4.1 Default Filters & Sorting Preferences Across App */}
+                <div className="qc-card p-4 space-y-3.5">
+                  <div className="flex items-center gap-2 font-extrabold text-sm text-[#181C1A]">
+                    <SlidersHorizontal className="h-4 w-4 text-[#114B3C]" />
+                    Filtres &amp; tris par défaut dans l&apos;application
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] font-bold text-[#535C57]">
+                      Période affichée par défaut (Aubaines, Favoris, Comparer)
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {(
+                        [
+                          { id: "active", label: "🟢 En cours" },
+                          { id: "all", label: "📋 Tous" },
+                          { id: "upcoming", label: "🟣 Sem. prochaine" },
+                        ] as Array<{ id: DefaultTimingFilterId; label: string }>
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => onUpdateAppearance({ defaultTimingFilter: opt.id })}
+                          className={`rounded-xl border py-2 text-xs font-bold transition cursor-pointer ${
+                            appearance.defaultTimingFilter === opt.id
+                              ? "border-[#114B3C] bg-[#E6F2EE] text-[#114B3C]"
+                              : "border-[#E5DFD3] bg-[#FAF8F4] text-[#535C57]"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5 border-t border-[#EFEAE0] pt-3">
+                    <div className="text-[11px] font-bold text-[#535C57]">
+                      Tri par défaut des offres dans « ⭐ Mes Favoris »
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
+                      {(
+                        [
+                          { id: "unit", label: "$/100 ml-g" },
+                          { id: "per_container", label: "$/can. ou u." },
+                          { id: "price", label: "Prix affiché" },
+                          { id: "score", label: "Note /10" },
+                          { id: "discount", label: "Rabais %" },
+                        ] as Array<{ id: DefaultFavOfferSortId; label: string }>
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => onUpdateAppearance({ defaultFavOfferSort: opt.id })}
+                          className={`rounded-xl border py-2 px-2 text-xs font-bold transition cursor-pointer ${
+                            appearance.defaultFavOfferSort === opt.id
+                              ? "border-[#114B3C] bg-[#E6F2EE] text-[#114B3C]"
+                              : "border-[#E5DFD3] bg-[#FAF8F4] text-[#535C57]"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 border-t border-[#EFEAE0] pt-3">
+                    <div className="space-y-1.5">
+                      <div className="text-[11px] font-bold text-[#535C57]">
+                        Tri par défaut dans « 🔥 Aubaines »
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {(
+                          [
+                            { id: "score", label: "Note /10" },
+                            { id: "discount", label: "Rabais %" },
+                            { id: "price", label: "Prix bas" },
+                            { id: "unit", label: "$/100g-ml" },
+                          ] as Array<{ id: DefaultPromosSortId; label: string }>
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => onUpdateAppearance({ defaultPromosSort: opt.id })}
+                            className={`rounded-xl border py-1.5 text-xs font-bold transition cursor-pointer ${
+                              appearance.defaultPromosSort === opt.id
+                                ? "border-[#114B3C] bg-[#E6F2EE] text-[#114B3C]"
+                                : "border-[#E5DFD3] bg-[#FAF8F4] text-[#535C57]"
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <div className="text-[11px] font-bold text-[#535C57]">
+                        Tri par défaut dans « Comparer »
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {(
+                          [
+                            { id: "price", label: "Prix bas" },
+                            { id: "unit", label: "$/100g-ml" },
+                            { id: "score", label: "Note /10" },
+                            { id: "discount", label: "Rabais %" },
+                          ] as Array<{ id: DefaultCompareSortId; label: string }>
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => onUpdateAppearance({ defaultCompareSort: opt.id })}
+                            className={`rounded-xl border py-1.5 text-xs font-bold transition cursor-pointer ${
+                              appearance.defaultCompareSort === opt.id
+                                ? "border-[#114B3C] bg-[#E6F2EE] text-[#114B3C]"
+                                : "border-[#E5DFD3] bg-[#FAF8F4] text-[#535C57]"
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                   </div>
                 </div>
 

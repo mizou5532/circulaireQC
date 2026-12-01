@@ -4,7 +4,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowRight,
   BookOpen,
-  Bot,
   ChevronDown,
   Cloud,
   CreditCard,
@@ -1035,7 +1034,7 @@ export function AppShell() {
             targetPrice,
             preferredUnit: "item",
             category: suggestFavoriteCategory(item.name, item.aisle),
-            referenceImageUrl: item.cutoutImageUrl ?? null,
+            referenceImageUrl: null,
             pantryStatus: "low",
             createdAt: new Date().toISOString(),
           },
@@ -1483,30 +1482,6 @@ export function AppShell() {
                           </div>
                         </button>
 
-                        <button
-                          type="button"
-                          role="menuitem"
-                          onClick={() => openSettings("ai")}
-                          className="w-full flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left hover:bg-[#FAF8F4] transition cursor-pointer"
-                        >
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#E6F2EE] text-[#114B3C]">
-                              <Bot className="h-4 w-4" />
-                            </div>
-                            <div className="min-w-0">
-                              <div className="text-xs font-extrabold text-[#181C1A]">
-                                Connexion IA (MCP)
-                              </div>
-                              <div className="text-[10px] text-[#535C57]">
-                                Brancher Claude, ChatGPT, Cursor…
-                              </div>
-                            </div>
-                          </div>
-                          {profile.aiAccess?.enabled && (
-                            <span className="h-2 w-2 rounded-full bg-[#1C9E63] shrink-0" />
-                          )}
-                        </button>
-
                         <div className="border-t border-[#EFEAE0] pt-1.5 px-1">
                           <button
                             type="button"
@@ -1677,6 +1652,10 @@ export function AppShell() {
                   defaultQuickCircle={appearance.defaultQuickCircle}
                   defaultShowHotspots={appearance.defaultShowHotspots}
                   defaultFullscreenBackdrop={appearance.defaultFullscreenBackdrop}
+                  autoOpenInspector={appearance.autoOpenInspector}
+                  defaultRailCollapsed={appearance.defaultRailCollapsed}
+                  defaultRightDockOpen={appearance.defaultRightDockOpen}
+                  showExpiredOnFlyer={appearance.showExpiredOnFlyer}
                   shoppingListNode={
                     <ShoppingListView
                       compact
@@ -1792,6 +1771,8 @@ export function AppShell() {
               <PromosView
                 postalCode={profile.postalCode}
                 defaultHalal={profile.halalPreference}
+                defaultTimingFilter={appearance.defaultTimingFilter}
+                defaultSort={appearance.defaultPromosSort}
                 favoriteMerchants={profile.favoriteMerchants}
                 isInList={isInList}
                 isWatched={isWatchedProduct}
@@ -1808,6 +1789,8 @@ export function AppShell() {
                 initialQuery={compareQuery}
                 onQueryChange={(q) => setCompareQuery(q)}
                 priceMatchStore={profile.priceMatchStore}
+                defaultTimingFilter={appearance.defaultTimingFilter}
+                defaultSort={appearance.defaultCompareSort}
                 loyaltyCards={profile.loyaltyCards}
                 flyers={flyers}
                 favoriteMerchants={profile.favoriteMerchants}
@@ -1883,6 +1866,8 @@ export function AppShell() {
               <FavoritesView
                 postalCode={profile.postalCode}
                 priceMatchStore={profile.priceMatchStore}
+                defaultTimingFilter={appearance.defaultTimingFilter}
+                defaultOfferSort={appearance.defaultFavOfferSort}
                 flyers={flyers}
                 flyersLoading={flyersLoading}
                 customStoreFilters={profile.customStoreFilters ?? []}
@@ -2249,23 +2234,6 @@ export function AppShell() {
               >
                 <Settings className="h-4 w-4 text-[#114B3C]" />
                 <span className="text-xs font-bold text-[#181C1A]">Réglages</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => openSettings("ai")}
-                className="col-span-2 flex items-center justify-between gap-2.5 rounded-xl border border-[#B6DDD0] bg-[#F3FAF7] p-3 text-left"
-              >
-                <div className="flex items-center gap-2.5">
-                  <Bot className="h-4 w-4 text-[#114B3C]" />
-                  <span className="text-xs font-extrabold text-[#114B3C]">
-                    Connexion IA (MCP / ChatGPT / API)
-                  </span>
-                </div>
-                {profile.aiAccess?.enabled && (
-                  <span className="rounded-full bg-[#114B3C] px-2 py-0.5 text-[10px] font-bold text-white">
-                    Actif
-                  </span>
-                )}
               </button>
             </div>
           </div>

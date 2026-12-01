@@ -72,6 +72,11 @@ interface FlyerViewerProps {
   defaultQuickCircle?: boolean;
   defaultShowHotspots?: boolean;
   defaultFullscreenBackdrop?: "matched" | "black" | "white";
+  /** V4.1 : préférences d'ouverture du studio circulaire */
+  autoOpenInspector?: boolean;
+  defaultRailCollapsed?: boolean;
+  defaultRightDockOpen?: boolean;
+  showExpiredOnFlyer?: boolean;
   /** V4 (Combo D) : panneau Ma Liste intégré dans le dock droit (2 onglets Ma Liste / Inspecteur) */
   shoppingListNode?: ReactNode;
   shoppingListCount?: number;
@@ -103,6 +108,10 @@ export function FlyerViewer({
   defaultQuickCircle = false,
   defaultShowHotspots = true,
   defaultFullscreenBackdrop = "matched",
+  autoOpenInspector = true,
+  defaultRailCollapsed = false,
+  defaultRightDockOpen = true,
+  showExpiredOnFlyer = true,
   shoppingListNode,
   shoppingListCount = 0,
   deviceNavPrefs: externalDeviceNavPrefs,
@@ -126,8 +135,8 @@ export function FlyerViewer({
   const [pagePopoverOpen, setPagePopoverOpen] = useState(false);
 
   // V4 Combo B + D UI states
-  const [railCollapsed, setRailCollapsed] = useState(false);
-  const [rightDockOpen, setRightDockOpen] = useState(true);
+  const [railCollapsed, setRailCollapsed] = useState(defaultRailCollapsed);
+  const [rightDockOpen, setRightDockOpen] = useState(defaultRightDockOpen);
   const [rightDockTab, setRightDockTab] = useState<"list" | "inspector">("list");
   const [inspectedItem, setInspectedItem] = useState<FlyerItem | null>(null);
   const [mobileSheetTab, setMobileSheetTab] = useState<"list" | "inspector" | null>(null);
@@ -139,6 +148,7 @@ export function FlyerViewer({
     externalDeviceNavPrefs ?? loadDeviceFlyerNavPrefs()
   );
   const activeNavPrefs = externalDeviceNavPrefs ?? localNavPrefs;
+  const defaultStartZoom = activeNavPrefs.defaultZoom ?? 0.6;
   const [detectedDevice, setDetectedDevice] = useState<WheelDetectedDevice | "touch" | null>(null);
 
   const updateNavPrefs = useCallback(
@@ -180,7 +190,7 @@ export function FlyerViewer({
   });
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [currentPageIdx, setCurrentPageIdx] = useState(0);
-  const [zoom, setZoom] = useState(1);
+  const [zoom, setZoom] = useState(() => defaultStartZoom);
   const [panOffset, setPanOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [showHotspots, setShowHotspots] = useState(defaultShowHotspots);
 
@@ -207,9 +217,8 @@ export function FlyerViewer({
 
   const resetCamera = useCallback(() => {
     canvasRef.current?.resetCamera();
-    setZoom(1);
-    setPanOffset({ x: 0, y: 0 });
-  }, []);
+    setZoom(defaultStartZoom);
+  }, [defaultStartZoom]);
 
   useEffect(() => {
     if (getClientCache<FlyerDetailResponse>(fetchKey)) return;
@@ -295,13 +304,13 @@ export function FlyerViewer({
       const fs = Boolean(document.fullscreenElement);
       setIsFullscreen(fs);
       setPagePopoverOpen(false);
-      setZoom(1);
+      setZoom(defaultStartZoom);
       setPanOffset({ x: 0, y: 0 });
       canvasRef.current?.resetCamera();
     };
     document.addEventListener("fullscreenchange", onFsChange);
     return () => document.removeEventListener("fullscreenchange", onFsChange);
-  }, []);
+  }, [defaultStartZoom]);
 
   const pages = useMemo(() => detail?.pages ?? [], [detail]);
   const activePage = pages[currentPageIdx] ?? null;
@@ -446,15 +455,22 @@ export function FlyerViewer({
     [detail, pages, currentPageIdx]
   );
 
-  // Combo D: Clicking a product opens the Lateral Inspector right next to the flyer (no popup!)
-  const handleInspectFromCanvas = useCallback((it: FlyerItem) => {
-    setInspectedItem(it);
-    setRightDockTab("inspector");
-    setRightDockOpen(true);
-    if (typeof window !== "undefined" && window.innerWidth < 1024) {
-      setMobileSheetTab("inspector");
-    }
-  }, []);
+  // Combo D: Clicking a product opens the Lateral Inspector right next to the flyer (or full modal if disabled in settings)
+  const handleInspectFromCanvas = useCallback(
+    (it: FlyerItem) => {
+      if (!autoOpenInspector) {
+        onSelectItem(it);
+        return;
+      }
+      setInspectedItem(it);
+      setRightDockTab("inspector");
+      setRightDockOpen(true);
+      if (typeof window !== "undefined" && window.innerWidth < 1024) {
+        setMobileSheetTab("inspector");
+      }
+    },
+    [autoOpenInspector, onSelectItem]
+  );
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -1005,38 +1021,43 @@ export function FlyerViewer({
                 <div className="hidden sm:flex items-center gap-0.5 rounded-xl border border-white/15 bg-white/10 px-1 py-0.5">
                   <button
                     type="button"
-                    onClick={() => canvasRef.current?.zoomBy(-0.25)}
-                    className="rounded-lg p-1 text-white/80 hover:bg-white/15 hover:text-white cursor-pointer"
+                    onClick={() => canvasRef.current?.zoomBy(-0.15)}
+                    disabled={zoom <= 0.26}
+                    className="rounded-lg p-1 text-white/80 hover:bg-white/15 hover:text-white cursor-pointer disabled:opacity-30"
                     aria-label="Dézoomer"
-                    title="Dézoomer (-)"
+                    title="Dézoomer (jusqu'à 25 %)"
                   >
                     <ZoomOut className="h-3.5 w-3.5" />
                   </button>
-                  <span
-                    className="min-w-[2.6rem] text-center font-mono text-[11px] font-bold tabular-nums text-white"
-                    aria-live="polite"
-                  >
-                    {Math.round(zoom * 100)} %
-                  </span>
                   <button
                     type="button"
-                    onClick={() => canvasRef.current?.zoomBy(0.25)}
-                    className="rounded-lg p-1 text-white/80 hover:bg-white/15 hover:text-white cursor-pointer"
+                    onClick={resetCamera}
+                    className="min-w-[2.9rem] rounded-lg px-1 py-0.5 text-center font-mono text-[11px] font-bold tabular-nums text-white hover:bg-white/15 cursor-pointer"
+                    aria-live="polite"
+                    title={`Zoom actuel · Cliquer pour revenir au zoom de départ (${Math.round(defaultStartZoom * 100)} %)`}
+                  >
+                    {Math.round(zoom * 100)} %
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => canvasRef.current?.zoomBy(0.2)}
+                    disabled={zoom >= 3.98}
+                    className="rounded-lg p-1 text-white/80 hover:bg-white/15 hover:text-white cursor-pointer disabled:opacity-30"
                     aria-label="Zoomer"
-                    title="Zoomer (+)"
+                    title="Zoomer (jusqu'à 400 %)"
                   >
                     <ZoomIn className="h-3.5 w-3.5" />
                   </button>
-                  {(Math.abs(zoom - 1) > 0.02 || Math.abs(panOffset.x) > 4 || Math.abs(panOffset.y) > 4) && (
+                  {(Math.abs(zoom - defaultStartZoom) > 0.03 || Math.abs(panOffset.x) > 4) && (
                     <button
                       type="button"
                       onClick={resetCamera}
                       className="rounded-lg px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-[#A7E5CE] hover:bg-white/15 cursor-pointer"
-                      aria-label="Revenir au zoom 100 %"
-                      title="Recentrer à 100 % (touche 0)"
+                      aria-label={`Revenir au zoom de départ ${Math.round(defaultStartZoom * 100)} %`}
+                      title={`Revenir au zoom de départ (${Math.round(defaultStartZoom * 100)} %) en haut de la page (touche 0)`}
                     >
                       <RotateCcw className="h-3 w-3 inline mr-0.5" />
-                      100%
+                      {Math.round(defaultStartZoom * 100)}%
                     </button>
                   )}
                 </div>
@@ -1189,10 +1210,13 @@ export function FlyerViewer({
                 baseFitW={fitBox?.w ?? (isFullscreen ? 1120 : 840)}
                 baseFitH={fitBox?.h ?? (isFullscreen ? 840 : 680)}
                 initialZoom={zoom}
+                defaultZoom={defaultStartZoom}
+                scrollTopOnPageChange={activeNavPrefs.scrollTopOnPageChange}
                 prefetchPage={pages[currentPageIdx + 1] ?? null}
                 backgroundStyle={canvasBackgroundStyle}
                 isFullscreen={isFullscreen}
                 showHotspots={showHotspots}
+                showExpiredHotspots={showExpiredOnFlyer}
                 quickCircleMode={quickCircleMode}
                 visualFilter={visualFilter}
                 itemScores={itemScores}

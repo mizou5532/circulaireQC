@@ -16,10 +16,18 @@ export type WheelGestureKind = "pinch_zoom" | "pan";
 export type FlyerInputMode = "auto" | "mouse" | "trackpad" | "touch";
 export type FlyerZoomSensitivity = "slow" | "normal" | "fast";
 
+export const MIN_FLYER_ZOOM_LEVEL = 0.25;
+export const MAX_FLYER_ZOOM_LEVEL = 4.0;
+export const DEFAULT_FLYER_START_ZOOM = 0.6;
+
 export interface FlyerDeviceNavPrefs {
   inputMode: FlyerInputMode;
   sensitivity: FlyerZoomSensitivity;
   inertia: boolean;
+  /** Zoom de départ à l'ouverture d'un circulaire (0.25..2.0, défaut 0.60 = 60 %) */
+  defaultZoom: number;
+  /** Toujours repartir tout en haut de la page au changement de page */
+  scrollTopOnPageChange: boolean;
 }
 
 export const FLYER_DEVICE_NAV_STORAGE_KEY = "circulaireqc_flyer_device_nav_v1";
@@ -28,7 +36,14 @@ export const DEFAULT_FLYER_DEVICE_NAV_PREFS: FlyerDeviceNavPrefs = {
   inputMode: "auto",
   sensitivity: "normal",
   inertia: true,
+  defaultZoom: DEFAULT_FLYER_START_ZOOM,
+  scrollTopOnPageChange: true,
 };
+
+export function clampDefaultStartZoom(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_FLYER_START_ZOOM;
+  return Math.round(Math.max(MIN_FLYER_ZOOM_LEVEL, Math.min(2.0, value)) * 100) / 100;
+}
 
 export function loadDeviceFlyerNavPrefs(): FlyerDeviceNavPrefs {
   if (typeof window === "undefined") return { ...DEFAULT_FLYER_DEVICE_NAV_PREFS };
@@ -49,10 +64,18 @@ export function loadDeviceFlyerNavPrefs(): FlyerDeviceNavPrefs {
       parsed.sensitivity === "fast"
         ? parsed.sensitivity
         : "normal";
+    const defaultZoom =
+      typeof parsed.defaultZoom === "number" && Number.isFinite(parsed.defaultZoom)
+        ? clampDefaultStartZoom(parsed.defaultZoom)
+        : DEFAULT_FLYER_START_ZOOM;
+    const scrollTopOnPageChange =
+      typeof parsed.scrollTopOnPageChange === "boolean" ? parsed.scrollTopOnPageChange : true;
     return {
       inputMode,
       sensitivity,
       inertia: typeof parsed.inertia === "boolean" ? parsed.inertia : true,
+      defaultZoom,
+      scrollTopOnPageChange,
     };
   } catch {
     return { ...DEFAULT_FLYER_DEVICE_NAV_PREFS };

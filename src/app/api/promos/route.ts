@@ -5,6 +5,7 @@ import {
   fetchFlyersByPostalCode,
   sanitizePostalCode,
 } from "@/lib/flipp";
+import { classifyFlyerSchedule } from "@/lib/offer-timing";
 import { formatPackSizeLabel } from "@/lib/pricing";
 import {
   buildWeeklyPromosReport,
@@ -19,7 +20,17 @@ import {
 
 export const dynamic = "force-dynamic";
 
-const CORE_QC_BANNERS = ["maxi", "super c", "iga", "metro", "provigo", "walmart", "adonis"];
+const CORE_QC_BANNERS = [
+  "maxi",
+  "super c",
+  "iga",
+  "metro",
+  "provigo",
+  "walmart",
+  "adonis",
+];
+/** Minimum active items per core banner before triggering live flyer seeding */
+const MIN_ITEMS_PER_CORE_BANNER = 20;
 
 const inflightSeedByPostal = new Map<string, Promise<void>>();
 const seededUntilByPostal = new Map<string, number>();
@@ -35,18 +46,24 @@ const REPORT_CACHE_TTL_MS = 15 * 60 * 1000;
 
 async function ensureCoreBannersSeeded(
   postalCode: string,
-  presentMerchantNames: Set<string>
+  countsByMerchant: Map<string, number>,
+  forceRefresh = false
 ): Promise<boolean> {
-  const missingCore = CORE_QC_BANNERS.filter(
-    (b) => !Array.from(presentMerchantNames).some((m) => m.includes(b))
-  );
-  if (missingCore.length === 0) {
+  const underSeededCore = CORE_QC_BANNERS.filter((b) => {
+    let total = 0;
+    for (const [m, count] of countsByMerchant.entries()) {
+      if (m.includes(b)) total += count;
+    }
+    return total < MIN_ITEMS_PER_CORE_BANNER;
+  });
+
+  if (underSeededCore.length === 0) {
     seededUntilByPostal.set(postalCode, Date.now() + SEED_TTL_MS);
     return false;
   }
 
   const seededUntil = seededUntilByPostal.get(postalCode) ?? 0;
-  if (Date.now() < seededUntil) return false;
+  if (!forceRefresh && Date.now() < seededUntil) return false;
 
   const existing = inflightSeedByPostal.get(postalCode);
   if (existing) {
@@ -58,17 +75,23 @@ async function ensureCoreBannersSeeded(
   const job = (async () => {
     try {
       const { flyers } = await fetchFlyersByPostalCode(postalCode);
-      const seenMerchants = new Set<string>();
-      const targets = flyers
+      // Rank each banner's flyers so we pick its PRIMARY active weekly grocery circular (not a tiny 3-item promo!)
+      const rankedFlyers = [...flyers].sort((a, b) => {
+        const sa = classifyFlyerSchedule(a);
+        const sb = classifyFlyerSchedule(b);
+        return sa.sortRank - sb.sortRank;
+      });
+
+      const pickedCore = new Set<string>();
+      const targets = rankedFlyers
         .filter((f) => {
           const low = f.merchant.toLowerCase();
-          const isMissingCore = missingCore.some((b) => low.includes(b));
-          if (!isMissingCore) return false;
-          if (seenMerchants.has(low)) return false;
-          seenMerchants.add(low);
+          const matchedCore = underSeededCore.find((b) => low.includes(b));
+          if (!matchedCore || pickedCore.has(matchedCore)) return false;
+          pickedCore.add(matchedCore);
           return true;
         })
-        .slice(0, 7);
+        .slice(0, 8);
 
       if (targets.length > 0) {
         const results = await Promise.allSettled(
@@ -96,27 +119,28 @@ async function enrichPromosReportUnits(
   report: WeeklyPromosResponse,
   postalCode: string
 ): Promise<WeeklyPromosResponse> {
-  // Collect top visible promo items missing unitInfo (up to 16) and enrich in parallel (~140 ms, cached 30 min)
+  // Collect top visible promo items missing unitInfo (up to 24) and enrich in parallel (cached 30 min)
   const pool: PromoDealItem[] = [];
   const seen = new Set<number>();
   for (const list of [
     report.biggestSurprises,
-    report.proteinShocks.slice(0, 6),
-    report.pantryDairyHits.slice(0, 6),
-    report.produceSurprises.slice(0, 4),
+    report.proteinShocks.slice(0, 8),
+    report.pantryDairyHits.slice(0, 8),
+    report.produceSurprises.slice(0, 6),
+    (report.beveragesSnacksHits ?? []).slice(0, 6),
   ]) {
     for (const it of list) {
       if (seen.has(it.id)) continue;
       seen.add(it.id);
       if (!it.unitInfo) pool.push(it);
-      if (pool.length >= 16) break;
+      if (pool.length >= 24) break;
     }
-    if (pool.length >= 16) break;
+    if (pool.length >= 24) break;
   }
 
   if (pool.length === 0) return report;
 
-  const enriched = await enrichFlyerItemsWithDetails(pool, postalCode, 16);
+  const enriched = await enrichFlyerItemsWithDetails(pool, postalCode, 24);
   const byId = new Map(enriched.map((it) => [it.id, it]));
 
   const applyEnrichment = (items: PromoDealItem[]): PromoDealItem[] =>
@@ -138,7 +162,11 @@ async function enrichPromosReportUnits(
     proteinShocks: applyEnrichment(report.proteinShocks),
     produceSurprises: applyEnrichment(report.produceSurprises),
     pantryDairyHits: applyEnrichment(report.pantryDairyHits),
+    beveragesSnacksHits: report.beveragesSnacksHits
+      ? applyEnrichment(report.beveragesSnacksHits)
+      : undefined,
     loyaltyAndFlash: applyEnrichment(report.loyaltyAndFlash),
+    allGreatDeals: report.allGreatDeals ? applyEnrichment(report.allGreatDeals) : undefined,
   };
 }
 
@@ -156,7 +184,7 @@ export async function GET(request: NextRequest) {
       .filter(Boolean)
       .sort();
 
-    const cacheKey = `promos:v2:${postalCode}:${halalOnly ? "1" : "0"}:${noTrapsOnly ? "1" : "0"}:${merchants.join(",")}`;
+    const cacheKey = `promos:v41:${postalCode}:${halalOnly ? "1" : "0"}:${noTrapsOnly ? "1" : "0"}:${merchants.join(",")}`;
     if (!forceRefresh) {
       const cached = promosReportCache.get(cacheKey);
       if (cached && Date.now() < cached.expiresAt) {
@@ -169,17 +197,21 @@ export async function GET(request: NextRequest) {
     let { activeRows, historyByKey } = await getWeeklyRecordCandidatesStore({
       postalCode,
       merchants: merchants.length > 0 ? merchants : undefined,
-      limit: 1000,
+      limit: 1800,
     });
 
-    // Guarantee all 7 core Quebec grocery banners are represented (not just whichever flyer was last opened!)
+    // Guarantee all 7 core Quebec grocery banners are thoroughly seeded (>= 20 items each)
     if (merchants.length === 0) {
-      const present = new Set(activeRows.map((r) => r.merchant_name.toLowerCase()));
-      const didSeed = await ensureCoreBannersSeeded(postalCode, present);
+      const countsByMerchant = new Map<string, number>();
+      for (const r of activeRows) {
+        const key = r.merchant_name.toLowerCase();
+        countsByMerchant.set(key, (countsByMerchant.get(key) ?? 0) + 1);
+      }
+      const didSeed = await ensureCoreBannersSeeded(postalCode, countsByMerchant, forceRefresh);
       if (didSeed) {
         const reloaded = await getWeeklyRecordCandidatesStore({
           postalCode,
-          limit: 1000,
+          limit: 1800,
         });
         activeRows = reloaded.activeRows;
         historyByKey = reloaded.historyByKey;

@@ -1039,6 +1039,120 @@ export function estimateQuickDealScore10(
     stapleFloor = Math.max(stapleFloor, 8.4);
   }
 
+  // V4.1 Additional Quebec weekly grocery staples (catches front-page deals even without originalPrice!)
+  // Porc frais (côtelettes, filet, rôti, porc haché)
+  if (
+    /\bporc\b/.test(text) &&
+    !/\b(saucisse|bacon|jambon|charcuterie|bouillon)\b/.test(text)
+  ) {
+    const lbVal = perLb ?? (/\b(lb|lbs|livre|livres)\b/.test(text) ? price : null);
+    if (lbVal !== null) {
+      if (lbVal <= 2.49) stapleFloor = Math.max(stapleFloor, 9.1);
+      else if (lbVal <= 2.99) stapleFloor = Math.max(stapleFloor, 8.6);
+      else if (lbVal <= 3.79) stapleFloor = Math.max(stapleFloor, 7.9);
+    }
+  }
+
+  // Bœuf (steak, rôti, cubes)
+  if (
+    /\b(boeuf|bifteck|steak|roti de boeuf|contre-filet|haut de surlonge)\b/.test(text) &&
+    !/\b(hache|bouillon|soupe|sauce|epice|chat|chien)\b/.test(text)
+  ) {
+    const lbVal = perLb ?? (/\b(lb|lbs|livre|livres)\b/.test(text) ? price : null);
+    if (lbVal !== null) {
+      if (lbVal <= 6.99) stapleFloor = Math.max(stapleFloor, 9.0);
+      else if (lbVal <= 8.99) stapleFloor = Math.max(stapleFloor, 8.2);
+    }
+  }
+
+  // Bacon (375–500 g)
+  if (/\bbacon\b/.test(text) && !/\b(saveur|croustille|craquelin|trempette|salade|soupe)\b/.test(text)) {
+    if (price <= 3.99) stapleFloor = Math.max(stapleFloor, 9.1);
+    else if (price <= 4.99) stapleFloor = Math.max(stapleFloor, 8.4);
+    else if (price <= 5.49) stapleFloor = Math.max(stapleFloor, 7.7);
+  }
+
+  // Crevettes & thon en boîte
+  if (/\bcrevettes?\b/.test(text) && !/\b(saveur|nouille|ramen|croustille)\b/.test(text)) {
+    if (price <= 6.99) stapleFloor = Math.max(stapleFloor, 8.7);
+    else if (price <= 8.49) stapleFloor = Math.max(stapleFloor, 8.0);
+  } else if (/\bthon\b/.test(text) && !/\b(chat|salade preparee)\b/.test(text) && price <= 1.29) {
+    stapleFloor = Math.max(stapleFloor, 8.5);
+  }
+
+  // Lait (2 L / 4 L)
+  if (
+    /\blait\b/.test(text) &&
+    !/\b(chocolat|laitue|corporel|demaquillant|evapore|condense|coco)\b/.test(text)
+  ) {
+    if (per100ml !== null) {
+      if (per100ml <= 0.19) stapleFloor = Math.max(stapleFloor, 8.7);
+      else if (per100ml <= 0.22) stapleFloor = Math.max(stapleFloor, 8.0);
+    } else if (/\b2\s*l\b/.test(text) && price <= 4.19) {
+      stapleFloor = Math.max(stapleFloor, 8.2);
+    } else if (/\b4\s*l\b/.test(text) && price <= 7.79) {
+      stapleFloor = Math.max(stapleFloor, 8.3);
+    }
+  }
+
+  // Yogourt (pot 650–750 g)
+  if (/\b(yogourt|yaourt)\b/.test(text) && !/\b(glace|barre|biscuit)\b/.test(text)) {
+    if (per100g !== null) {
+      if (per100g <= 0.42) stapleFloor = Math.max(stapleFloor, 8.8);
+      else if (per100g <= 0.52) stapleFloor = Math.max(stapleFloor, 8.1);
+    } else if (price <= 2.99 && /\b(650|750)\s*g\b/.test(text)) {
+      stapleFloor = Math.max(stapleFloor, 8.6);
+    }
+  }
+
+  // Fruits & légumes populaires au Québec (raisins, clémentines, avocats, tomates, poivrons, brocoli, concombres, laitue, melons, mangues, oranges)
+  if (item.aisle === "Fruits & légumes") {
+    if (/\b(raisins?|clementines?|mandarines?|oranges?|peches?|nectarines?|prunes?|cerises?)\b/.test(text)) {
+      const lbVal = perLb ?? (/\b(lb|livre)\b/.test(text) ? price : null);
+      if (lbVal !== null && lbVal <= 1.99) stapleFloor = Math.max(stapleFloor, 8.8);
+      else if (lbVal !== null && lbVal <= 2.49) stapleFloor = Math.max(stapleFloor, 8.1);
+      else if (price <= 2.99) stapleFloor = Math.max(stapleFloor, 8.0);
+    } else if (/\b(avocats?|brocoli|chou-?fleur|concombre|laitue|romaine|epinards?|tomates?|poivrons?|celeri|cantaloup|melon|ananas|mangues?)\b/.test(text)) {
+      if (price <= 1.49) stapleFloor = Math.max(stapleFloor, 8.9);
+      else if (price <= 1.99) stapleFloor = Math.max(stapleFloor, 8.3);
+      else if (price <= 2.49) stapleFloor = Math.max(stapleFloor, 7.8);
+    }
+  }
+
+  // Boissons populaires (Red Bull, Monster, caisse 12 boissons gazeuses / eau pétillante, jus)
+  if (/\b(red\s*bull|monster)\b/.test(text)) {
+    const canPrice = unit?.perContainerPrice ?? (/\b4\s*[x×]/.test(text) ? price / 4 : null);
+    if (canPrice !== null && canPrice <= 1.85) stapleFloor = Math.max(stapleFloor, 8.9);
+    else if (canPrice !== null && canPrice <= 2.15) stapleFloor = Math.max(stapleFloor, 8.2);
+    else if (price <= 2.29) stapleFloor = Math.max(stapleFloor, 8.0);
+  } else if (
+    /\b(coca-?cola|pepsi|7\s*up|sprite|ginger ale|montellier|perrier|bubly|aha|eau petillante|boissons? gazeuses?)\b/.test(text) &&
+    /\b12\b/.test(text)
+  ) {
+    if (price <= 5.49) stapleFloor = Math.max(stapleFloor, 8.7);
+    else if (price <= 6.49) stapleFloor = Math.max(stapleFloor, 8.0);
+  } else if (/\b(jus d'orange|jus de pomme|oasis|tropicana|simply)\b/.test(text)) {
+    if (price <= 2.49) stapleFloor = Math.max(stapleFloor, 8.7);
+    else if (price <= 3.49) stapleFloor = Math.max(stapleFloor, 8.0);
+  }
+
+  // Pain, bagels, céréales, beurre d'arachide, croustilles, crème glacée, pizza surgelée
+  if (/\b(pain tranche|pain blanc|pain ble|bagels?)\b/.test(text) && price <= 2.49) {
+    stapleFloor = Math.max(stapleFloor, 8.4);
+  } else if (/\bcereales?\b/.test(text) && !/\bbarre\b/.test(text) && price <= 2.99) {
+    stapleFloor = Math.max(stapleFloor, 8.6);
+  } else if (/\bbeurre d'?arachide\b/.test(text) && /\b1\s*kg\b/.test(text) && price <= 4.99) {
+    stapleFloor = Math.max(stapleFloor, 8.8);
+  } else if (/\b(croustilles|chips|doritos|lays|ruffles|tostitos|miss vickie)\b/.test(text)) {
+    if (price <= 2.49) stapleFloor = Math.max(stapleFloor, 8.6);
+    else if (price <= 2.99) stapleFloor = Math.max(stapleFloor, 7.9);
+  } else if (/\b(creme glacee|gelato|sorbet|haagen-?dazs|coaticook|chapman)\b/.test(text) && price <= 3.99) {
+    stapleFloor = Math.max(stapleFloor, 8.6);
+  } else if (/\bpizza\b/.test(text) && item.aisle === "Surgelés") {
+    if (price <= 3.79) stapleFloor = Math.max(stapleFloor, 8.7);
+    else if (price <= 4.49) stapleFloor = Math.max(stapleFloor, 8.0);
+  }
+
   if (stapleFloor > 0) {
     score = Math.max(score, stapleFloor);
   }
