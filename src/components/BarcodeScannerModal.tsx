@@ -10,6 +10,7 @@ import {
   ScanBarcode,
   Search,
   ShieldCheck,
+  Star,
   Store,
   X,
 } from "lucide-react";
@@ -23,8 +24,10 @@ interface BarcodeScannerModalProps {
   open: boolean;
   postalCode: string;
   priceMatchStore: string;
+  isWatched?: (name: string) => boolean;
   onClose: () => void;
   onAddToList: (item: FlyerItem, options?: { isPriceMatch?: boolean }) => void;
+  onToggleWatch?: (item: FlyerItem, targetPrice: number | null) => void;
   onOpenPriceMatch: (proof: PriceMatchProofData) => void;
 }
 
@@ -38,8 +41,10 @@ export function BarcodeScannerModal({
   open,
   postalCode,
   priceMatchStore,
+  isWatched,
   onClose,
   onAddToList,
+  onToggleWatch,
   onOpenPriceMatch,
 }: BarcodeScannerModalProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -324,7 +329,9 @@ export function BarcodeScannerModal({
                     Trouvé dans {offers.length} circulaire
                     {offers.length > 1 ? "s" : ""} cette semaine :
                   </div>
-                  {offers.slice(0, 5).map((offer) => (
+                  {offers.slice(0, 5).map((offer) => {
+                    const watched = isWatched?.(offer.name) ?? false;
+                    return (
                     <div
                       key={`${offer.flyerId}-${offer.id}`}
                       className="flex items-center justify-between gap-2 rounded-xl border border-[#EFEAE0] bg-[#FAF8F4] p-2.5"
@@ -342,6 +349,21 @@ export function BarcodeScannerModal({
                         <span className="font-mono text-sm font-extrabold text-[#D94E28]">
                           {offer.price !== null ? formatCAD(offer.price) : offer.priceDisplay}
                         </span>
+                        {onToggleWatch && (
+                          <button
+                            type="button"
+                            onClick={() => onToggleWatch(offer, offer.price)}
+                            aria-label={watched ? `Retirer ${offer.name} des favoris` : `Suivre ${offer.name} dans mes favoris`}
+                            className={`rounded-lg border p-1.5 transition cursor-pointer ${
+                              watched
+                                ? "border-[#B87A14] bg-[#FDF4E3] text-[#B87A14]"
+                                : "border-[#E5DFD3] bg-white text-[#7F8782] hover:border-[#B87A14] hover:text-[#B87A14]"
+                            }`}
+                            title={watched ? "Déjà dans tes favoris" : "Suivre dans Mes Favoris"}
+                          >
+                            <Star className={`h-3.5 w-3.5 ${watched ? "fill-current" : ""}`} />
+                          </button>
+                        )}
                         {isPriceMatchEligible(offer, priceMatchStore) && (
                         <button
                           aria-label={`Ouvrir preuve Imbattable chez ${priceMatchStore}`}
@@ -378,7 +400,7 @@ export function BarcodeScannerModal({
                         </button>
                       </div>
                     </div>
-                  ))}
+                  );})}
                 </div>
               ) : result.product ? (
                 <p className="text-xs text-[#535C57]">

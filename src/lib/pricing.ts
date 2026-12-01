@@ -238,18 +238,51 @@ export function parseNormalizedUnit(
   }
 
   // Multipack weight/volume: "6 x 100 g", "12 x 355 ml", "4x125g", "24/355 ml", "24 canettes de 355 ml",
-  // "12 bout. 341 ml", "caisse de 24 (355 ml)" — V3.5 (P1-9) : la caisse de bière n'est plus divisée par 355 ml !
+  // "12 bout. 341 ml", "caisse de 24 (355 ml)" — V3.5 (P1-9) + V4 (packCount & $/can. préservés!)
   const multiMass =
     text.match(
-      /\b(\d{1,3})\s*(?:x|×|\/|canettes?|cannettes?|cans?|bouteilles?|bout\.?|btl\.?|bottles?|pk|pack|paquets?|emballages?|sachets?|boites?|boîtes?|contenants?|pots?|un\.?)\s*(?:de\s*|of\s*|x\s*|×\s*)?\(?\s*(\d+(?:[.,]\d+)?)\s*(kg|g|ml|l|oz)\b/
+      /\b(\d{1,3})\s*(x|×|\/|canettes?|cannettes?|cans?|bouteilles?|bout\.?|btl\.?|bottles?|pk|pack|paquets?|emballages?|sachets?|boites?|boîtes?|contenants?|pots?|un\.?)\s*(?:de\s*|of\s*|x\s*|×\s*)?\(?\s*(\d+(?:[.,]\d+)?)\s*(kg|g|ml|l|oz)\b/
     ) ??
-    text.match(/\b(?:caisse|paquet|emballage|boite|boîte)\s*de\s*(\d{1,3})\b[^\d]{0,24}?(\d+(?:[.,]\d+)?)\s*(ml|l|g|kg|oz)\b/);
+    text.match(/\b(caisse|paquet|emballage|boite|boîte)\s*de\s*(\d{1,3})\b[^\d]{0,24}?(\d+(?:[.,]\d+)?)\s*(ml|l|g|kg|oz)\b/);
   if (multiMass) {
-    const mult = Number.parseInt(multiMass[1], 10);
-    const val = Number.parseFloat(multiMass[2].replace(",", "."));
-    const unit = multiMass[3];
+    const isCaissePattern = /^(caisse|paquet|emballage|boite|boîte)$/i.test(multiMass[1]);
+    const mult = Number.parseInt(isCaissePattern ? multiMass[2] : multiMass[1], 10);
+    const sepToken = isCaissePattern ? multiMass[1] : multiMass[2];
+    const val = Number.parseFloat((isCaissePattern ? multiMass[3] : multiMass[3]).replace(",", "."));
+    const unit = isCaissePattern ? multiMass[4] : multiMass[4];
     if (mult >= 2 && mult <= 120 && val > 0) {
-      return guardBeveragePlausibility(buildFromAmount(price, mult * val, unit), text);
+      const built = guardBeveragePlausibility(buildFromAmount(price, mult * val, unit), text);
+      if (!built) return null;
+      const perContainerPrice = Math.round((price / mult) * 100) / 100;
+      const normText = normalizeSearchText(text);
+      let containerType = "unité";
+      let shortContainer = "u.";
+      if (/canette|cannette|can\b|red bull|monster|rockstar|guru|celsius|bubly|pepsi|coca|coke|sprite|7up|biere|seltzer/.test(normText) && (unit === "ml" || unit === "l")) {
+        containerType = "canette";
+        shortContainer = "can.";
+      } else if (/bouteille|bout\.?|btl|bottle/.test(`${sepToken} ${normText}`)) {
+        containerType = "bouteille";
+        shortContainer = "bout.";
+      } else if (/pot|yogourt|yaourt|compote/.test(`${sepToken} ${normText}`)) {
+        containerType = "pot";
+        shortContainer = "pot";
+      } else if (/sachet|barre|biscuit|granola/.test(`${sepToken} ${normText}`)) {
+        containerType = "sachet";
+        shortContainer = "sach.";
+      } else if (/boite|boîte/.test(`${sepToken} ${normText}`)) {
+        containerType = "boîte";
+        shortContainer = "boîte";
+      }
+      const valStr = Number.isInteger(val) ? String(val) : String(val).replace(".", ",");
+      const unitStr = unit === "l" ? "L" : unit;
+      return {
+        ...built,
+        packCount: mult,
+        containerType,
+        perContainerPrice,
+        perContainerBadge: `${formatCAD(perContainerPrice)}/${shortContainer}`,
+        formatSummary: `${mult} × ${valStr} ${unitStr}`,
+      };
     }
   }
 
@@ -312,12 +345,49 @@ function guardBeveragePlausibility(
 function parseCountUnit(price: number, text: string): NormalizedUnitInfo | null {
   // Unit counts: e.g. "12 rouleaux", "18 un.", "24 canettes", "6 muffins", "50 gobelets"
   const countMatch = text.match(
-    /\b(\d+)\s*(?:un\.?|unités?|roul\.?|rouleaux|sachets?|tranches?|canettes?|bouteilles?|capsules?|dosettes?|œufs?|oeufs?|barres?|emballages?|pk|pack|gobelets?|assiettes?|feuilles|mouchoirs|couches|lingettes|sacs|serviettes|brosses|piles)\b/
+    /\b(\d+)\s*(un\.?|unités?|roul\.?|rouleaux|sachets?|tranches?|canettes?|cannettes?|cans?|bouteilles?|bout\.?|capsules?|dosettes?|œufs?|oeufs?|barres?|emballages?|pk|pack|gobelets?|assiettes?|feuilles|mouchoirs|couches|lingettes|sacs|serviettes|brosses|piles)\b/
   );
   if (countMatch) {
     const count = Number.parseInt(countMatch[1], 10);
+    const token = normalizeSearchText(countMatch[2] ?? "");
     if (count > 1 && count <= 500) {
       const perUnit = Math.round((price / count) * 100) / 100;
+      let containerType = "unité";
+      let shortContainer = "u.";
+      let pluralWord = "unités";
+      if (/^can/.test(token)) {
+        containerType = "canette";
+        shortContainer = "can.";
+        pluralWord = "canettes";
+      } else if (/^bout/.test(token)) {
+        containerType = "bouteille";
+        shortContainer = "bout.";
+        pluralWord = "bouteilles";
+      } else if (/^roul/.test(token)) {
+        containerType = "rouleau";
+        shortContainer = "roul.";
+        pluralWord = "rouleaux";
+      } else if (/^(capsule|dosette)/.test(token)) {
+        containerType = "capsule";
+        shortContainer = "caps.";
+        pluralWord = "capsules";
+      } else if (/^oeuf/.test(token)) {
+        containerType = "œuf";
+        shortContainer = "œuf";
+        pluralWord = "œufs";
+      } else if (/^tranche/.test(token)) {
+        containerType = "tranche";
+        shortContainer = "tr.";
+        pluralWord = "tranches";
+      } else if (/^sachet/.test(token)) {
+        containerType = "sachet";
+        shortContainer = "sach.";
+        pluralWord = "sachets";
+      } else if (/^barre/.test(token)) {
+        containerType = "barre";
+        shortContainer = "barre";
+        pluralWord = "barres";
+      }
       return {
         quantity: count,
         rawUnit: "u.",
@@ -326,7 +396,12 @@ function parseCountUnit(price: number, text: string): NormalizedUnitInfo | null 
         per100ml: null,
         perUnit,
         displayBadge: `${formatCAD(perUnit)}/u.`,
-        secondaryBadge: `${count} unités`,
+        secondaryBadge: `${count} ${pluralWord}`,
+        packCount: count,
+        containerType,
+        perContainerPrice: perUnit,
+        perContainerBadge: `${formatCAD(perUnit)}/${shortContainer}`,
+        formatSummary: `${count} ${pluralWord}`,
       };
     }
   }

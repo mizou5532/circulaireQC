@@ -12,15 +12,20 @@ import {
 import { BarChart3, Check, Plus } from "lucide-react";
 import {
   clampPanOffset,
-  classifyWheelGesture,
+  computeOneHandedDragZoom,
+  computePageTileUrls,
   computePinchGeometry,
   computePinchTransform,
-  computePageTileUrls,
-  computeWheelZoomFactor,
+  computeSmoothWheelZoomFactor,
   normalizeWheelDelta,
+  resolveWheelAction,
   shouldCaptureWheelPan,
   topAlignedPan,
+  type FlyerInputMode,
+  type FlyerZoomSensitivity,
+  type WheelDetectedDevice,
 } from "@/lib/flyer-gestures";
+import { resolveOfferTiming } from "@/lib/offer-timing";
 import { formatCAD } from "@/lib/pricing";
 import { getFoodEmoji } from "@/lib/search-taxonomy";
 import type { FlyerDetailResponse, FlyerItem, FlyerPage } from "@/lib/types";
@@ -47,6 +52,13 @@ interface FlyerPageCanvasProps {
   itemScores: Map<number, number>;
   matchedItemIds?: Set<number>;
   focusedMatchItemId?: number | null;
+  /** V4 (Combo D) : article actuellement inspecté dans le panneau latéral droit */
+  selectedItemId?: number | null;
+  /** V4 : mode multi-accessoires (Auto = Souris B + Trackpad A + Tactile A) */
+  inputMode?: FlyerInputMode;
+  zoomSensitivity?: FlyerZoomSensitivity;
+  inertiaEnabled?: boolean;
+  onDetectedDeviceChange?: (device: WheelDetectedDevice | "touch") => void;
   isInList: (flyerItemId: number) => boolean;
   onSelectItem: (item: FlyerItem) => void;
   onAddToList: (item: FlyerItem) => void;
@@ -86,6 +98,11 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
       itemScores,
       matchedItemIds,
       focusedMatchItemId,
+      selectedItemId = null,
+      inputMode = "auto",
+      zoomSensitivity = "normal",
+      inertiaEnabled = true,
+      onDetectedDeviceChange,
       isInList,
       onSelectItem,
       onAddToList,
@@ -98,42 +115,54 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
     ref
   ) {
     const viewportRef = useRef<HTMLDivElement | null>(null);
+    const stageRef = useRef<HTMLDivElement | null>(null);
+
     const startZoom = Math.max(MIN_FLYER_ZOOM, Math.min(MAX_FLYER_ZOOM, initialZoom || 1));
-    const [zoom, setZoomState] = useState(startZoom);
-    const [pan, setPanState] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-    const zoomRef = useRef<number>(startZoom);
-    const panRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
-    const canvasDimsRef = useRef<{ displayW: number; displayH: number }>({
-      displayW: baseFitW,
-      displayH: baseFitH,
-    });
+    const [committedZoom, setCommittedZoom] = useState(startZoom);
+    const [committedPan, setCommittedPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
     const [isPanning, setIsPanning] = useState(false);
     const [hoveredItemId, setHoveredItemId] = useState<number | null>(null);
     const [recentlyCircledId, setRecentlyCircledId] = useState<number | null>(null);
 
-    const dragRef = useRef<{
-      active: boolean;
-      moved: boolean;
-      startClientX: number;
-      startClientY: number;
-      startPanX: number;
-      startPanY: number;
-    }>({
+    // Live GPU physics camera (updated at 60/120fps via rAF with ZERO React re-renders during gestures!)
+    const camRef = useRef({
+      zoom: startZoom,
+      panX: 0,
+      panY: 0,
+      targetZoom: startZoom,
+      targetPanX: 0,
+      targetPanY: 0,
+      committedZoom: startZoom,
+      vx: 0,
+      vy: 0,
+      dragging: false,
+      rafId: null as number | null,
+      settleTimer: null as number | null,
+      lastEmitTs: 0,
+    });
+
+    const prefsRef = useRef({ inputMode, zoomSensitivity, inertiaEnabled });
+    const canvasDimsRef = useRef<{ displayW: number; displayH: number }>({
+      displayW: baseFitW,
+      displayH: baseFitH,
+    });
+
+    useEffect(() => {
+      prefsRef.current = { inputMode, zoomSensitivity, inertiaEnabled };
+    }, [inputMode, zoomSensitivity, inertiaEnabled]);
+
+    const dragRef = useRef({
       active: false,
       moved: false,
       startClientX: 0,
       startClientY: 0,
+      lastClientX: 0,
+      lastClientY: 0,
       startPanX: 0,
       startPanY: 0,
     });
 
-    const safariGestureRef = useRef<{
-      active: boolean;
-      startZoom: number;
-      startPan: { x: number; y: number };
-      clientX: number;
-      clientY: number;
-    }>({
+    const safariGestureRef = useRef({
       active: false,
       startZoom: 1,
       startPan: { x: 0, y: 0 },
@@ -142,12 +171,19 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
     });
 
     const touchStateRef = useRef<{
-      mode: "none" | "pan" | "pinch";
+      mode: "none" | "pan" | "pinch" | "one_hand_zoom";
       startZoom: number;
       startPan: { x: number; y: number };
       startDistance: number;
       startMid: { x: number; y: number };
       startTouch: { x: number; y: number };
+      lastTouch: { x: number; y: number };
+      lastTapTs: number;
+      lastTapX: number;
+      lastTapY: number;
+      anchorX: number;
+      anchorY: number;
+      oneHandMoved: boolean;
     }>({
       mode: "none",
       startZoom: 1,
@@ -155,17 +191,17 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
       startDistance: 0,
       startMid: { x: 0, y: 0 },
       startTouch: { x: 0, y: 0 },
+      lastTouch: { x: 0, y: 0 },
+      lastTapTs: 0,
+      lastTapX: 0,
+      lastTapY: 0,
+      anchorX: 0,
+      anchorY: 0,
+      oneHandMoved: false,
     });
 
-    const emitCamera = useCallback(
-      (nextZ: number, nextP: { x: number; y: number }) => {
-        onZoomChange?.(nextZ, nextP);
-      },
-      [onZoomChange]
-    );
-
     const clampPan = useCallback(
-      (candidate: { x: number; y: number }, targetZoom = zoomRef.current) => {
+      (candidate: { x: number; y: number }, targetZoom = camRef.current.targetZoom) => {
         const vp = viewportRef.current;
         const rect = vp?.getBoundingClientRect();
         const vpW = rect?.width || baseFitW;
@@ -177,29 +213,126 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
       [baseFitW, baseFitH]
     );
 
-    const resetCamera = useCallback(() => {
-      zoomRef.current = 1;
-      panRef.current = { x: 0, y: 0 };
-      setZoomState(1);
-      setPanState({ x: 0, y: 0 });
-      emitCamera(1, { x: 0, y: 0 });
-    }, [emitCamera]);
+    const applyGpuTransform = useCallback(() => {
+      const stage = stageRef.current;
+      if (!stage) return;
+      const c = camRef.current;
+      const ratio = c.zoom / Math.max(0.01, c.committedZoom);
+      if (Math.abs(ratio - 1) < 0.0005) {
+        stage.style.transform = `translate3d(${c.panX}px, ${c.panY}px, 0)`;
+      } else {
+        stage.style.transform = `translate3d(${c.panX}px, ${c.panY}px, 0) scale(${ratio})`;
+      }
+    }, []);
 
-    const updateZoomAnchored = useCallback(
-      (nextZoomRaw: number, clientX?: number, clientY?: number) => {
-        const prevZoom = zoomRef.current;
-        const nextZoom = Math.max(
+    const scheduleSettleCommit = useCallback(() => {
+      const c = camRef.current;
+      if (c.settleTimer !== null) {
+        window.clearTimeout(c.settleTimer);
+      }
+      c.settleTimer = window.setTimeout(() => {
+        c.settleTimer = null;
+        if (c.dragging || c.rafId !== null) return;
+        const finalZoom = Math.max(
           MIN_FLYER_ZOOM,
-          Math.min(MAX_FLYER_ZOOM, Math.round(nextZoomRaw * 100) / 100)
+          Math.min(MAX_FLYER_ZOOM, Math.round(c.zoom * 1000) / 1000)
         );
-        if (nextZoom === prevZoom) return;
+        const finalPan = { x: Math.round(c.panX), y: Math.round(c.panY) };
+        c.zoom = finalZoom;
+        c.targetZoom = finalZoom;
+        c.committedZoom = finalZoom;
+        c.panX = finalPan.x;
+        c.panY = finalPan.y;
+        c.targetPanX = finalPan.x;
+        c.targetPanY = finalPan.y;
+        setCommittedZoom(finalZoom);
+        setCommittedPan(finalPan);
+        onZoomChange?.(finalZoom, finalPan);
+      }, 140);
+    }, [onZoomChange]);
 
-        let nextPan = panRef.current;
+    const startPhysicsLoop = useCallback(() => {
+      const c = camRef.current;
+      if (c.rafId !== null) return;
+
+      const tick = (ts: number) => {
+        let active = false;
+
+        // Flick momentum inertia when released
+        if (!c.dragging && prefsRef.current.inertiaEnabled) {
+          if (Math.abs(c.vx) > 0.25 || Math.abs(c.vy) > 0.25) {
+            const next = clampPan(
+              { x: c.targetPanX + c.vx, y: c.targetPanY + c.vy },
+              c.targetZoom
+            );
+            c.targetPanX = next.x;
+            c.targetPanY = next.y;
+            c.vx *= 0.91;
+            c.vy *= 0.91;
+            active = true;
+          } else {
+            c.vx = 0;
+            c.vy = 0;
+          }
+        }
+
+        const dz = c.targetZoom - c.zoom;
+        const dx = c.targetPanX - c.panX;
+        const dy = c.targetPanY - c.panY;
+
+        if (Math.abs(dz) > 0.0006 || Math.abs(dx) > 0.25 || Math.abs(dy) > 0.25) {
+          c.zoom += dz * 0.28;
+          c.panX += dx * 0.3;
+          c.panY += dy * 0.3;
+          active = true;
+        } else {
+          c.zoom = c.targetZoom;
+          c.panX = c.targetPanX;
+          c.panY = c.targetPanY;
+        }
+
+        applyGpuTransform();
+
+        // Throttled HUD percentage callback (~15 fps max during motion, zero jank)
+        if (ts - c.lastEmitTs > 65) {
+          c.lastEmitTs = ts;
+          onZoomChange?.(c.zoom, { x: Math.round(c.panX), y: Math.round(c.panY) });
+        }
+
+        if (active || c.dragging) {
+          c.rafId = requestAnimationFrame(tick);
+        } else {
+          c.rafId = null;
+          onZoomChange?.(c.zoom, { x: Math.round(c.panX), y: Math.round(c.panY) });
+          scheduleSettleCommit();
+        }
+      };
+
+      c.rafId = requestAnimationFrame(tick);
+    }, [applyGpuTransform, clampPan, onZoomChange, scheduleSettleCommit]);
+
+    const resetCamera = useCallback(() => {
+      const c = camRef.current;
+      c.vx = 0;
+      c.vy = 0;
+      c.targetZoom = 1;
+      c.targetPanX = 0;
+      c.targetPanY = 0;
+      startPhysicsLoop();
+    }, [startPhysicsLoop]);
+
+    const zoomAnchoredTo = useCallback(
+      (nextZoomRaw: number, clientX?: number, clientY?: number, immediate = false) => {
+        const c = camRef.current;
+        const prevZoom = c.targetZoom;
+        const nextZoom = Math.max(MIN_FLYER_ZOOM, Math.min(MAX_FLYER_ZOOM, nextZoomRaw));
+        if (Math.abs(nextZoom - prevZoom) < 0.0005) return;
+
         const ratio = nextZoom / Math.max(0.01, prevZoom);
         const vp = viewportRef.current;
+        let nextPan = { x: c.targetPanX, y: c.targetPanY };
 
-        if (nextZoom <= 1.0 && nextZoom < prevZoom) {
-          // Smoothly re-center when pinching back out to 100% or smaller
+        if (nextZoom <= 1.01 && nextZoom < prevZoom) {
           nextPan = { x: 0, y: 0 };
         } else if (vp && clientX !== undefined && clientY !== undefined) {
           const rect = vp.getBoundingClientRect();
@@ -207,35 +340,45 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
           const cy = clientY - (rect.top + rect.height / 2);
           nextPan = clampPan(
             {
-              x: cx - (cx - panRef.current.x) * ratio,
-              y: cy - (cy - panRef.current.y) * ratio,
+              x: cx - (cx - c.targetPanX) * ratio,
+              y: cy - (cy - c.targetPanY) * ratio,
             },
             nextZoom
           );
         } else {
           nextPan = clampPan(
             {
-              x: panRef.current.x * ratio,
-              y: panRef.current.y * ratio,
+              x: c.targetPanX * ratio,
+              y: c.targetPanY * ratio,
             },
             nextZoom
           );
         }
 
-        panRef.current = nextPan;
-        zoomRef.current = nextZoom;
-        setPanState(nextPan);
-        setZoomState(nextZoom);
-        emitCamera(nextZoom, nextPan);
+        c.targetZoom = nextZoom;
+        c.targetPanX = nextPan.x;
+        c.targetPanY = nextPan.y;
+        c.vx = 0;
+        c.vy = 0;
+
+        if (immediate) {
+          c.zoom = nextZoom;
+          c.panX = nextPan.x;
+          c.panY = nextPan.y;
+          applyGpuTransform();
+          onZoomChange?.(nextZoom, { x: Math.round(nextPan.x), y: Math.round(nextPan.y) });
+          scheduleSettleCommit();
+        } else {
+          startPhysicsLoop();
+        }
       },
-      [clampPan, emitCamera]
+      [applyGpuTransform, clampPan, onZoomChange, scheduleSettleCommit, startPhysicsLoop]
     );
 
     /**
      * ULTRA-HD ZERO-BLUR WISHABI TMS ENGINE:
-     * - ALWAYS uses maximum native resolution (res = 1.0, 2560px–4096px) from zoom >= 0.78!
-     * - Renders tiles & hotspots directly at real pixel dimensions (displayW × displayH) with ZERO nested CSS scale(),
-     *   preventing browser GPU compositor bitmap upscaling blur when zooming to 200%-300%!
+     * - ALWAYS loads maximum native resolution (res = 1.0, 2560px-4096px) from zoom >= 0.78!
+     * - GPU transforms smoothly during gestures, then commits native displayW x displayH on settle!
      */
     const visualCanvas = useMemo(() => {
       if (!detail.flyer.path || !detail.flyer.resolutions.length) {
@@ -243,7 +386,7 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
       }
       const resolutions = detail.flyer.resolutions;
       const zoomIdx =
-        zoom < 0.78 && resolutions.length >= 2
+        committedZoom < 0.78 && resolutions.length >= 2
           ? resolutions.length - 2
           : resolutions.length - 1;
       const res = resolutions[zoomIdx] || 1.0;
@@ -284,7 +427,7 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
       });
 
       const fitScale = Math.min(baseFitW / pageW, baseFitH / pageH);
-      const totalScale = fitScale * zoom;
+      const totalScale = fitScale * committedZoom;
 
       return {
         res,
@@ -301,7 +444,18 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
         tiles,
         pageItems,
       };
-    }, [detail, activePage, zoom, baseFitW, baseFitH]);
+    }, [detail, activePage, committedZoom, baseFitW, baseFitH]);
+
+    // Precompute limited-day / expired timing for each hotspot on the active page
+    const itemTimingMap = useMemo(() => {
+      const map = new Map<number, ReturnType<typeof resolveOfferTiming>>();
+      if (!visualCanvas) return map;
+      const now = new Date();
+      for (const it of visualCanvas.pageItems) {
+        map.set(it.id, resolveOfferTiming(it, now));
+      }
+      return map;
+    }, [visualCanvas]);
 
     useEffect(() => {
       if (!visualCanvas) return;
@@ -309,21 +463,36 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
         displayW: visualCanvas.baseDisplayW,
         displayH: visualCanvas.baseDisplayH,
       };
-    }, [visualCanvas]);
+      camRef.current.committedZoom = committedZoom;
+      applyGpuTransform();
+    }, [visualCanvas, committedZoom, applyGpuTransform]);
 
-    // V3.5 (P1-13) : zoom conservé au changement de page → on aligne la nouvelle page EN HAUT
-    // (dans un rAF : jamais de setState synchrone dans l'effet, règle React 19).
+    // Cleanup rAF & settle timers on unmount
+    useEffect(() => {
+      const c = camRef.current;
+      return () => {
+        if (c.rafId !== null) cancelAnimationFrame(c.rafId);
+        if (c.settleTimer !== null) window.clearTimeout(c.settleTimer);
+      };
+    }, []);
+
+    // V3.5 / V3.6.1 : zoom conservé au changement de page -> alignement exact EN HAUT de la page
     const initialZoomRef = useRef(startZoom);
     useEffect(() => {
       if (initialZoomRef.current <= 1.02) return;
       const raf = requestAnimationFrame(() => {
-        // V3.6.1 : alignement EXACT du haut de page (l'ancienne valeur « y énorme » bornée par
-        // clampPan décalait la page de 42 % vers le bas → page vide à l'écran).
         const vpH = viewportRef.current?.getBoundingClientRect().height || baseFitH;
-        const topAligned = topAlignedPan(canvasDimsRef.current.displayH * zoomRef.current, vpH);
-        panRef.current = topAligned;
-        setPanState(topAligned);
-        emitCamera(zoomRef.current, topAligned);
+        const topAligned = topAlignedPan(
+          canvasDimsRef.current.displayH * camRef.current.zoom,
+          vpH
+        );
+        camRef.current.panX = topAligned.x;
+        camRef.current.panY = topAligned.y;
+        camRef.current.targetPanX = topAligned.x;
+        camRef.current.targetPanY = topAligned.y;
+        setCommittedPan(topAligned);
+        applyGpuTransform();
+        onZoomChange?.(camRef.current.zoom, topAligned);
       });
       return () => cancelAnimationFrame(raf);
       // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -351,40 +520,49 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
 
     const centerOnItem = useCallback(
       (item: FlyerItem) => {
-        if (!visualCanvas || zoomRef.current <= 1.02) return;
-        const s = visualCanvas.totalScale;
+        if (!visualCanvas) return;
+        const targetZ = Math.max(camRef.current.targetZoom, 1.35);
+        const s = visualCanvas.fitScale * targetZ;
         const itemCenterX =
           (((item.left + item.right) / 2) / visualCanvas.res - visualCanvas.pageLeftPx) * s;
         const itemCenterY =
           (-((item.top + item.bottom) / 2) / visualCanvas.res - visualCanvas.pageTopPx) * s;
-        const nextPan = clampPan({
-          x: Math.round(visualCanvas.displayW / 2 - itemCenterX),
-          y: Math.round(visualCanvas.displayH / 2 - itemCenterY),
-        });
-        panRef.current = nextPan;
-        setPanState(nextPan);
-        emitCamera(zoomRef.current, nextPan);
+        const dispW = visualCanvas.baseDisplayW * targetZ;
+        const dispH = visualCanvas.baseDisplayH * targetZ;
+        const nextPan = clampPan(
+          {
+            x: Math.round(dispW / 2 - itemCenterX),
+            y: Math.round(dispH / 2 - itemCenterY),
+          },
+          targetZ
+        );
+        camRef.current.targetZoom = targetZ;
+        camRef.current.targetPanX = nextPan.x;
+        camRef.current.targetPanY = nextPan.y;
+        camRef.current.vx = 0;
+        camRef.current.vy = 0;
+        startPhysicsLoop();
       },
-      [visualCanvas, clampPan, emitCamera]
+      [visualCanvas, clampPan, startPhysicsLoop]
     );
 
     useImperativeHandle(
       ref,
       () => ({
-        zoomBy: (delta: number) => updateZoomAnchored(zoomRef.current + delta),
-        setZoom: (nextZoom: number) => updateZoomAnchored(nextZoom),
+        zoomBy: (delta: number) => zoomAnchoredTo(camRef.current.targetZoom + delta),
+        setZoom: (nextZoom: number) => zoomAnchoredTo(nextZoom),
         resetCamera,
         centerOnItem,
       }),
-      [updateZoomAnchored, resetCamera, centerOnItem]
+      [zoomAnchoredTo, resetCamera, centerOnItem]
     );
 
     /**
-     * NATIVE MACBOOK TRACKPAD, SAFARI GESTURE & TOUCHSCREEN NAVIGATION ENGINE:
-     * - Zoom ONLY happens on pinch (MacBook 2-finger pinch -> wheel ctrlKey:true or Safari GestureEvent,
-     *   touchscreen 2-finger pinch, or explicit Ctrl/Cmd + wheel).
-     * - Regular 2-finger MacBook trackpad swipe smoothly PANS the flyer (zero accidental zoom!).
-     * - At 100% zoom centered outside fullscreen, pure vertical scroll scrolls the outer page naturally.
+     * V4 MULTI-ACCESSORY GPU NAVIGATION ENGINE:
+     * - Mouse (Mode B or Auto): direct smooth wheel zoom anchored under cursor + drag with inertia.
+     * - MacBook Trackpad (Mode A or Auto): 2-finger pinch -> continuous GPU zoom, 2-finger swipe -> smooth X/Y pan.
+     * - Phone Touchscreen (Mode A): 2-finger pinch anchored under fingers + 1-finger pan with flick inertia
+     *   + Google/Apple Maps 1-HANDED ZOOM (double-tap, hold & drag up/down).
      */
     useEffect(() => {
       const vp = viewportRef.current;
@@ -396,19 +574,29 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
           return;
         }
 
-        const kind = classifyWheelGesture(e);
-        if (kind === "pinch_zoom") {
+        const { action, detectedDevice } = resolveWheelAction(e, prefsRef.current.inputMode);
+        onDetectedDeviceChange?.(detectedDevice);
+
+        if (action === "zoom") {
           e.preventDefault();
-          const factor = computeWheelZoomFactor(e.deltaY, e.deltaMode);
-          updateZoomAnchored(zoomRef.current * factor, e.clientX, e.clientY);
+          const factor = computeSmoothWheelZoomFactor({
+            deltaY: e.deltaY,
+            deltaMode: e.deltaMode,
+            isPinch: detectedDevice === "pinch",
+            sensitivity: prefsRef.current.zoomSensitivity,
+          });
+          // Trackpad pinch feels best with instant 1:1 tracking; notched mouse wheel uses silky spring interpolation
+          const immediate = detectedDevice === "pinch" && Math.abs(e.deltaY) < 40;
+          zoomAnchoredTo(camRef.current.targetZoom * factor, e.clientX, e.clientY, immediate);
           return;
         }
 
-        // Non-pinch wheel / 2-finger MacBook trackpad scroll -> NEVER zoom!
+        // Non-zoom wheel / 2-finger MacBook trackpad scroll -> smooth pan!
+        const c = camRef.current;
         const capturePan = shouldCaptureWheelPan({
           isFullscreen,
-          zoom: zoomRef.current,
-          pan: panRef.current,
+          zoom: c.targetZoom,
+          pan: { x: c.targetPanX, y: c.targetPanY },
           deltaX: e.deltaX,
           deltaY: e.deltaY,
         });
@@ -420,25 +608,31 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
         e.preventDefault();
         const dx = normalizeWheelDelta(e.deltaX, e.deltaMode);
         const dy = normalizeWheelDelta(e.deltaY, e.deltaMode);
-        const nextPan = clampPan({
-          x: panRef.current.x - dx,
-          y: panRef.current.y - dy,
-        });
-        panRef.current = nextPan;
-        setPanState(nextPan);
+        const nextPan = clampPan(
+          { x: c.targetPanX - dx, y: c.targetPanY - dy },
+          c.targetZoom
+        );
+        c.targetPanX = nextPan.x;
+        c.targetPanY = nextPan.y;
+        c.panX = nextPan.x;
+        c.panY = nextPan.y;
+        c.vx = 0;
+        c.vy = 0;
+        applyGpuTransform();
         setHoveredItemId(null);
-        emitCamera(zoomRef.current, nextPan);
+        scheduleSettleCommit();
       };
 
       // macOS Safari native trackpad pinch (gesturestart / gesturechange / gestureend)
       const handleGestureStart = (rawEvent: Event) => {
         const e = rawEvent as SafariGestureEvent;
         e.preventDefault();
+        onDetectedDeviceChange?.("pinch");
         const rect = vp.getBoundingClientRect();
         safariGestureRef.current = {
           active: true,
-          startZoom: zoomRef.current,
-          startPan: { ...panRef.current },
+          startZoom: camRef.current.zoom,
+          startPan: { x: camRef.current.panX, y: camRef.current.panY },
           clientX: e.clientX ?? rect.left + rect.width / 2,
           clientY: e.clientY ?? rect.top + rect.height / 2,
         };
@@ -454,7 +648,7 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
         const cy = (e.clientY ?? g.clientY) - (rect.top + rect.height / 2);
         const nextZoom = Math.max(
           MIN_FLYER_ZOOM,
-          Math.min(MAX_FLYER_ZOOM, Math.round(g.startZoom * e.scale * 100) / 100)
+          Math.min(MAX_FLYER_ZOOM, g.startZoom * e.scale)
         );
         const ratio = nextZoom / Math.max(0.01, g.startZoom);
         const nextPan =
@@ -467,20 +661,30 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
                 },
                 nextZoom
               );
-        zoomRef.current = nextZoom;
-        panRef.current = nextPan;
-        setZoomState(nextZoom);
-        setPanState(nextPan);
-        emitCamera(nextZoom, nextPan);
+        const c = camRef.current;
+        c.zoom = nextZoom;
+        c.targetZoom = nextZoom;
+        c.panX = nextPan.x;
+        c.panY = nextPan.y;
+        c.targetPanX = nextPan.x;
+        c.targetPanY = nextPan.y;
+        applyGpuTransform();
+        onZoomChange?.(nextZoom, { x: Math.round(nextPan.x), y: Math.round(nextPan.y) });
       };
 
       const handleGestureEnd = (rawEvent: Event) => {
         rawEvent.preventDefault();
         safariGestureRef.current.active = false;
+        scheduleSettleCommit();
       };
 
-      // Touchscreen 2-finger pinch-to-zoom + 1-finger pan
+      // Touchscreen: 2-finger pinch + 1-finger pan with inertia + 1-HANDED double-tap & drag zoom!
       const handleTouchStart = (e: TouchEvent) => {
+        onDetectedDeviceChange?.("touch");
+        const c = camRef.current;
+        c.vx = 0;
+        c.vy = 0;
+
         if (e.touches.length === 2) {
           e.preventDefault();
           const t0 = e.touches[0];
@@ -490,31 +694,66 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
             { x: t1.clientX, y: t1.clientY }
           );
           touchStateRef.current = {
+            ...touchStateRef.current,
             mode: "pinch",
-            startZoom: zoomRef.current,
-            startPan: { ...panRef.current },
+            startZoom: c.zoom,
+            startPan: { x: c.panX, y: c.panY },
             startDistance: geom.distance,
             startMid: { x: geom.midX, y: geom.midY },
             startTouch: { x: geom.midX, y: geom.midY },
+            lastTouch: { x: geom.midX, y: geom.midY },
           };
+          c.dragging = true;
           dragRef.current.moved = true;
           setIsPanning(true);
         } else if (e.touches.length === 1) {
           const t = e.touches[0];
-          touchStateRef.current = {
-            mode: "pan",
-            startZoom: zoomRef.current,
-            startPan: { ...panRef.current },
-            startDistance: 0,
-            startMid: { x: t.clientX, y: t.clientY },
-            startTouch: { x: t.clientX, y: t.clientY },
-          };
-          dragRef.current.moved = false;
+          const now = Date.now();
+          const ts = touchStateRef.current;
+          const isDoubleTap =
+            now - ts.lastTapTs < 320 &&
+            Math.hypot(t.clientX - ts.lastTapX, t.clientY - ts.lastTapY) < 42;
+
+          if (isDoubleTap && !quickCircleMode) {
+            e.preventDefault();
+            touchStateRef.current = {
+              ...ts,
+              mode: "one_hand_zoom",
+              startZoom: c.zoom,
+              startPan: { x: c.panX, y: c.panY },
+              startTouch: { x: t.clientX, y: t.clientY },
+              lastTouch: { x: t.clientX, y: t.clientY },
+              anchorX: t.clientX,
+              anchorY: t.clientY,
+              oneHandMoved: false,
+              lastTapTs: 0,
+            };
+            c.dragging = true;
+            dragRef.current.moved = true;
+          } else {
+            touchStateRef.current = {
+              ...ts,
+              mode: "pan",
+              startZoom: c.zoom,
+              startPan: { x: c.panX, y: c.panY },
+              startDistance: 0,
+              startMid: { x: t.clientX, y: t.clientY },
+              startTouch: { x: t.clientX, y: t.clientY },
+              lastTouch: { x: t.clientX, y: t.clientY },
+              lastTapTs: now,
+              lastTapX: t.clientX,
+              lastTapY: t.clientY,
+              oneHandMoved: false,
+            };
+            dragRef.current.moved = false;
+          }
         }
       };
 
       const handleTouchMove = (e: TouchEvent) => {
         const ts = touchStateRef.current;
+        const c = camRef.current;
+
         if (e.touches.length === 2 && ts.mode === "pinch") {
           e.preventDefault();
           const t0 = e.touches[0];
@@ -542,17 +781,57 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
             result.zoom <= 1.0 && result.zoom < ts.startZoom
               ? { x: 0, y: 0 }
               : clampPan(result.pan, result.zoom);
-          zoomRef.current = result.zoom;
-          panRef.current = clamped;
-          setZoomState(result.zoom);
-          setPanState(clamped);
-          emitCamera(result.zoom, clamped);
+          c.zoom = result.zoom;
+          c.targetZoom = result.zoom;
+          c.panX = clamped.x;
+          c.panY = clamped.y;
+          c.targetPanX = clamped.x;
+          c.targetPanY = clamped.y;
+          applyGpuTransform();
+          onZoomChange?.(result.zoom, { x: Math.round(clamped.x), y: Math.round(clamped.y) });
+        } else if (e.touches.length === 1 && ts.mode === "one_hand_zoom") {
+          e.preventDefault();
+          const t = e.touches[0];
+          const dy = t.clientY - ts.startTouch.y;
+          if (Math.abs(dy) > 8) {
+            ts.oneHandMoved = true;
+            setIsPanning(true);
+            const nextZoom = computeOneHandedDragZoom({
+              startZoom: ts.startZoom,
+              deltaY: dy,
+              minZoom: MIN_FLYER_ZOOM,
+              maxZoom: MAX_FLYER_ZOOM,
+              sensitivity: prefsRef.current.zoomSensitivity,
+            });
+            const rect = vp.getBoundingClientRect();
+            const cx = ts.anchorX - (rect.left + rect.width / 2);
+            const cy = ts.anchorY - (rect.top + rect.height / 2);
+            const ratio = nextZoom / Math.max(0.01, ts.startZoom);
+            const nextPan =
+              nextZoom <= 1.0 && nextZoom < ts.startZoom
+                ? { x: 0, y: 0 }
+                : clampPan(
+                    {
+                      x: cx - (cx - ts.startPan.x) * ratio,
+                      y: cy - (cy - ts.startPan.y) * ratio,
+                    },
+                    nextZoom
+                  );
+            c.zoom = nextZoom;
+            c.targetZoom = nextZoom;
+            c.panX = nextPan.x;
+            c.panY = nextPan.y;
+            c.targetPanX = nextPan.x;
+            c.targetPanY = nextPan.y;
+            applyGpuTransform();
+            onZoomChange?.(nextZoom, { x: Math.round(nextPan.x), y: Math.round(nextPan.y) });
+          }
         } else if (e.touches.length === 1 && ts.mode === "pan") {
           const canTouchPan =
             isFullscreen ||
-            zoomRef.current > 1.02 ||
-            Math.abs(panRef.current.x) > 1 ||
-            Math.abs(panRef.current.y) > 1;
+            c.zoom > 1.02 ||
+            Math.abs(c.panX) > 1 ||
+            Math.abs(c.panY) > 1;
           if (!canTouchPan) return;
 
           const t = e.touches[0];
@@ -560,34 +839,60 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
           const dy = t.clientY - ts.startTouch.y;
           if (Math.abs(dx) > 6 || Math.abs(dy) > 6) {
             e.preventDefault();
+            const stepX = t.clientX - ts.lastTouch.x;
+            const stepY = t.clientY - ts.lastTouch.y;
+            ts.lastTouch = { x: t.clientX, y: t.clientY };
+            c.vx = stepX * 0.9;
+            c.vy = stepY * 0.9;
+            c.dragging = true;
             dragRef.current.moved = true;
             setIsPanning(true);
             const nextPan = clampPan({
               x: ts.startPan.x + dx,
               y: ts.startPan.y + dy,
             });
-            panRef.current = nextPan;
-            setPanState(nextPan);
-            emitCamera(zoomRef.current, nextPan);
+            c.panX = nextPan.x;
+            c.panY = nextPan.y;
+            c.targetPanX = nextPan.x;
+            c.targetPanY = nextPan.y;
+            applyGpuTransform();
           }
         }
       };
 
       const handleTouchEnd = (e: TouchEvent) => {
+        const ts = touchStateRef.current;
+        const c = camRef.current;
+
         if (e.touches.length === 1) {
           // Seamless handoff from 2-finger pinch to 1-finger pan without jump
           const t = e.touches[0];
           touchStateRef.current = {
+            ...ts,
             mode: "pan",
-            startZoom: zoomRef.current,
-            startPan: { ...panRef.current },
+            startZoom: c.zoom,
+            startPan: { x: c.panX, y: c.panY },
             startDistance: 0,
             startMid: { x: t.clientX, y: t.clientY },
             startTouch: { x: t.clientX, y: t.clientY },
+            lastTouch: { x: t.clientX, y: t.clientY },
           };
         } else if (e.touches.length === 0) {
-          touchStateRef.current.mode = "none";
+          c.dragging = false;
           setIsPanning(false);
+          if (ts.mode === "one_hand_zoom" && !ts.oneHandMoved) {
+            // Quick double-tap without drag -> smooth spring toggle 100% <-> 185%
+            if (c.targetZoom > 1.25) {
+              resetCamera();
+            } else {
+              zoomAnchoredTo(1.85, ts.anchorX, ts.anchorY, false);
+            }
+          } else if (Math.abs(c.vx) > 1.2 || Math.abs(c.vy) > 1.2) {
+            startPhysicsLoop();
+          } else {
+            scheduleSettleCommit();
+          }
+          touchStateRef.current.mode = "none";
         }
       };
 
@@ -610,7 +915,18 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
         vp.removeEventListener("touchend", handleTouchEnd);
         vp.removeEventListener("touchcancel", handleTouchEnd);
       };
-    }, [isFullscreen, updateZoomAnchored, clampPan, emitCamera]);
+    }, [
+      isFullscreen,
+      quickCircleMode,
+      zoomAnchoredTo,
+      clampPan,
+      applyGpuTransform,
+      onZoomChange,
+      onDetectedDeviceChange,
+      resetCamera,
+      scheduleSettleCommit,
+      startPhysicsLoop,
+    ]);
 
     const handleToggleListForItem = useCallback(
       (it: FlyerItem) => {
@@ -645,17 +961,22 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
         ref={viewportRef}
         style={{
           ...backgroundStyle,
-          touchAction: isFullscreen || zoom > 1.02 ? "none" : "pan-y",
+          touchAction: isFullscreen || committedZoom > 1.02 ? "none" : "pan-y",
         }}
         onMouseDown={(e) => {
           if (e.button !== 0) return;
+          const c = camRef.current;
+          c.vx = 0;
+          c.vy = 0;
           dragRef.current = {
             active: true,
             moved: false,
             startClientX: e.clientX,
             startClientY: e.clientY,
-            startPanX: panRef.current.x,
-            startPanY: panRef.current.y,
+            lastClientX: e.clientX,
+            lastClientY: e.clientY,
+            startPanX: c.panX,
+            startPanY: c.panY,
           };
         }}
         onMouseMove={(e) => {
@@ -664,42 +985,77 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
           const dx = e.clientX - d.startClientX;
           const dy = e.clientY - d.startClientY;
           if (Math.abs(dx) > 5 || Math.abs(dy) > 5) {
+            const c = camRef.current;
             if (!d.moved) {
               d.moved = true;
+              c.dragging = true;
               setIsPanning(true);
             }
+            const stepX = e.clientX - d.lastClientX;
+            const stepY = e.clientY - d.lastClientY;
+            d.lastClientX = e.clientX;
+            d.lastClientY = e.clientY;
+            c.vx = stepX * 0.85;
+            c.vy = stepY * 0.85;
+
             const nextPan = clampPan({ x: d.startPanX + dx, y: d.startPanY + dy });
-            panRef.current = nextPan;
-            setPanState(nextPan);
+            c.panX = nextPan.x;
+            c.panY = nextPan.y;
+            c.targetPanX = nextPan.x;
+            c.targetPanY = nextPan.y;
+            applyGpuTransform();
           }
         }}
         onMouseUp={() => {
-          dragRef.current.active = false;
+          const d = dragRef.current;
+          if (!d.active) return;
+          d.active = false;
+          const c = camRef.current;
+          c.dragging = false;
           setIsPanning(false);
+          if (d.moved) {
+            if (Math.abs(c.vx) > 1.2 || Math.abs(c.vy) > 1.2) {
+              startPhysicsLoop();
+            } else {
+              scheduleSettleCommit();
+            }
+          }
         }}
         onMouseLeave={() => {
-          dragRef.current.active = false;
+          const d = dragRef.current;
+          if (!d.active) return;
+          d.active = false;
+          const c = camRef.current;
+          c.dragging = false;
           setIsPanning(false);
+          if (d.moved) {
+            if (Math.abs(c.vx) > 1.2 || Math.abs(c.vy) > 1.2) {
+              startPhysicsLoop();
+            } else {
+              scheduleSettleCommit();
+            }
+          }
         }}
         onDoubleClick={(e) => {
-          if (zoomRef.current > 1.2) {
+          if (camRef.current.targetZoom > 1.25) {
             resetCamera();
           } else {
-            updateZoomAnchored(1.85, e.clientX, e.clientY);
+            zoomAnchoredTo(1.85, e.clientX, e.clientY, false);
           }
         }}
         className={`relative flex-1 overflow-hidden overscroll-none flex items-center justify-center select-none ${
           isFullscreen ? "h-full w-full" : `${minHeightClass} p-3 sm:p-4`
         } ${isPanning ? "cursor-grabbing" : quickCircleMode ? "cursor-crosshair" : "cursor-grab"}`}
       >
-        {/* Pan-Only Transform Layer (NO scale() here -> native crisp Retina tile rendering!) */}
+        {/* Single GPU Transform Layer (commits to native pixels once gesture settles!) */}
         <div
+          ref={stageRef}
           style={{
-            transform: `translate3d(${pan.x}px, ${pan.y}px, 0)`,
+            transform: `translate3d(${committedPan.x}px, ${committedPan.y}px, 0)`,
             width: `${visualCanvas.displayW}px`,
             height: `${visualCanvas.displayH}px`,
           }}
-          className="relative bg-[#E9E4DA] shadow-[0_24px_70px_rgba(0,0,0,0.55)] rounded-md overflow-hidden shrink-0"
+          className="relative bg-[#E9E4DA] shadow-[0_24px_70px_rgba(0,0,0,0.55)] rounded-md overflow-hidden shrink-0 origin-center"
         >
           {/* Rendered ULTRA-HD Native Wishabi TMS Tiles directly at true display pixels */}
           {visualCanvas.tiles.map((tile) => (
@@ -734,7 +1090,7 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
               />
             )}
 
-          {/* Premium Tactile Interactive Product Hotspots (Crisp Real Screen Pixels!) */}
+          {/* Premium Tactile Interactive Product Hotspots */}
           {showHotspots &&
             visualCanvas.pageItems.map((it) => {
               const s = visualCanvas.totalScale;
@@ -746,13 +1102,17 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
 
               const hovered = hoveredItemId === it.id && !isPanning;
               const added = isInList(it.id);
+              const isInspected = selectedItemId === it.id;
               const justCircled = recentlyCircledId === it.id;
               const nearBottom = topPx + hPx > visualCanvas.displayH - 56;
+              const timing = itemTimingMap.get(it.id);
+              const isExpiredOffer = Boolean(timing?.isExpired);
+              const isLimitedDays = Boolean(timing?.isLimitedDays);
 
               const score10 = itemScores.get(it.id) ?? 5.5;
               const isHalal = (it.dietaryTags ?? []).includes("halal");
-              const matchesDealFilter = visualFilter === "deals8" && score10 >= 8.0;
-              const matchesHalalFilter = visualFilter === "halal" && isHalal;
+              const matchesDealFilter = visualFilter === "deals8" && score10 >= 8.0 && !isExpiredOffer;
+              const matchesHalalFilter = visualFilter === "halal" && isHalal && !isExpiredOffer;
               const matchesActiveVisualFilter = matchesDealFilter || matchesHalalFilter;
 
               const isSearchMatch = Boolean(matchedItemIds?.has(it.id));
@@ -771,13 +1131,18 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
                 }
               };
 
-              // V3.5 (P1-13) : repère discret au repos (fin pointillé doux) → on voit que c'est cliquable
               let ringClasses =
                 "outline outline-1 outline-dashed outline-[#114B3C]/35 hover:outline-none hover:ring-2 hover:ring-white/90";
-              if (hovered) {
+              if (isExpiredOffer) {
+                ringClasses =
+                  "bg-black/45 backdrop-grayscale-[85%] ring-1 ring-white/40 hover:bg-black/35";
+              } else if (hovered) {
                 ringClasses = quickCircleMode
                   ? "scale-[1.02] bg-[#114B3C]/12 ring-[3px] ring-[#114B3C] shadow-[0_0_0_5px_rgba(255,255,255,0.9),0_14px_34px_rgba(0,0,0,0.42)]"
                   : "scale-[1.022] bg-white/[0.06] ring-[3px] ring-white shadow-[0_0_0_5px_rgba(17,75,60,0.85),0_14px_34px_rgba(0,0,0,0.42)]";
+              } else if (isInspected) {
+                ringClasses =
+                  "ring-[3.5px] ring-[#114B3C] bg-[#114B3C]/10 shadow-[0_0_0_4px_rgba(255,255,255,0.92),0_10px_28px_rgba(17,75,60,0.48)]";
               } else if (isFocusedMatch) {
                 ringClasses =
                   "ring-[4px] ring-[#F59E0B] bg-[#FEF3C7]/25 shadow-[0_0_28px_rgba(245,158,11,0.85)] animate-pulse";
@@ -823,38 +1188,53 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
                     height: `${hPx}px`,
                     zIndex: hovered
                       ? 30
-                      : isFocusedMatch
-                        ? 24
-                        : isSearchMatch
-                          ? 20
-                          : matchesActiveVisualFilter
-                            ? 16
-                            : added
-                              ? 14
-                              : 5,
+                      : isInspected
+                        ? 26
+                        : isFocusedMatch
+                          ? 24
+                          : isSearchMatch
+                            ? 20
+                            : matchesActiveVisualFilter
+                              ? 16
+                              : added
+                                ? 14
+                                : 5,
                   }}
-                  className={`group rounded-xl transition-all duration-200 ease-out ${
+                  className={`group rounded-xl transition-all duration-150 ease-out ${
                     quickCircleMode ? "cursor-crosshair" : "cursor-pointer"
                   } ${ringClasses}`}
                 >
-                  {/* Top-left badge for Deal 8/10+, Halal filter, or Search Match */}
-                  {!hovered && (isFocusedMatch || matchesDealFilter || matchesHalalFilter) && (
-                    <span
-                      className={`absolute top-1.5 left-1.5 inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-[10px] font-extrabold shadow-md ${
-                        isFocusedMatch
-                          ? "bg-[#F59E0B] text-[#181C1A]"
-                          : matchesDealFilter
-                            ? "bg-[#B87A14] text-white"
-                            : "bg-[#114B3C] text-white"
-                      }`}
-                    >
-                      {isFocusedMatch
-                        ? "🔍 Résultat"
-                        : matchesDealFilter
-                          ? `🔥 ${score10.toFixed(1).replace(".", ",")}/10`
-                          : "🌙 Halal"}
+                  {/* V4 Expired limited-day offer badge right on the flyer */}
+                  {isExpiredOffer && (
+                    <span className="absolute top-1.5 left-1.5 inline-flex items-center gap-0.5 rounded-full bg-black/85 px-2 py-0.5 text-[10px] font-extrabold text-[#FCA5A5] shadow-md">
+                      {timing?.shortBadge ?? "⛔ Terminé"}
                     </span>
                   )}
+
+                  {/* Top-left badge for Deal 8/10+, Halal filter, Search Match, or Limited Days */}
+                  {!isExpiredOffer &&
+                    !hovered &&
+                    (isFocusedMatch || matchesDealFilter || matchesHalalFilter || isLimitedDays) && (
+                      <span
+                        className={`absolute top-1.5 left-1.5 inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-[10px] font-extrabold shadow-md ${
+                          isFocusedMatch
+                            ? "bg-[#F59E0B] text-[#181C1A]"
+                            : matchesDealFilter
+                              ? "bg-[#B87A14] text-white"
+                              : matchesHalalFilter
+                                ? "bg-[#114B3C] text-white"
+                                : "bg-[#181C1A]/90 text-[#FFD100]"
+                        }`}
+                      >
+                        {isFocusedMatch
+                          ? "🔍 Résultat"
+                          : matchesDealFilter
+                            ? `🔥 ${score10.toFixed(1).replace(".", ",")}/10`
+                            : matchesHalalFilter
+                              ? "🌙 Halal"
+                              : timing?.shortBadge ?? "⚡ Offre courte"}
+                      </span>
+                    )}
 
                   {/* Corner crisp tick badge when already in list */}
                   {added && !hovered && (
@@ -867,7 +1247,7 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
                   {/* Sleek Floating Product Preview & Quick-Add / Fiche Pill on Hover */}
                   {hovered && (
                     <div
-                      className={`absolute left-1/2 -translate-x-1/2 flex items-center gap-1.5 rounded-full bg-[#111513]/94 backdrop-blur-md border border-white/20 pl-2.5 pr-1.5 py-1 text-white shadow-2xl whitespace-nowrap max-w-[330px] transition-all duration-150 ${
+                      className={`absolute left-1/2 -translate-x-1/2 flex items-center gap-1.5 rounded-full bg-[#111513]/94 backdrop-blur-md border border-white/20 pl-2.5 pr-1.5 py-1 text-white shadow-2xl whitespace-nowrap max-w-[350px] transition-all duration-150 ${
                         nearBottom ? "-top-10" : "-bottom-10"
                       }`}
                     >
@@ -880,10 +1260,16 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
                           {formatCAD(it.price)}
                         </span>
                       )}
-                      {score10 >= 8.0 && (
-                        <span className="rounded-full bg-[#B87A14]/90 px-1.5 py-0.5 font-mono text-[9px] font-extrabold text-white shrink-0">
-                          {score10.toFixed(1).replace(".", ",")}/10
+                      {isExpiredOffer ? (
+                        <span className="rounded-full bg-[#D94E28] px-1.5 py-0.5 text-[9px] font-extrabold text-white shrink-0">
+                          Terminé
                         </span>
+                      ) : (
+                        score10 >= 8.0 && (
+                          <span className="rounded-full bg-[#B87A14]/90 px-1.5 py-0.5 font-mono text-[9px] font-extrabold text-white shrink-0">
+                            {score10.toFixed(1).replace(".", ",")}/10
+                          </span>
+                        )
                       )}
 
                       {quickCircleMode ? (
@@ -905,10 +1291,10 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
                               onSelectItem(it);
                             }}
                             className="inline-flex items-center gap-0.5 rounded-full bg-white/15 hover:bg-white/30 px-2 py-0.5 text-[10px] font-bold text-white transition cursor-pointer shrink-0"
-                            title="Ouvrir la fiche complète et l'historique de prix"
+                            title="Inspecter cet article et comparer les prix"
                           >
                             <BarChart3 className="h-3 w-3" />
-                            Fiche
+                            Inspecter
                           </button>
                         </>
                       ) : (

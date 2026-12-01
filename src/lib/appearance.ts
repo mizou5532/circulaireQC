@@ -23,7 +23,7 @@ export type CornerStyleId = "sharp" | "rounded" | "pill";
 
 export type FontScaleId = "sm" | "md" | "lg";
 
-export type StartTabId = "circulaires" | "promos" | "comparer" | "planificateur" | "liste";
+export type StartTabId = "circulaires" | "promos" | "favoris" | "comparer" | "planificateur" | "liste";
 
 export type DefaultFlyerViewId = "visual" | "grid";
 
@@ -254,6 +254,7 @@ const VALID_FONT_SCALES = new Set<FontScaleId>(["sm", "md", "lg"]);
 const VALID_START_TABS = new Set<StartTabId>([
   "circulaires",
   "promos",
+  "favoris",
   "comparer",
   "planificateur",
   "liste",

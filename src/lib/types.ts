@@ -78,6 +78,12 @@ export interface NormalizedUnitInfo {
   displayBadge: string | null;
   secondaryBadge: string | null;
   isEstimated?: boolean;
+  /** V4 : décomposition multipack (ex. 4 × 250 ml → packCount=4, 1,75 $/can.) */
+  packCount?: number | null;
+  containerType?: string | null;
+  perContainerPrice?: number | null;
+  perContainerBadge?: string | null;
+  formatSummary?: string | null;
 }
 
 export interface FlyerItem {
@@ -269,6 +275,18 @@ export interface FavoriteMerchant {
   merchantLogo: string | null;
 }
 
+export type OfferTemporalStatus = "active" | "ending_soon" | "upcoming" | "expired";
+export type OfferTimingFilter = "active" | "upcoming" | "all";
+
+export type FavoriteProductCategory =
+  | "Boissons"
+  | "Protéines"
+  | "Essentiels"
+  | "Fruits & légumes"
+  | "Garde-manger"
+  | "Maison"
+  | "Autres";
+
 export interface FavoriteProduct {
   id: string;
   query: string;
@@ -276,6 +294,13 @@ export interface FavoriteProduct {
   targetPrice: number | null;
   preferredUnit: "item" | "100g" | "lb";
   createdAt: string;
+  /** V4 : Garde-manger intelligent, catégorie et image de référence studio */
+  category?: FavoriteProductCategory;
+  referenceImageUrl?: string | null;
+  pantryStatus?: "ok" | "low";
+  restockIntervalDays?: number | null;
+  lastPurchasedAt?: string | null;
+  notes?: string | null;
 }
 
 export interface ShoppingListItem {

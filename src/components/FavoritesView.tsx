@@ -1,105 +1,321 @@
 "use client";
 
-import { formatQuebecFlyerTitle } from "@/lib/flyer-title";
-import { StoreListsManager } from "./StoreListsManager";
-import { parseAlertInput, selectAlertMatches } from "@/lib/alert-matching";
-import { dedupeFavoriteMerchants } from "@/lib/dedupe";
-import { merchantCanonicalKey } from "@/lib/product-matcher";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ArrowRight,
-  Bell,
+  BarChart3,
   Calendar,
+  Check,
+  Clock,
   Flame,
   Heart,
+  Image as ImageIcon,
   Layers,
   Loader2,
+  Package,
+  Pencil,
   Plus,
+  Scale,
   Sparkles,
+  Star,
   Store,
   Trash2,
   X,
+  Zap,
 } from "lucide-react";
+import { parseAlertInput, selectAlertMatches } from "@/lib/alert-matching";
 import { getClientCache, setClientCache } from "@/lib/client-cache";
-import { formatCAD, normalizeSearchText } from "@/lib/pricing";
+import { dedupeFavoriteMerchants } from "@/lib/dedupe";
+import { formatQuebecFlyerTitle } from "@/lib/flyer-title";
+import { isPriceMatchEligible } from "@/lib/item-actions";
 import {
-  getBannerTheme,
-  getFoodEmoji,
-  resolveHighResBannerLogo,
-} from "@/lib/search-taxonomy";
-import type { CustomStoreFilter, FavoriteMerchant, FavoriteProduct, FlyerItem, FlyerSummary } from "@/lib/types";
+  classifyFlyerSchedule,
+  resolveOfferTiming,
+  type OfferTimingInfo,
+} from "@/lib/offer-timing";
+import { estimateQuickDealScore10, formatCAD } from "@/lib/pricing";
+import {
+  analyzeProductAnatomy,
+  suggestFavoriteCategory,
+  type ProductAnatomy,
+  type ProductFormatBucket,
+} from "@/lib/product-anatomy";
+import { merchantCanonicalKey } from "@/lib/product-matcher";
+import { getBannerTheme, resolveHighResBannerLogo } from "@/lib/search-taxonomy";
+import type {
+  CustomStoreFilter,
+  FavoriteMerchant,
+  FavoriteProduct,
+  FavoriteProductCategory,
+  FlyerItem,
+  FlyerSummary,
+  OfferTimingFilter,
+  ProductAnalyticsResponse,
+} from "@/lib/types";
+import { ProductReferenceImage } from "./ProductReferenceImage";
+import { StoreListsManager } from "./StoreListsManager";
 
 interface FavoritesViewProps {
   postalCode: string;
+  priceMatchStore?: string;
   flyers: FlyerSummary[];
   favoriteMerchants: FavoriteMerchant[];
   favoriteProducts: FavoriteProduct[];
+  isInList?: (flyerItemId: number) => boolean;
   onOpenFlyer: (flyer: FlyerSummary) => void;
   onRemoveFavoriteMerchant: (merchantId: number) => void;
   onToggleFavoriteMerchant?: (flyer: FlyerSummary) => void;
-  onAddFavoriteProduct: (query: string, targetPrice: number | null, label?: string) => void;
+  onAddFavoriteProduct: (
+    query: string,
+    targetPrice: number | null,
+    label?: string,
+    extra?: Partial<Pick<FavoriteProduct, "category" | "referenceImageUrl" | "pantryStatus">>
+  ) => void;
+  onUpdateFavoriteProduct?: (id: string, patch: Partial<FavoriteProduct>) => void;
   onRemoveFavoriteProduct: (id: string) => void;
   onAddStarterStores: () => void;
   onAddStarterProducts: () => void;
   onSelectItem: (item: FlyerItem) => void;
-  /** V3.5 (A8) : pendant le chargement, jamais « En attente du prochain circulaire ». */
   flyersLoading?: boolean;
-  /** V3.5 (P1-M3) : listes de magasins favoris gérables depuis Favoris. */
   customStoreFilters?: CustomStoreFilter[];
   onSaveCustomStoreFilter?: (filter: CustomStoreFilter) => void;
   onDeleteCustomStoreFilter?: (id: string) => void;
-  onAddToList: (item: FlyerItem) => void;
+  onAddToList: (item: FlyerItem, options?: { isPriceMatch?: boolean }) => void;
 }
 
-function shortFrDate(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  return d.toLocaleDateString("fr-CA", { day: "numeric", month: "short" });
-}
-
-const HALAL_QUICK_ALERTS: Array<{ query: string; target: number; emoji: string }> = [
-  { query: "Poulet halal", target: 6.49, emoji: "🍗" },
-  { query: "Bœuf halal", target: 6.99, emoji: "🥩" },
-  { query: "Beurre", target: 4.99, emoji: "🧈" },
-  { query: "Fromage cheddar", target: 4.99, emoji: "🧀" },
-  { query: "Œufs", target: 3.49, emoji: "🥚" },
-  { query: "Fraises", target: 2.99, emoji: "🍓" },
+const QUICK_STARTERS: Array<{
+  query: string;
+  label: string;
+  target: number;
+  emoji: string;
+  category: FavoriteProductCategory;
+}> = [
+  { query: "Red Bull", label: "Red Bull", target: 7.49, emoji: "🐂", category: "Boissons" },
+  { query: "Beurre", label: "Beurre 454 g", target: 4.99, emoji: "🧈", category: "Essentiels" },
+  { query: "Poulet halal", label: "Poulet halal", target: 6.49, emoji: "🍗", category: "Protéines" },
+  { query: "Fromage cheddar", label: "Fromage cheddar", target: 4.99, emoji: "🧀", category: "Essentiels" },
+  { query: "Café", label: "Café moulu / grains", target: 11.99, emoji: "☕", category: "Boissons" },
+  { query: "Œufs", label: "Œufs (12 un.)", target: 3.49, emoji: "🥚", category: "Protéines" },
+  { query: "Fraises", label: "Fraises fraîches", target: 2.99, emoji: "🍓", category: "Fruits & légumes" },
 ];
 
-/** V3.5 (P1-12) : vignette avec repli emoji si le CDN Flipp échoue (fini les carrés blancs). */
-function SafeThumb({ src, alt, fallback }: { src: string | null | undefined; alt: string; fallback: string }) {
-  const [failed, setFailed] = useState(false);
-  if (!src || failed) {
-    return (
-      <div
-        className="h-12 w-12 rounded-lg bg-[#FAF8F4] flex items-center justify-center text-lg shrink-0 border border-[#EFEAE0]"
-        aria-hidden
-      >
-        {fallback}
-      </div>
-    );
+const PANTRY_CATEGORIES: Array<{ id: FavoriteProductCategory; emoji: string }> = [
+  { id: "Boissons", emoji: "🥤" },
+  { id: "Protéines", emoji: "🥩" },
+  { id: "Essentiels", emoji: "🧈" },
+  { id: "Fruits & légumes", emoji: "🥬" },
+  { id: "Garde-manger", emoji: "🥫" },
+  { id: "Maison", emoji: "🧴" },
+  { id: "Autres", emoji: "🏷️" },
+];
+
+type RadarSignal = "buy" | "ok" | "wait" | "none";
+
+interface EnrichedWatchOffer {
+  item: FlyerItem;
+  anatomy: ProductAnatomy;
+  timing: OfferTimingInfo;
+  score10: number;
+}
+
+interface EvaluatedWatchRow {
+  fav: FavoriteProduct;
+  category: FavoriteProductCategory;
+  offers: EnrichedWatchOffer[];
+  best: EnrichedWatchOffer | null;
+  signal: RadarSignal;
+  signalBadge: string;
+  signalReason: string;
+  gaugePct: number;
+  hitTarget: boolean;
+  urgencyRank: number;
+}
+
+function getComparableUnitValue(offer: EnrichedWatchOffer): number | null {
+  if (offer.anatomy.perContainerPrice !== null && offer.anatomy.packCount >= 1) {
+    // Prefer $/100ml when containers vary in volume (e.g. 250ml vs 473ml), else perContainerPrice
+    if (offer.item.unitInfo?.per100ml !== null && offer.item.unitInfo?.per100ml !== undefined) {
+      return offer.item.unitInfo.per100ml;
+    }
+    return offer.anatomy.perContainerPrice;
   }
+  if (offer.item.unitInfo?.per100g !== null && offer.item.unitInfo?.per100g !== undefined) {
+    return offer.item.unitInfo.per100g;
+  }
+  if (offer.item.unitInfo?.per100ml !== null && offer.item.unitInfo?.per100ml !== undefined) {
+    return offer.item.unitInfo.per100ml;
+  }
+  if (offer.item.unitInfo?.perUnit !== null && offer.item.unitInfo?.perUnit !== undefined) {
+    return offer.item.unitInfo.perUnit;
+  }
+  return offer.item.price;
+}
+
+function evaluateWatchProduct(
+  fav: FavoriteProduct,
+  rawOffers: FlyerItem[],
+  timingFilter: OfferTimingFilter,
+  now: Date
+): EvaluatedWatchRow {
+  const category: FavoriteProductCategory =
+    fav.category ?? suggestFavoriteCategory(fav.label || fav.query);
+
+  const matched = selectAlertMatches(rawOffers, fav.query, 18, {
+    timingFilter,
+    now,
+    includeExpired: false,
+  });
+
+  const enriched: EnrichedWatchOffer[] = matched
+    .map((item) => ({
+      item,
+      anatomy: analyzeProductAnatomy(item),
+      timing: resolveOfferTiming(item, now),
+      score10: estimateQuickDealScore10(item),
+    }))
+    .sort((a, b) => {
+      // Active before upcoming when filter === "all"
+      if (a.timing.isActiveNow !== b.timing.isActiveNow) {
+        return a.timing.isActiveNow ? -1 : 1;
+      }
+      const ua = getComparableUnitValue(a);
+      const ub = getComparableUnitValue(b);
+      if (ua !== null && ub !== null && Math.abs(ua - ub) > 0.01) {
+        return ua - ub;
+      }
+      return b.score10 - a.score10;
+    });
+
+  const best = enriched[0] ?? null;
+
+  if (!best || best.item.price === null) {
+    return {
+      fav,
+      category,
+      offers: enriched,
+      best: null,
+      signal: "none",
+      signalBadge:
+        timingFilter === "upcoming"
+          ? "⚪ Pas en avant-première"
+          : "⚪ Hors circulaire",
+      signalReason:
+        timingFilter === "upcoming"
+          ? "Pas encore annoncé dans les circulaires de la semaine prochaine."
+          : "Aucun spécial actif repéré dans les circulaires cette semaine.",
+      gaugePct: 60,
+      hitTarget: false,
+      urgencyRank: fav.pantryStatus === "low" ? 3 : 4,
+    };
+  }
+
+  const bestPrice = best.item.price;
+  const hitTarget =
+    fav.targetPrice !== null &&
+    (bestPrice <= fav.targetPrice ||
+      (best.anatomy.perContainerPrice !== null &&
+        fav.targetPrice <= 4 &&
+        best.anatomy.perContainerPrice <= fav.targetPrice));
+
+  let signal: RadarSignal;
+  let signalBadge: string;
+  let signalReason: string;
+  let gaugePct: number;
+
+  if (hitTarget) {
+    signal = "buy";
+    signalBadge = "🟢 Objectif atteint !";
+    signalReason = `Sous ta cible de ${formatCAD(fav.targetPrice)} chez ${best.item.merchant}.`;
+    gaugePct = 14;
+  } else if (best.score10 >= 8.2) {
+    signal = "buy";
+    signalBadge = "🟢 Fais le plein !";
+    signalReason = `Excellente aubaine (${best.score10.toFixed(1).replace(".", ",")}/10) chez ${best.item.merchant}.`;
+    gaugePct = 18;
+  } else if (
+    best.score10 >= 6.8 ||
+    (fav.targetPrice !== null && bestPrice <= fav.targetPrice * 1.15)
+  ) {
+    signal = "ok";
+    signalBadge = "🟡 Prix correct";
+    signalReason = fav.targetPrice
+      ? `Légèrement au-dessus de ta cible (${formatCAD(fav.targetPrice)}).`
+      : `Bon prix courant (${best.score10.toFixed(1).replace(".", ",")}/10).`;
+    gaugePct = 46;
+  } else {
+    signal = "wait";
+    signalBadge = "🔴 Attends";
+    signalReason = fav.targetPrice
+      ? `Encore loin de ta cible (${formatCAD(fav.targetPrice)}) — patiente un peu.`
+      : "Rabais modeste cette semaine — mieux vaut attendre un vrai spécial.";
+    gaugePct = 78;
+  }
+
+  const urgencyRank =
+    signal === "buy" ? 0 : fav.pantryStatus === "low" ? 1 : signal === "ok" ? 2 : 3;
+
+  return {
+    fav,
+    category,
+    offers: enriched,
+    best,
+    signal,
+    signalBadge,
+    signalReason,
+    gaugePct,
+    hitTarget,
+    urgencyRank,
+  };
+}
+
+function renderMiniSparkline(points: Array<{ price: number }>): React.ReactNode {
+  if (points.length < 2) return null;
+  const values = points.map((p) => p.price);
+  const min = Math.min(...values) * 0.94;
+  const max = Math.max(...values) * 1.06;
+  const w = 180;
+  const h = 42;
+  const coords = values.map((v, i) => {
+    const x = (i / (values.length - 1)) * (w - 12) + 6;
+    const y = h - 6 - ((v - min) / (max - min || 1)) * (h - 14);
+    return [x, y] as const;
+  });
+  const poly = coords.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
+  const last = coords[coords.length - 1];
   return (
-    // eslint-disable-next-line @next/next/no-img-element
-    <img
-      src={src}
-      alt={alt}
-      loading="lazy"
-      onError={() => setFailed(true)}
-      className="h-12 w-12 rounded-lg object-contain bg-[#FAF8F4] p-1 border border-[#EFEAE0] shrink-0"
-    />
+    <svg viewBox={`0 0 ${w} ${h}`} className="w-full h-11 overflow-visible" aria-hidden="true">
+      <polyline
+        fill="none"
+        stroke="#114B3C"
+        strokeWidth="2.2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        points={poly}
+      />
+      <circle
+        cx={last[0]}
+        cy={last[1]}
+        r="3.8"
+        fill="#16A34A"
+        stroke="#FFFFFF"
+        strokeWidth="1.6"
+      />
+    </svg>
   );
 }
 
 export function FavoritesView({
   postalCode,
+  priceMatchStore = "Maxi",
   flyers,
   favoriteMerchants,
   favoriteProducts,
+  isInList,
   onOpenFlyer,
   onRemoveFavoriteMerchant,
   onToggleFavoriteMerchant,
   onAddFavoriteProduct,
+  onUpdateFavoriteProduct,
   onRemoveFavoriteProduct,
   onAddStarterStores,
   onAddStarterProducts,
@@ -112,20 +328,38 @@ export function FavoritesView({
 }: FavoritesViewProps) {
   const [newQuery, setNewQuery] = useState("");
   const [newTarget, setNewTarget] = useState("");
+  const [newCategory, setNewCategory] = useState<FavoriteProductCategory | "auto">("auto");
+  const [timingFilter, setTimingFilter] = useState<OfferTimingFilter>("active");
+  const [collectionFilter, setCollectionFilter] = useState<string>("all"); // "all" | "buy" | "low" | FavoriteProductCategory | "stores"
+  const [selectedFavId, setSelectedFavId] = useState<string | null>(null);
+  const [formatFilter, setFormatFilter] = useState<ProductFormatBucket | "all">("all");
+  const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
+
+  // Inline editing states for the selected product card
+  const [editingMeta, setEditingMeta] = useState(false);
+  const [editTargetStr, setEditTargetStr] = useState("");
+  const [editImgUrl, setEditImgUrl] = useState("");
+  const [editCategory, setEditCategory] = useState<FavoriteProductCategory>("Essentiels");
+
   const [pickerBanner, setPickerBanner] = useState<{
     merchantName: string;
     merchantLogo: string | null;
     flyers: FlyerSummary[];
   } | null>(null);
-  const favSignature = `favs:v35:${postalCode}:${favoriteProducts.map((f) => f.id).join(",")}`;
-  const [cacheTick, setCacheTick] = useState(0);
 
-  void cacheTick;
-  const cachedMatches = favoriteProducts.length
-    ? getClientCache<Record<string, FlyerItem[]>>(favSignature)
-    : {};
-  const matchesByFavId = cachedMatches ?? {};
-  const checking = favoriteProducts.length > 0 && cachedMatches === undefined;
+  // Fetch raw search results for every watched product (cached 15 min)
+  const favSignature = `favs:v4:${postalCode}:${favoriteProducts.map((f) => `${f.id}:${f.query}`).join(",")}`;
+  const [cacheTick, setCacheTick] = useState(0);
+  const [nowMs] = useState<number>(() => Date.now());
+
+  const cachedRawByFavId = useMemo(() => {
+    void cacheTick;
+    return favoriteProducts.length
+      ? getClientCache<Record<string, FlyerItem[]>>(favSignature)
+      : {};
+  }, [favoriteProducts.length, favSignature, cacheTick]);
+  const rawByFavId = useMemo(() => cachedRawByFavId ?? {}, [cachedRawByFavId]);
+  const checking = favoriteProducts.length > 0 && cachedRawByFavId === undefined;
 
   useEffect(() => {
     if (!favoriteProducts.length) return;
@@ -137,8 +371,7 @@ export function FavoritesView({
         const searchKey = `search:v2:${fav.query.trim().toLowerCase()}:${postalCode}`;
         const existing = getClientCache<FlyerItem[]>(searchKey);
         if (existing) {
-          // V3.5 (P1-12) : correspondances filtrées par garde alimentaire + intention de famille
-          return [fav.id, selectAlertMatches(existing, fav.query)] as const;
+          return [fav.id, existing] as const;
         }
         try {
           const r = await fetch(
@@ -149,7 +382,7 @@ export function FavoritesView({
           const data = (await r.json()) as { items?: FlyerItem[] };
           const all = data.items ?? [];
           setClientCache(searchKey, all);
-          return [fav.id, selectAlertMatches(all, fav.query)] as const;
+          return [fav.id, all] as const;
         } catch {
           return [fav.id, []] as const;
         }
@@ -166,7 +399,145 @@ export function FavoritesView({
     };
   }, [favoriteProducts, postalCode, favSignature]);
 
-  // Suggest other popular Quebec banners the user hasn't favorited yet
+  // Evaluate all watched products against timing filter (hides expired limited-day specials!)
+  const evaluatedRows = useMemo(() => {
+    const now = new Date();
+    return favoriteProducts
+      .map((fav) => evaluateWatchProduct(fav, rawByFavId[fav.id] ?? [], timingFilter, now))
+      .sort((a, b) => a.urgencyRank - b.urgencyRank);
+  }, [favoriteProducts, rawByFavId, timingFilter]);
+
+  const buyCount = useMemo(
+    () => evaluatedRows.filter((r) => r.signal === "buy").length,
+    [evaluatedRows]
+  );
+  const lowPantryCount = useMemo(
+    () => evaluatedRows.filter((r) => r.fav.pantryStatus === "low").length,
+    [evaluatedRows]
+  );
+
+  // Filter rows by active Pantry collection pill
+  const filteredRows = useMemo(() => {
+    return evaluatedRows.filter((row) => {
+      if (collectionFilter === "all" || collectionFilter === "stores") return true;
+      if (collectionFilter === "buy") return row.signal === "buy";
+      if (collectionFilter === "low") return row.fav.pantryStatus === "low";
+      return row.category === collectionFilter;
+    });
+  }, [evaluatedRows, collectionFilter]);
+
+  const activeRow = useMemo(() => {
+    if (!filteredRows.length) return evaluatedRows[0] ?? null;
+    return filteredRows.find((r) => r.fav.id === selectedFavId) ?? filteredRows[0];
+  }, [filteredRows, evaluatedRows, selectedFavId]);
+
+  // Fetch deep 90d historical analytics for the currently selected product card (#1)
+  const bestSelectedOffer = activeRow?.best?.item ?? null;
+  const analyticsKey = bestSelectedOffer
+    ? `analytics:v3:${bestSelectedOffer.id}:${postalCode}:90d`
+    : "";
+  const [analyticsTick, setAnalyticsTick] = useState(0);
+  void analyticsTick;
+  const selectedAnalytics = analyticsKey
+    ? getClientCache<ProductAnalyticsResponse>(analyticsKey) ?? null
+    : null;
+
+  useEffect(() => {
+    if (!bestSelectedOffer || !analyticsKey) return;
+    if (getClientCache<ProductAnalyticsResponse>(analyticsKey) !== undefined) return;
+    let cancelled = false;
+    const params = new URLSearchParams({
+      name: bestSelectedOffer.name,
+      merchant: bestSelectedOffer.merchant,
+      postalCode,
+      range: "90d",
+      flyerItemId: String(bestSelectedOffer.id),
+    });
+    if (bestSelectedOffer.price !== null) params.set("price", String(bestSelectedOffer.price));
+    if (bestSelectedOffer.brand) params.set("brand", bestSelectedOffer.brand);
+    if (bestSelectedOffer.description) params.set("description", bestSelectedOffer.description);
+    if (bestSelectedOffer.saleStory) params.set("saleStory", bestSelectedOffer.saleStory);
+    if (bestSelectedOffer.postPriceText) params.set("postPriceText", bestSelectedOffer.postPriceText);
+
+    fetch(`/api/analytics?${params.toString()}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: ProductAnalyticsResponse | null) => {
+        if (!cancelled && data) {
+          setClientCache(analyticsKey, data, 15 * 60 * 1000);
+          setAnalyticsTick((t) => t + 1);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [bestSelectedOffer, analyticsKey, postalCode]);
+
+  // Dynamic format buckets for the selected product (e.g. Red Bull -> Pack 4 / Pack 12 / Caisse 24 / Unitaire)
+  const availableFormatBuckets = useMemo(() => {
+    if (!activeRow) return [];
+    const map = new Map<ProductFormatBucket, { bucket: ProductFormatBucket; label: string; count: number }>();
+    for (const o of activeRow.offers) {
+      const curr = map.get(o.anatomy.formatBucket);
+      if (curr) {
+        curr.count += 1;
+      } else {
+        map.set(o.anatomy.formatBucket, {
+          bucket: o.anatomy.formatBucket,
+          label: o.anatomy.formatBucketLabel,
+          count: 1,
+        });
+      }
+    }
+    return Array.from(map.values());
+  }, [activeRow]);
+
+  const displayedSelectedOffers = useMemo(() => {
+    if (!activeRow) return [];
+    if (formatFilter === "all") return activeRow.offers;
+    const list = activeRow.offers.filter((o) => o.anatomy.formatBucket === formatFilter);
+    return list.length > 0 ? list : activeRow.offers;
+  }, [activeRow, formatFilter]);
+
+  const handleSelectRow = useCallback((row: EvaluatedWatchRow) => {
+    setSelectedFavId(row.fav.id);
+    setFormatFilter("all");
+    setEditingMeta(false);
+    if (typeof window !== "undefined" && window.innerWidth < 1024) {
+      setMobileDetailOpen(true);
+    }
+  }, []);
+
+  const handleOpenEditMeta = (row: EvaluatedWatchRow) => {
+    setEditTargetStr(row.fav.targetPrice !== null ? String(row.fav.targetPrice) : "");
+    setEditImgUrl(row.fav.referenceImageUrl ?? "");
+    setEditCategory(row.category);
+    setEditingMeta(true);
+  };
+
+  const handleSaveEditMeta = (favId: string) => {
+    if (!onUpdateFavoriteProduct) return;
+    const parsedTarget = Number.parseFloat(editTargetStr.replace(",", ".").replace(/[^0-9.]/g, ""));
+    onUpdateFavoriteProduct(favId, {
+      targetPrice: Number.isFinite(parsedTarget) && parsedTarget > 0 ? Math.round(parsedTarget * 100) / 100 : null,
+      referenceImageUrl: editImgUrl.trim() || null,
+      category: editCategory,
+    });
+    setEditingMeta(false);
+  };
+
+  const handleAddAllBuyDeals = () => {
+    for (const row of evaluatedRows) {
+      if (row.signal === "buy" && row.best) {
+        if (!isInList || !isInList(row.best.item.id)) {
+          onAddToList(row.best.item);
+        }
+      }
+    }
+  };
+
+  // Suggested banners for Favorite Stores section
   const suggestedBanners = useMemo(() => {
     const favKeys = new Set(favoriteMerchants.map((m) => merchantCanonicalKey(m.merchantName)));
     const seen = new Set<string>();
@@ -195,187 +566,491 @@ export function FavoritesView({
     }
   };
 
-  return (
-    <div className="space-y-6">
-      {/* HERO FAVORITE BANNERS — Large, colorful, vibrant & fully clickable! */}
-      <section className="qc-card overflow-hidden bg-white">
-        <div className="border-b border-[#EFEAE0] bg-gradient-to-r from-[#FFF6F2] via-white to-[#F3FAF7] px-5 py-4 sm:px-6 sm:py-5 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-xl font-extrabold text-[#181C1A] flex items-center gap-2">
-              <Heart className="h-5 w-5 text-[#D94E28] fill-current" />
-              Mes bannières favorites
-              {favoriteMerchants.length > 0 && (
-                <span className="rounded-full bg-[#FCECE7] px-2.5 py-0.5 text-xs font-extrabold text-[#D94E28]">
-                  {favoriteMerchants.length}
+  // Compute refined gauge position using analytics if loaded
+  const selectedGaugePct = useMemo(() => {
+    if (!activeRow) return 50;
+    if (
+      selectedAnalytics &&
+      selectedAnalytics.currentPrice !== null &&
+      selectedAnalytics.minPrice !== null &&
+      selectedAnalytics.maxPrice !== null &&
+      selectedAnalytics.maxPrice > selectedAnalytics.minPrice
+    ) {
+      const pct =
+        ((selectedAnalytics.currentPrice - selectedAnalytics.minPrice) /
+          (selectedAnalytics.maxPrice - selectedAnalytics.minPrice)) *
+        100;
+      return Math.max(4, Math.min(96, Math.round(pct)));
+    }
+    return activeRow.gaugePct;
+  }, [activeRow, selectedAnalytics]);
+
+  // Reusable Full Detail Card (#1) for Desktop right pane & Mobile sheet
+  const renderDetailCard = (row: EvaluatedWatchRow) => {
+    const best = row.best;
+    const isLow = row.fav.pantryStatus === "low";
+    const daysSincePurchase = row.fav.lastPurchasedAt
+      ? Math.max(0, Math.floor((nowMs - Date.parse(row.fav.lastPurchasedAt)) / 86400000))
+      : null;
+
+    return (
+      <div className="qc-card bg-white p-4 sm:p-5 space-y-4">
+        {/* Hero Header with Studio Reference Photo */}
+        <div className="flex items-start gap-3.5">
+          <ProductReferenceImage
+            query={row.fav.query}
+            label={row.fav.label}
+            customImageUrl={row.fav.referenceImageUrl}
+            fallbackOfferImageUrl={best?.item.cutoutImageUrl}
+            onResolvedImage={(url) => {
+              if (!row.fav.referenceImageUrl && onUpdateFavoriteProduct) {
+                onUpdateFavoriteProduct(row.fav.id, { referenceImageUrl: url });
+              }
+            }}
+            sizeClass="h-20 w-20"
+            showRefBadge
+          />
+
+          <div className="min-w-0 flex-1 space-y-1">
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span
+                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-extrabold ${
+                    row.signal === "buy"
+                      ? "bg-[#E6F2EE] text-[#114B3C]"
+                      : row.signal === "ok"
+                        ? "bg-[#FDF4E3] text-[#8F5D0B]"
+                        : row.signal === "wait"
+                          ? "bg-[#FCECE7] text-[#D94E28]"
+                          : "bg-[#F4F1EA] text-[#535C57]"
+                  }`}
+                >
+                  {row.signalBadge}
                 </span>
-              )}
-            </h2>
-            <p className="text-xs sm:text-sm text-[#535C57] mt-0.5">
-              Clique directement sur une bannière pour ouvrir son circulaire — tes favoris remontent
-              toujours en premier dès la sortie du mercredi ! ✨
-            </p>
+                <span className="rounded-full border border-[#E5DFD3] bg-[#FAF8F4] px-2 py-0.5 text-[10px] font-bold text-[#535C57]">
+                  {row.category}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1">
+                {onUpdateFavoriteProduct && (
+                  <button
+                    type="button"
+                    onClick={() => (editingMeta ? setEditingMeta(false) : handleOpenEditMeta(row))}
+                    className="rounded-lg border border-[#E5DFD3] bg-[#FAF8F4] p-1.5 text-[#535C57] hover:border-[#114B3C] hover:text-[#114B3C] cursor-pointer"
+                    title="Modifier la cible, la catégorie ou l'image de référence"
+                    aria-label="Modifier ce produit suivi"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    onRemoveFavoriteProduct(row.fav.id);
+                    setMobileDetailOpen(false);
+                  }}
+                  className="rounded-lg border border-[#E5DFD3] bg-[#FAF8F4] p-1.5 text-[#7F8782] hover:bg-[#FCECE7] hover:text-[#D94E28] cursor-pointer"
+                  aria-label={`Supprimer ${row.fav.label}`}
+                  title="Retirer des favoris"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+
+            <h3 className="text-base sm:text-lg font-extrabold text-[#181C1A] leading-snug">
+              {row.fav.label}
+            </h3>
+
+            {best ? (
+              <div className="flex flex-wrap items-baseline gap-2">
+                <span className="font-mono text-xl font-black text-[#D94E28] tabular-nums">
+                  {best.item.priceDisplay}
+                </span>
+                {(best.anatomy.perContainerBadge || best.anatomy.unitPriceBadge) && (
+                  <span className="rounded-lg bg-[#E6F2EE] border border-[#B6DDD0] px-2 py-0.5 font-mono text-xs font-extrabold text-[#114B3C]">
+                    {best.anatomy.perContainerBadge ?? best.anatomy.unitPriceBadge}
+                  </span>
+                )}
+                <span className="text-xs font-bold text-[#535C57]">
+                  chez <strong className="text-[#181C1A]">{best.item.merchant}</strong>
+                </span>
+              </div>
+            ) : (
+              <p className="text-xs text-[#7F8782]">{row.signalReason}</p>
+            )}
           </div>
-          {favoriteMerchants.length < 4 && (
-            <button
-              type="button"
-              onClick={onAddStarterStores}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[#114B3C] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#0C392D] transition cursor-pointer shadow-xs"
-            >
-              <Sparkles className="h-3.5 w-3.5" />
-              + Grandes épiceries QC
-            </button>
-          )}
         </div>
 
-        <div className="p-5 sm:p-6 space-y-5">
-          {favoriteMerchants.length === 0 ? (
-            <div className="rounded-2xl bg-gradient-to-br from-[#FAF8F4] to-[#F3FAF7] border-2 border-dashed border-[#D4E6DF] p-8 text-center space-y-4">
-              <div className="text-4xl">🏪✨</div>
-              <div>
-                <h3 className="font-extrabold text-base text-[#181C1A]">
-                  Tes épiceries préférées au bout des doigts
-                </h3>
-                <p className="text-xs sm:text-sm text-[#535C57] mt-1 max-w-md mx-auto">
-                  Épingle tes bannières habituelles en 1 clic pour voir immédiatement leurs nouveaux
-                  circulaires et avant-premières.
-                </p>
-              </div>
+        {/* Inline Settings Editor (Target Price + Category + Custom Reference Photo) */}
+        {editingMeta && onUpdateFavoriteProduct && (
+          <div className="rounded-xl border border-[#B6DDD0] bg-[#F3FAF7] p-3 space-y-2.5 text-xs">
+            <div className="font-extrabold text-[#114B3C] flex items-center justify-between">
+              <span>Personnaliser ce produit suivi</span>
               <button
                 type="button"
-                onClick={onAddStarterStores}
-                className="inline-flex items-center gap-2 rounded-xl bg-[#114B3C] px-5 py-2.5 text-xs sm:text-sm font-bold text-white hover:bg-[#0C392D] transition cursor-pointer shadow-sm"
+                onClick={() => setEditingMeta(false)}
+                className="text-[#535C57] hover:text-[#181C1A] cursor-pointer"
               >
-                <Sparkles className="h-4 w-4" />
-                Épingler les grandes épiceries QC (Maxi, Super C, IGA, Metro, Provigo, Walmart)
+                <X className="h-3.5 w-3.5" />
               </button>
             </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <label className="space-y-1">
+                <span className="text-[11px] font-bold text-[#535C57]">Prix cible ($)</span>
+                <input
+                  type="text"
+                  value={editTargetStr}
+                  onChange={(e) => setEditTargetStr(e.target.value)}
+                  placeholder="ex. 6.99"
+                  className="w-full rounded-lg border border-[#D5CEC0] bg-white px-2.5 py-1.5 font-mono text-xs"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-[11px] font-bold text-[#535C57]">Collection Garde-manger</span>
+                <select
+                  value={editCategory}
+                  onChange={(e) => setEditCategory(e.target.value as FavoriteProductCategory)}
+                  className="w-full rounded-lg border border-[#D5CEC0] bg-white px-2.5 py-1.5 text-xs font-semibold"
+                >
+                  {PANTRY_CATEGORIES.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.emoji} {c.id}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <label className="block space-y-1">
+              <span className="text-[11px] font-bold text-[#535C57] flex items-center gap-1">
+                <ImageIcon className="h-3 w-3" /> URL de l&apos;image de référence (optionnel)
+              </span>
+              <input
+                type="url"
+                value={editImgUrl}
+                onChange={(e) => setEditImgUrl(e.target.value)}
+                placeholder="https://… (laisser vide pour photo auto Open Food Facts)"
+                className="w-full rounded-lg border border-[#D5CEC0] bg-white px-2.5 py-1.5 text-xs"
+              />
+            </label>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setEditingMeta(false)}
+                className="rounded-lg border border-[#E5DFD3] bg-white px-3 py-1.5 font-bold text-[#535C57] cursor-pointer"
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSaveEditMeta(row.fav.id)}
+                className="rounded-lg bg-[#114B3C] px-3 py-1.5 font-extrabold text-white cursor-pointer"
+              >
+                Enregistrer
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Google Flights / Hopper Style Price Gauge + 90d Sparkline */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="rounded-xl border border-[#EFEAE0] bg-[#FAF8F4] p-3 space-y-2">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-extrabold text-[#181C1A]">Position du prix</span>
+              {row.fav.targetPrice !== null && (
+                <span className="font-mono text-[11px] font-bold text-[#114B3C]">
+                  🎯 Cible ≤ {formatCAD(row.fav.targetPrice)}
+                </span>
+              )}
+            </div>
+
+            <div
+              className="relative h-2.5 rounded-full"
+              style={{
+                background:
+                  "linear-gradient(90deg, #16A34A 0%, #16A34A 32%, #EAB308 58%, #DC2626 100%)",
+              }}
+            >
+              <div
+                className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 h-4 w-4 rounded-full bg-white border-2 border-[#181C1A] shadow"
+                style={{ left: `${selectedGaugePct}%` }}
+              />
+            </div>
+
+            <div className="flex justify-between text-[10px] font-mono text-[#7F8782]">
+              <span>
+                Bas {selectedAnalytics?.minPrice ? formatCAD(selectedAnalytics.minPrice) : "—"}
+              </span>
+              <span>
+                Méd. {selectedAnalytics?.medianPrice ? formatCAD(selectedAnalytics.medianPrice) : "—"}
+              </span>
+              <span>
+                Haut {selectedAnalytics?.maxPrice ? formatCAD(selectedAnalytics.maxPrice) : "—"}
+              </span>
+            </div>
+
+            <p className="text-[11px] font-semibold text-[#535C57] leading-snug">
+              {selectedAnalytics?.verdictSummary ?? row.signalReason}
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-[#EFEAE0] bg-[#FAF8F4] p-3 flex flex-col justify-between gap-1.5">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-extrabold text-[#181C1A]">Tendance 90 jours</span>
+              {selectedAnalytics?.estimatedPromoCycleWeeks ? (
+                <span className="rounded-full bg-[#E6F2EE] px-2 py-0.5 text-[10px] font-bold text-[#114B3C]">
+                  Cycle ~{selectedAnalytics.estimatedPromoCycleWeeks} sem.
+                </span>
+              ) : (
+                <span className="text-[10px] text-[#7F8782]">Relevés QC</span>
+              )}
+            </div>
+
+            {selectedAnalytics && selectedAnalytics.history.length >= 2 ? (
+              renderMiniSparkline(selectedAnalytics.history)
+            ) : (
+              <div className="flex-1 flex items-center justify-center text-[11px] text-[#7F8782] py-2 text-center">
+                {best
+                  ? "Historique en cours de collecte — clique Analyse complète pour StatCan QC."
+                  : "En attente d'une prochaine offre en circulaire."}
+              </div>
+            )}
+
+            {best && (
+              <button
+                type="button"
+                onClick={() => onSelectItem(best.item)}
+                className="inline-flex items-center justify-center gap-1 rounded-lg border border-[#D4E6DF] bg-white px-2.5 py-1 text-[11px] font-extrabold text-[#114B3C] hover:bg-[#114B3C] hover:text-white transition cursor-pointer"
+              >
+                <BarChart3 className="h-3.5 w-3.5" />
+                Analyse complète &amp; StatCan QC
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Smart Pantry Strip (#3 Integration) */}
+        {onUpdateFavoriteProduct && (
+          <div
+            className={`rounded-xl border px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs ${
+              isLow
+                ? "border-[#ECD5A6] bg-[#FDF4E3]"
+                : "border-[#D4E6DF] bg-[#F3FAF7]"
+            }`}
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <Package className={`h-4 w-4 shrink-0 ${isLow ? "text-[#B87A14]" : "text-[#114B3C]"}`} />
+              <div className="min-w-0">
+                <span className="font-extrabold text-[#181C1A]">
+                  Garde-manger : {isLow ? "Bientôt vide" : "En stock"}
+                </span>
+                <span className="text-[#535C57] ml-1.5 text-[11px]">
+                  {daysSincePurchase !== null
+                    ? `· Dernier achat il y a ${daysSincePurchase} j`
+                    : "· Suis tes réserves à la maison"}
+                </span>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateFavoriteProduct(row.fav.id, {
+                    pantryStatus: isLow ? "ok" : "low",
+                  })
+                }
+                className="rounded-lg border border-[#E5DFD3] bg-white px-2.5 py-1 text-[11px] font-bold text-[#181C1A] hover:border-[#114B3C] cursor-pointer"
+              >
+                {isLow ? "Marquer en stock ✓" : "Marquer bientôt vide"}
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateFavoriteProduct(row.fav.id, {
+                    pantryStatus: "ok",
+                    lastPurchasedAt: new Date().toISOString(),
+                  })
+                }
+                className="rounded-lg bg-[#114B3C] px-2.5 py-1 text-[11px] font-bold text-white hover:bg-[#0C392D] cursor-pointer"
+                title="Enregistrer que tu viens d'acheter ce produit aujourd'hui"
+              >
+                Acheté ✓
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Dynamic Format Filter Pills (e.g. Red Bull: Pack 4 vs Pack 12 vs Caisse 24 vs Unitaire!) */}
+        {availableFormatBuckets.length > 1 && (
+          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+            <span className="text-[11px] font-bold text-[#7F8782]">Format :</span>
+            <button
+              type="button"
+              onClick={() => setFormatFilter("all")}
+              className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
+                formatFilter === "all"
+                  ? "border-[#114B3C] bg-[#114B3C] text-white"
+                  : "border-[#E5DFD3] bg-[#FAF8F4] text-[#535C57] hover:border-[#114B3C]"
+              }`}
+            >
+              Tous ({row.offers.length})
+            </button>
+            {availableFormatBuckets.map((fb) => (
+              <button
+                key={fb.bucket}
+                type="button"
+                onClick={() => setFormatFilter(fb.bucket)}
+                className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
+                  formatFilter === fb.bucket
+                    ? "border-[#114B3C] bg-[#114B3C] text-white"
+                    : "border-[#E5DFD3] bg-[#FAF8F4] text-[#535C57] hover:border-[#114B3C]"
+                }`}
+              >
+                {fb.label} ({fb.count})
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Multi-Store Offers List (Normalized by Unit / Can / 100g) */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-extrabold text-[#181C1A] flex items-center gap-1.5">
+              <Store className="h-3.5 w-3.5 text-[#114B3C]" />
+              Prix partout ({displayedSelectedOffers.length} offre
+              {displayedSelectedOffers.length > 1 ? "s" : ""})
+            </span>
+            <span className="text-[11px] text-[#7F8782]">
+              Classé par meilleur rapport unitaire
+            </span>
+          </div>
+
+          {displayedSelectedOffers.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-[#D5CEC0] bg-[#FAF8F4] p-5 text-center space-y-1.5">
+              <p className="text-xs font-bold text-[#535C57]">
+                {checking
+                  ? "Scan des circulaires du Québec en cours…"
+                  : timingFilter === "upcoming"
+                    ? "Aucune offre en avant-première pour la semaine prochaine."
+                    : "Aucun circulaire n'annonce ce produit en spécial présentement."}
+              </p>
+              {timingFilter === "active" && (
+                <button
+                  type="button"
+                  onClick={() => setTimingFilter("all")}
+                  className="text-xs font-extrabold text-[#114B3C] underline cursor-pointer"
+                >
+                  Vérifier aussi la semaine prochaine →
+                </button>
+              )}
+            </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {dedupeFavoriteMerchants(favoriteMerchants).map((fav) => {
-                // V3.5 (P1-7) : résolution par bannière canonique (Costco Flipp vs 990000001)
-                const favKey = merchantCanonicalKey(fav.merchantName);
-                const matchingFlyers = flyers.filter(
-                  (f) => f.merchantId === fav.merchantId || merchantCanonicalKey(f.merchant) === favKey
-                );
-                const primaryFlyer = matchingFlyers[0];
-                const hasPreview = matchingFlyers.some((f) => f.status === "preview");
-                const theme = getBannerTheme(fav.merchantName);
+            <div className="space-y-2">
+              {displayedSelectedOffers.map((offer, idx) => {
+                const added = isInList?.(offer.item.id) ?? false;
+                const pmOk = isPriceMatchEligible(offer.item, priceMatchStore);
 
                 return (
                   <div
-                    key={fav.merchantId}
-                    role="button"
-                    tabIndex={0}
-                    onClick={() =>
-                      handleBannerCardClick(fav.merchantName, fav.merchantLogo, matchingFlyers)
-                    }
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        handleBannerCardClick(fav.merchantName, fav.merchantLogo, matchingFlyers);
-                      }
-                    }}
-                    className={`group relative overflow-hidden rounded-2xl border border-[#E5DFD3] bg-white shadow-xs transition-all duration-200 ${
-                      primaryFlyer
-                        ? "cursor-pointer hover:-translate-y-1 hover:shadow-lg hover:border-[#114B3C]/40"
-                        : "opacity-75"
+                    key={`${offer.item.flyerId}-${offer.item.id}`}
+                    onClick={() => onSelectItem(offer.item)}
+                    className={`rounded-xl border p-3 flex flex-wrap items-center justify-between gap-2.5 transition cursor-pointer ${
+                      idx === 0
+                        ? "border-[#B6DDD0] bg-[#F3FAF7] shadow-2xs"
+                        : "border-[#E5DFD3] bg-white hover:border-[#114B3C]/50"
                     }`}
                   >
-                    {/* Vibrant Brand-Tinted Header Stage */}
-                    <div
-                      className="relative h-32 px-5 flex items-center justify-center overflow-hidden"
-                      style={{
-                        background: `linear-gradient(135deg, ${theme.bgFrom} 0%, ${theme.bgTo} 100%)`,
-                      }}
-                    >
-                      {/* Subtle decorative radial glow */}
-                      <div
-                        className="pointer-events-none absolute -right-8 -top-8 h-32 w-32 rounded-full opacity-20 blur-xl"
-                        style={{ backgroundColor: theme.accent }}
-                      />
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-extrabold text-sm text-[#181C1A]">
+                          {offer.item.merchant}
+                        </span>
+                        {idx === 0 && (
+                          <span className="rounded-full bg-[#114B3C] px-2 py-0.2 text-[10px] font-extrabold text-white">
+                            Meilleur prix
+                          </span>
+                        )}
+                        <span
+                          className={`rounded-full px-2 py-0.2 text-[10px] font-bold ${
+                            offer.timing.isUpcoming
+                              ? "bg-[#F3E8FF] text-[#6B21A8]"
+                              : offer.timing.isLimitedDays || offer.timing.status === "ending_soon"
+                                ? "bg-[#FDF4E3] text-[#8F5D0B]"
+                                : "bg-[#E6F2EE] text-[#114B3C]"
+                          }`}
+                        >
+                          {offer.timing.shortBadge}
+                        </span>
+                      </div>
 
-                      {/* Remove button (top-right) */}
+                      <div className="text-xs font-semibold text-[#181C1A] line-clamp-1">
+                        {offer.anatomy.cleanName}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                        {offer.anatomy.brand && (
+                          <span className="font-bold text-[#535C57]">{offer.anatomy.brand}</span>
+                        )}
+                        {offer.anatomy.formatSummary && (
+                          <span className="font-mono text-[#535C57]">
+                            · {offer.anatomy.formatSummary}
+                          </span>
+                        )}
+                        {offer.anatomy.perContainerBadge && (
+                          <span className="rounded bg-[#E6F2EE] px-1.5 py-0.2 font-mono text-[10px] font-extrabold text-[#114B3C]">
+                            {offer.anatomy.perContainerBadge}
+                          </span>
+                        )}
+                        {offer.anatomy.unitPriceBadge &&
+                          offer.anatomy.unitPriceBadge !== offer.anatomy.perContainerBadge && (
+                            <span className="rounded bg-[#FAF8F4] border border-[#E5DFD3] px-1.5 py-0.2 font-mono text-[10px] font-bold text-[#535C57]">
+                              {offer.anatomy.unitPriceBadge}
+                            </span>
+                          )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <div className="text-right">
+                        <div className="font-mono text-base font-black text-[#D94E28] tabular-nums">
+                          {offer.item.priceDisplay}
+                        </div>
+                        <div className="font-mono text-[10px] font-bold text-[#535C57]">
+                          {offer.score10.toFixed(1).replace(".", ",")}/10
+                        </div>
+                      </div>
+
                       <button
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
-                          onRemoveFavoriteMerchant(fav.merchantId);
+                          onAddToList(offer.item);
                         }}
-                        className="absolute top-2.5 right-2.5 rounded-full bg-black/25 p-1.5 text-white/80 hover:bg-[#D94E28] hover:text-white transition cursor-pointer backdrop-blur-xs"
-                        aria-label={`Retirer ${fav.merchantName}`}
-                        title="Retirer des favoris"
+                        className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-extrabold transition cursor-pointer ${
+                          added
+                            ? "bg-[#E6F2EE] text-[#114B3C] border border-[#B6DDD0]"
+                            : "bg-[#114B3C] text-white hover:bg-[#0C392D]"
+                        }`}
+                        aria-label={`Ajouter ${offer.item.name} à ma liste`}
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
+                        {added ? <Check className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
+                        {added ? "Ajouté" : "Liste"}
                       </button>
 
-                      {/* Status badge (top-left) */}
-                      <div className="absolute top-2.5 left-2.5 flex items-center gap-1.5">
-                        {hasPreview ? (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-[#FFD100] px-2.5 py-0.5 text-[10px] font-extrabold text-[#181C1A] shadow-xs">
-                            <Sparkles className="h-3 w-3" />
-                            Avant-première !
-                          </span>
-                        ) : matchingFlyers.length > 1 ? (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-white/90 px-2.5 py-0.5 text-[10px] font-extrabold text-[#181C1A] shadow-xs">
-                            <Layers className="h-3 w-3 text-[#114B3C]" />
-                            {matchingFlyers.length} circulaires
-                          </span>
-                        ) : primaryFlyer ? (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-white/20 backdrop-blur-xs px-2.5 py-0.5 text-[10px] font-bold text-white">
-                            {theme.emoji} Actif cette semaine
-                          </span>
-                        ) : null}
-                      </div>
-
-                      {/* Crisp HD Logo on clean floating badge */}
-                      <div className="h-20 w-40 rounded-2xl bg-white/98 shadow-md p-2.5 flex items-center justify-center transition duration-200 group-hover:scale-105">
-                        {(() => {
-                          const hdLogo = resolveHighResBannerLogo(fav.merchantName, fav.merchantLogo);
-                          return hdLogo ? (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img
-                              src={hdLogo}
-                              alt={fav.merchantName}
-                              className="max-h-full max-w-full object-contain"
-                            />
-                          ) : (
-                            <Store className="h-8 w-8 text-[#114B3C]" />
-                          );
-                        })()}
-                      </div>
-                    </div>
-
-                    {/* Interactive Card Footer */}
-                    <div className="p-4 flex items-center justify-between gap-3">
-                      <div className="min-w-0">
-                        <div className="font-extrabold text-base text-[#181C1A] truncate flex items-center gap-1.5">
-                          <span>{fav.merchantName}</span>
-                        </div>
-                        <div className="text-xs text-[#535C57] mt-0.5 flex items-center gap-1.5">
-                          {primaryFlyer ? (
-                            <>
-                              <Calendar className="h-3 w-3 text-[#7F8782] shrink-0" />
-                              <span className="truncate">
-                                {shortFrDate(primaryFlyer.validFrom)} –{" "}
-                                {shortFrDate(primaryFlyer.validTo)}
-                              </span>
-                            </>
-                          ) : flyersLoading ? (
-                            <span className="inline-flex items-center gap-1 text-[#7F8782]">
-                              <span className="h-2 w-2 animate-pulse rounded-full bg-[#CFC6B5]" />
-                              Chargement des circulaires…
-                            </span>
-                          ) : (
-                            <span>En attente du prochain circulaire</span>
-                          )}
-                        </div>
-                      </div>
-
-                      {primaryFlyer && (
-                        <span className="inline-flex items-center gap-1 rounded-xl bg-[#F3FAF7] border border-[#D4E6DF] px-3 py-1.5 text-xs font-extrabold text-[#114B3C] group-hover:bg-[#114B3C] group-hover:text-white transition shrink-0">
-                          {matchingFlyers.length > 1 ? "Choisir" : "Feuilleter"}
-                          <ArrowRight className="h-3.5 w-3.5 transition group-hover:translate-x-0.5" />
-                        </span>
+                      {pmOk && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onAddToList(offer.item, { isPriceMatch: true });
+                          }}
+                          className="rounded-xl border border-[#ECD5A6] bg-[#FDF4E3] p-1.5 text-[#8F5D0B] hover:bg-[#F9E7C2] cursor-pointer"
+                          title={`Ajouter en preuve Imbattable chez ${priceMatchStore}`}
+                          aria-label={`Ajouter en preuve Imbattable chez ${priceMatchStore}`}
+                        >
+                          <Scale className="h-3.5 w-3.5" />
+                        </button>
                       )}
                     </div>
                   </div>
@@ -383,249 +1058,603 @@ export function FavoritesView({
               })}
             </div>
           )}
-
-          {/* Quick-add suggested banners strip so the section feels alive & customizable */}
-          {onToggleFavoriteMerchant && suggestedBanners.length > 0 && (
-            <div className="pt-3 border-t border-[#EFEAE0] space-y-2.5">
-              <div className="text-xs font-bold text-[#535C57] flex items-center gap-1.5">
-                <span>✨</span> Ajouter rapidement d&apos;autres bannières autour de {postalCode} :
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {suggestedBanners.map((f) => (
-                  <button
-                    key={f.merchantId}
-                    type="button"
-                    onClick={() => onToggleFavoriteMerchant(f)}
-                    className="inline-flex items-center gap-2 rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] px-3 py-1.5 text-xs font-bold text-[#181C1A] hover:border-[#114B3C] hover:bg-[#F3FAF7] hover:text-[#114B3C] transition cursor-pointer"
-                  >
-                    {f.merchantLogo ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={f.merchantLogo}
-                        alt=""
-                        className="h-5 w-5 rounded object-contain bg-white p-0.5"
-                      />
-                    ) : (
-                      <span>{getBannerTheme(f.merchant).emoji}</span>
-                    )}
-                    <span>{f.merchant}</span>
-                    <Plus className="h-3.5 w-3.5 text-[#114B3C]" />
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
         </div>
-      </section>
+      </div>
+    );
+  };
 
-      {/* WATCHED PRODUCTS & PRICE ALERTS — Playful emojis & live visual deal cards */}
-      <section className="qc-card overflow-hidden bg-white">
-        <div className="border-b border-[#EFEAE0] bg-gradient-to-r from-[#F3FAF7] via-white to-[#FDF4E3]/50 px-5 py-4 sm:px-6 flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="text-xl font-extrabold text-[#181C1A] flex items-center gap-2">
-              <Bell className="h-5 w-5 text-[#114B3C]" />
-              🎯 Produits favoris & Alertes de prix cible
-            </h2>
-            <p className="text-xs sm:text-sm text-[#535C57] mt-0.5">
-              Définis tes aliments essentiels et ton prix idéal : CirculaireQC repère automatiquement
-              les aubaines de la semaine.
+  return (
+    <div className="space-y-4">
+      {/* ==================== RADAR SUMMARY HERO + TIMING SWITCH ==================== */}
+      <section className="qc-card bg-white p-4 sm:p-5 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-lg sm:text-xl font-extrabold text-[#181C1A] flex items-center gap-2">
+                <Star className="h-5 w-5 text-[#B87A14] fill-current" />
+                Mes Produits Favoris &amp; Radar Prix
+              </h2>
+              {buyCount > 0 && (
+                <span className="rounded-full bg-[#E6F2EE] border border-[#B6DDD0] px-2.5 py-0.5 text-xs font-extrabold text-[#114B3C]">
+                  🟢 {buyCount} à acheter
+                </span>
+              )}
+              {lowPantryCount > 0 && (
+                <span className="rounded-full bg-[#FDF4E3] border border-[#ECD5A6] px-2.5 py-0.5 text-xs font-bold text-[#8F5D0B]">
+                  🧺 {lowPantryCount} bientôt vide{lowPantryCount > 1 ? "s" : ""}
+                </span>
+              )}
+              {checking && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#F3FAF7] px-2.5 py-0.5 text-xs font-bold text-[#114B3C]">
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                  Scan…
+                </span>
+              )}
+            </div>
+            <p className="text-xs sm:text-sm text-[#535C57]">
+              Surveille tes produits habituels (ex. Red Bull, beurre, poulet, café) : repère en 2
+              secondes si ça vaut la peine d&apos;acheter aujourd&apos;hui ou la semaine prochaine.
             </p>
           </div>
-          {checking && (
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#E6F2EE] px-3 py-1 text-xs text-[#114B3C] font-bold">
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              Scan des circulaires…
-            </span>
-          )}
+
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Global Temporal Filter: En cours | Semaine prochaine | Tous */}
+            <div
+              className="inline-flex rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] p-0.5 text-xs font-bold"
+              role="group"
+              aria-label="Période des offres"
+            >
+              {(
+                [
+                  { id: "active", label: "🟢 En cours" },
+                  { id: "upcoming", label: "🟣 Sem. prochaine" },
+                  { id: "all", label: "📋 Tous" },
+                ] as Array<{ id: OfferTimingFilter; label: string }>
+              ).map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setTimingFilter(t.id)}
+                  className={`rounded-lg px-2.5 py-1.5 transition cursor-pointer whitespace-nowrap ${
+                    timingFilter === t.id
+                      ? t.id === "upcoming"
+                        ? "bg-[#7C3AED] text-white shadow-xs"
+                        : "bg-[#114B3C] text-white shadow-xs"
+                      : "text-[#535C57] hover:text-[#181C1A]"
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+
+            {buyCount > 0 && (
+              <button
+                type="button"
+                onClick={handleAddAllBuyDeals}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#114B3C] px-3.5 py-2 text-xs font-extrabold text-white hover:bg-[#0C392D] transition cursor-pointer shadow-xs"
+              >
+                <Zap className="h-3.5 w-3.5 text-[#FFD100]" />
+                Ajouter les {buyCount} aubaine{buyCount > 1 ? "s" : ""} à Ma Liste
+              </button>
+            )}
+          </div>
         </div>
 
-        <div className="p-5 sm:p-6 space-y-4">
-          {/* Add new watched product */}
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!newQuery.trim()) return;
-              // V3.5 (P1-12) : libellé personnel ≠ requête Flipp (« Beurre test QA ≤ 4,99 $ » → « beurre »)
-              const parsed = parseAlertInput(newQuery, newTarget);
-              onAddFavoriteProduct(parsed.query, parsed.targetPrice, parsed.label);
-              setNewQuery("");
-              setNewTarget("");
-            }}
-            className="flex flex-col sm:flex-row gap-2"
-          >
-            <input
-              type="text"
-              value={newQuery}
-              onChange={(e) => setNewQuery(e.target.value)}
-              placeholder="Produit à surveiller (ex. 🍗 Poulet halal, 🧈 Beurre, ☕ Café…)"
-              className="flex-1 rounded-xl border border-[#D5CEC0] bg-[#FAF8F4] px-3.5 py-2.5 text-sm focus:border-[#114B3C] focus:bg-white focus:outline-none"
-            />
-            <div className="relative sm:w-44">
+        {/* Add New Watched Product Form */}
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!newQuery.trim()) return;
+            const parsed = parseAlertInput(newQuery, newTarget);
+            const resolvedCat =
+              newCategory === "auto" ? suggestFavoriteCategory(parsed.label) : newCategory;
+            onAddFavoriteProduct(parsed.query, parsed.targetPrice, parsed.label, {
+              category: resolvedCat,
+              pantryStatus: "ok",
+            });
+            setNewQuery("");
+            setNewTarget("");
+            setNewCategory("auto");
+            setCollectionFilter("all");
+          }}
+          className="flex flex-col sm:flex-row gap-2"
+        >
+          <input
+            type="text"
+            value={newQuery}
+            onChange={(e) => setNewQuery(e.target.value)}
+            placeholder="+ Suivre un produit (ex. Red Bull, Beurre Lactantia, Café Lavazza…)"
+            className="flex-1 rounded-xl border border-[#D5CEC0] bg-[#FAF8F4] px-3.5 py-2 text-sm focus:border-[#114B3C] focus:bg-white focus:outline-none"
+          />
+          <div className="flex gap-2">
+            <div className="relative flex-1 sm:w-36">
               <input
                 type="text"
                 value={newTarget}
                 onChange={(e) => setNewTarget(e.target.value)}
-                placeholder="Prix cible (ex. 4.99)"
-                className="w-full rounded-xl border border-[#D5CEC0] bg-[#FAF8F4] px-3.5 py-2.5 pr-7 font-mono text-sm focus:border-[#114B3C] focus:bg-white focus:outline-none"
+                placeholder="Cible (ex. 6.99)"
+                className="w-full rounded-xl border border-[#D5CEC0] bg-[#FAF8F4] px-3 py-2 pr-6 font-mono text-sm focus:border-[#114B3C] focus:bg-white focus:outline-none"
               />
-              <span className="absolute right-3 top-2.5 text-sm text-[#7F8782]">$</span>
+              <span className="absolute right-2.5 top-2 text-sm text-[#7F8782]">$</span>
             </div>
+            <select
+              value={newCategory}
+              onChange={(e) =>
+                setNewCategory(e.target.value as FavoriteProductCategory | "auto")
+              }
+              aria-label="Catégorie garde-manger"
+              className="rounded-xl border border-[#D5CEC0] bg-[#FAF8F4] px-2.5 py-2 text-xs font-semibold text-[#181C1A] focus:border-[#114B3C] focus:bg-white focus:outline-none"
+            >
+              <option value="auto">Auto</option>
+              {PANTRY_CATEGORIES.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.emoji} {c.id}
+                </option>
+              ))}
+            </select>
             <button
               type="submit"
-              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#114B3C] px-5 py-2.5 text-sm font-bold text-white hover:bg-[#0C392D] transition cursor-pointer"
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#D94E28] px-4 py-2 text-xs sm:text-sm font-extrabold text-white hover:bg-[#B83B19] transition cursor-pointer shrink-0"
             >
               <Plus className="h-4 w-4" />
-              Surveiller
+              Suivre
             </button>
-          </form>
+          </div>
+        </form>
 
-          {favoriteProducts.length === 0 ? (
-            <div className="rounded-2xl bg-[#FAF8F4] border border-[#EFEAE0] p-6 text-center space-y-4">
-              <div className="text-3xl">🔔 🍗 🧈 🧀 🍓 ☕</div>
-              <p className="text-xs sm:text-sm text-[#535C57] max-w-lg mx-auto">
-                Ajoute un produit ci-dessus, clique un essentiel rapide, ou démarre avec notre panier
-                de surveillance québécois :
-              </p>
-
-              {/* Quick 1-click emoji alerts */}
-              <div className="flex flex-wrap justify-center gap-2">
-                {HALAL_QUICK_ALERTS.map((q) => (
-                  <button
-                    key={q.query}
-                    type="button"
-                    onClick={() => onAddFavoriteProduct(q.query, q.target)}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#E5DFD3] bg-white px-3 py-1.5 text-xs font-bold text-[#181C1A] hover:border-[#114B3C] hover:bg-[#F3FAF7] hover:text-[#114B3C] transition cursor-pointer"
-                  >
-                    <span>{q.emoji}</span>
-                    <span>{q.query}</span>
-                    <span className="font-mono text-[10px] text-[#114B3C]">
-                      ≤ {formatCAD(q.target)}
-                    </span>
-                  </button>
-                ))}
-              </div>
-
-              <button
-                type="button"
-                onClick={onAddStarterProducts}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#D94E28] px-5 py-2.5 text-xs sm:text-sm font-bold text-white hover:bg-[#BE411E] transition cursor-pointer shadow-xs"
-              >
-                <Flame className="h-4 w-4" />
-                Tout suivre d&apos;un coup (Beurre, Poulet, Fromage, Œufs, Café, Fraises)
-              </button>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {favoriteProducts.map((fav) => {
-                const offers = matchesByFavId[fav.id] ?? [];
-                const best = offers[0];
-                const hitTarget =
-                  best &&
-                  best.price !== null &&
-                  fav.targetPrice !== null &&
-                  best.price <= fav.targetPrice;
-
-                return (
-                  <div
-                    key={fav.id}
-                    className={`rounded-2xl border p-4 space-y-3 transition ${
-                      hitTarget
-                        ? "border-[#114B3C] bg-[#F3FAF7] shadow-xs"
-                        : "border-[#E5DFD3] bg-[#FAF8F4]"
-                    }`}
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2.5 flex-wrap">
-                        <span className="text-xl">{getFoodEmoji(fav.label)}</span>
-                        <span className="font-extrabold text-sm sm:text-base text-[#181C1A]">
-                          {fav.label}
-                        </span>
-                        {normalizeSearchText(fav.label) !== normalizeSearchText(fav.query) && (
-                          <span className="text-[11px] text-[#7F8782]">
-                            Recherche : « {fav.query} »
-                          </span>
-                        )}
-                        {fav.targetPrice && (
-                          <span className="rounded-full bg-white border border-[#E5DFD3] px-2.5 py-0.5 font-mono text-[11px] font-bold text-[#535C57]">
-                            🎯 Cible ≤ {formatCAD(fav.targetPrice)}
-                          </span>
-                        )}
-                        {hitTarget && (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-[#114B3C] px-2.5 py-0.5 text-[11px] font-extrabold text-white">
-                            <Flame className="h-3 w-3" />
-                            Objectif atteint !
-                          </span>
-                        )}
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => onRemoveFavoriteProduct(fav.id)}
-                        className="rounded-lg p-1.5 text-[#7F8782] hover:bg-[#FCECE7] hover:text-[#D94E28] cursor-pointer"
-                        aria-label={`Supprimer ${fav.label}`}
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    </div>
-
-                    {offers.length > 0 ? (
-                      <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
-                        {offers.map((offer) => (
-                          <div
-                            key={`${offer.flyerId}-${offer.id}`}
-                            onClick={() => onSelectItem(offer)}
-                            className="flex items-center justify-between gap-2.5 rounded-xl border border-[#E5DFD3] bg-white p-2.5 hover:border-[#114B3C] hover:shadow-xs transition cursor-pointer"
-                          >
-                            <div className="flex items-center gap-2.5 min-w-0">
-                              <SafeThumb
-                                src={offer.cutoutImageUrl}
-                                alt={offer.name}
-                                fallback={getFoodEmoji(offer.name)}
-                              />
-                              <div className="min-w-0">
-                                <div className="text-[11px] font-extrabold text-[#114B3C] truncate">
-                                  {offer.merchant}
-                                </div>
-                                <div className="text-xs text-[#181C1A] font-semibold line-clamp-1">
-                                  {offer.name}
-                                </div>
-                                <div className="font-mono text-sm font-black text-[#D94E28]">
-                                  {offer.priceDisplay}
-                                </div>
-                              </div>
-                            </div>
-
-                            <button
-                              aria-label="Ajouter à ma liste"
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onAddToList(offer);
-                              }}
-                              className="rounded-lg bg-[#114B3C] p-1.5 text-white hover:bg-[#0C392D] shrink-0 cursor-pointer"
-                              title="Ajouter à ma liste"
-                            >
-                              <Plus className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    ) : (
-                      <p className="text-xs text-[#7F8782]">
-                        {checking
-                          ? "Scan des circulaires québécois en cours…"
-                          : "Aucun spécial correspondant trouvé cette semaine."}
-                      </p>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
+        {/* Smart Pantry Collections + Favorite Banners Tab */}
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+          {[
+            { id: "all", label: `Tous (${favoriteProducts.length})` },
+            { id: "buy", label: `🟢 En aubaine (${buyCount})` },
+            { id: "low", label: `🧺 Bientôt vide (${lowPantryCount})` },
+            ...PANTRY_CATEGORIES.filter((c) =>
+              evaluatedRows.some((r) => r.category === c.id)
+            ).map((c) => ({ id: c.id, label: `${c.emoji} ${c.id}` })),
+            { id: "stores", label: `🏪 Bannières favorites (${favoriteMerchants.length})` },
+          ].map((pill) => (
+            <button
+              key={pill.id}
+              type="button"
+              onClick={() => setCollectionFilter(pill.id)}
+              className={`whitespace-nowrap rounded-xl border px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                collectionFilter === pill.id
+                  ? "border-[#114B3C] bg-[#114B3C] text-white shadow-xs"
+                  : "border-[#E5DFD3] bg-[#FAF8F4] text-[#535C57] hover:border-[#114B3C] hover:text-[#181C1A]"
+              }`}
+            >
+              {pill.label}
+            </button>
+          ))}
         </div>
       </section>
 
-      {/* Multi-Flyer Picker Modal when clicking a Favorite Banner that has 2+ active circulars */}
+      {/* ==================== SECONDARY TAB: FAVORITE BANNERS & STORE LISTS ==================== */}
+      {collectionFilter === "stores" ? (
+        <div className="space-y-5">
+          <section className="qc-card overflow-hidden bg-white">
+            <div className="border-b border-[#EFEAE0] bg-gradient-to-r from-[#FFF6F2] via-white to-[#F3FAF7] px-5 py-4 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-lg font-extrabold text-[#181C1A] flex items-center gap-2">
+                  <Heart className="h-5 w-5 text-[#D94E28] fill-current" />
+                  Mes bannières favorites
+                  <span className="rounded-full bg-[#FCECE7] px-2.5 py-0.5 text-xs font-extrabold text-[#D94E28]">
+                    {favoriteMerchants.length}
+                  </span>
+                </h3>
+                <p className="text-xs text-[#535C57] mt-0.5">
+                  Clique sur une bannière pour ouvrir directement son circulaire régulier ou sa
+                  semaine prochaine.
+                </p>
+              </div>
+              {favoriteMerchants.length < 4 && (
+                <button
+                  type="button"
+                  onClick={onAddStarterStores}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#114B3C] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#0C392D] transition cursor-pointer"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  + Grandes épiceries QC
+                </button>
+              )}
+            </div>
+
+            <div className="p-5 space-y-4">
+              {favoriteMerchants.length === 0 ? (
+                <div className="rounded-2xl bg-[#FAF8F4] border-2 border-dashed border-[#D4E6DF] p-7 text-center space-y-3">
+                  <div className="text-3xl">🏪✨</div>
+                  <p className="text-xs sm:text-sm text-[#535C57] max-w-md mx-auto">
+                    Épingle tes épiceries habituelles pour qu&apos;elles remontent toujours en
+                    premier dans l&apos;onglet Circulaires.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={onAddStarterStores}
+                    className="inline-flex items-center gap-2 rounded-xl bg-[#114B3C] px-4 py-2 text-xs font-bold text-white hover:bg-[#0C392D] cursor-pointer"
+                  >
+                    <Sparkles className="h-4 w-4" />
+                    Épingler les grandes épiceries QC
+                  </button>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {dedupeFavoriteMerchants(favoriteMerchants).map((fav) => {
+                    const favKey = merchantCanonicalKey(fav.merchantName);
+                    const matchingFlyers = flyers
+                      .filter(
+                        (f) =>
+                          f.merchantId === fav.merchantId ||
+                          merchantCanonicalKey(f.merchant) === favKey
+                      )
+                      .sort(
+                        (a, b) =>
+                          classifyFlyerSchedule(a).sortRank - classifyFlyerSchedule(b).sortRank
+                      );
+                    const primaryFlyer = matchingFlyers[0];
+                    const sched = primaryFlyer ? classifyFlyerSchedule(primaryFlyer) : null;
+                    const theme = getBannerTheme(fav.merchantName);
+
+                    return (
+                      <div
+                        key={fav.merchantId}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() =>
+                          handleBannerCardClick(fav.merchantName, fav.merchantLogo, matchingFlyers)
+                        }
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            handleBannerCardClick(
+                              fav.merchantName,
+                              fav.merchantLogo,
+                              matchingFlyers
+                            );
+                          }
+                        }}
+                        className={`group relative overflow-hidden rounded-2xl border border-[#E5DFD3] bg-white shadow-xs transition ${
+                          primaryFlyer
+                            ? "cursor-pointer hover:-translate-y-0.5 hover:shadow-md hover:border-[#114B3C]/40"
+                            : "opacity-75"
+                        }`}
+                      >
+                        <div
+                          className="relative h-28 px-5 flex items-center justify-center overflow-hidden"
+                          style={{
+                            background: `linear-gradient(135deg, ${theme.bgFrom} 0%, ${theme.bgTo} 100%)`,
+                          }}
+                        >
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onRemoveFavoriteMerchant(fav.merchantId);
+                            }}
+                            className="absolute top-2 right-2 rounded-full bg-black/25 p-1.5 text-white/85 hover:bg-[#D94E28] transition cursor-pointer"
+                            aria-label={`Retirer ${fav.merchantName}`}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+
+                          {matchingFlyers.length > 1 && (
+                            <span className="absolute top-2 left-2 inline-flex items-center gap-1 rounded-full bg-white/95 px-2 py-0.5 text-[10px] font-extrabold text-[#181C1A]">
+                              <Layers className="h-3 w-3 text-[#114B3C]" />
+                              {matchingFlyers.length} circulaires
+                            </span>
+                          )}
+
+                          <div className="qc-keep-light h-16 w-36 rounded-xl bg-white/98 shadow-md p-2 flex items-center justify-center">
+                            {(() => {
+                              const hdLogo = resolveHighResBannerLogo(
+                                fav.merchantName,
+                                fav.merchantLogo
+                              );
+                              return hdLogo ? (
+                                // eslint-disable-next-line @next/next/no-img-element
+                                <img
+                                  src={hdLogo}
+                                  alt={fav.merchantName}
+                                  className="max-h-full max-w-full object-contain"
+                                />
+                              ) : (
+                                <Store className="h-7 w-7 text-[#114B3C]" />
+                              );
+                            })()}
+                          </div>
+                        </div>
+
+                        <div className="p-3.5 flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="font-extrabold text-sm text-[#181C1A] truncate">
+                              {fav.merchantName}
+                            </div>
+                            <div className="text-[11px] text-[#535C57] mt-0.5 truncate">
+                              {sched
+                                ? `${sched.timingBadge} · ${sched.dateRangeFr}`
+                                : flyersLoading
+                                  ? "Chargement des circulaires…"
+                                  : "En attente du prochain circulaire"}
+                            </div>
+                          </div>
+                          {primaryFlyer && (
+                            <span className="inline-flex items-center gap-1 rounded-xl bg-[#F3FAF7] border border-[#D4E6DF] px-2.5 py-1.5 text-xs font-extrabold text-[#114B3C] shrink-0">
+                              {matchingFlyers.length > 1 ? "Choisir" : "Ouvrir"}
+                              <ArrowRight className="h-3.5 w-3.5" />
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {onToggleFavoriteMerchant && suggestedBanners.length > 0 && (
+                <div className="pt-3 border-t border-[#EFEAE0] flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-bold text-[#535C57]">Ajouter autour de {postalCode} :</span>
+                  {suggestedBanners.map((f) => (
+                    <button
+                      key={f.merchantId}
+                      type="button"
+                      onClick={() => onToggleFavoriteMerchant(f)}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] px-2.5 py-1 text-xs font-bold text-[#181C1A] hover:border-[#114B3C] cursor-pointer"
+                    >
+                      <span>{f.merchant}</span>
+                      <Plus className="h-3.5 w-3.5 text-[#114B3C]" />
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </section>
+
+          {onSaveCustomStoreFilter && onDeleteCustomStoreFilter && (
+            <StoreListsManager
+              lists={customStoreFilters}
+              flyers={flyers}
+              favoriteMerchants={favoriteMerchants}
+              onSave={onSaveCustomStoreFilter}
+              onDelete={onDeleteCustomStoreFilter}
+            />
+          )}
+        </div>
+      ) : favoriteProducts.length === 0 ? (
+        /* ==================== EMPTY STATE WITH 1-CLICK QUICK STARTERS (INCL. RED BULL!) ==================== */
+        <section className="qc-card bg-white p-6 sm:p-8 text-center space-y-5">
+          <div className="text-4xl">🐂 🧈 🍗 🧀 ☕ 🍓</div>
+          <div className="space-y-1 max-w-lg mx-auto">
+            <h3 className="text-base sm:text-lg font-extrabold text-[#181C1A]">
+              Construis ton Radar personnel de prix
+            </h3>
+            <p className="text-xs sm:text-sm text-[#535C57]">
+              Ajoute tes produits préférés ci-dessus ou clique sur un favori populaire : tu verras
+              immédiatement leurs prix partout au Québec, ramenés à la canette ou au 100 g.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap justify-center gap-2">
+            {QUICK_STARTERS.map((q) => (
+              <button
+                key={q.query}
+                type="button"
+                onClick={() =>
+                  onAddFavoriteProduct(q.query, q.target, q.label, {
+                    category: q.category,
+                    pantryStatus: "ok",
+                  })
+                }
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] px-3 py-2 text-xs font-bold text-[#181C1A] hover:border-[#114B3C] hover:bg-[#F3FAF7] hover:text-[#114B3C] transition cursor-pointer"
+              >
+                <span>{q.emoji}</span>
+                <span>{q.label}</span>
+                <span className="font-mono text-[10px] text-[#114B3C]">
+                  ≤ {formatCAD(q.target)}
+                </span>
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={onAddStarterProducts}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#114B3C] px-5 py-2.5 text-xs sm:text-sm font-extrabold text-white hover:bg-[#0C392D] transition cursor-pointer shadow-xs"
+          >
+            <Flame className="h-4 w-4 text-[#FFD100]" />
+            Démarrer avec le pack essentiels QC (+ Red Bull, Beurre, Poulet, Café…)
+          </button>
+        </section>
+      ) : (
+        /* ==================== MASTER-DETAIL SPLIT: LEFT = FAST TABLE (#2) · RIGHT = FULL CARD (#1) ==================== */
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+          {/* LEFT: FAST WATCHLIST TABLE (#2) */}
+          <div className="lg:col-span-6 qc-card bg-white overflow-hidden">
+            <div className="px-4 py-2.5 border-b border-[#EFEAE0] bg-[#FAF8F4] flex items-center justify-between text-[11px] font-bold text-[#7F8782]">
+              <span>
+                {filteredRows.length} produit{filteredRows.length > 1 ? "s" : ""} (clique pour la
+                fiche complète)
+              </span>
+              <span>Meilleur prix · Jauge</span>
+            </div>
+
+            {filteredRows.length === 0 ? (
+              <div className="p-6 text-center space-y-2 text-xs text-[#7F8782]">
+                <p>Aucun produit dans cette catégorie / filtre.</p>
+                <button
+                  type="button"
+                  onClick={() => setCollectionFilter("all")}
+                  className="font-extrabold text-[#114B3C] underline cursor-pointer"
+                >
+                  Afficher tous mes produits suivis
+                </button>
+              </div>
+            ) : (
+              <div className="divide-y divide-[#EFEAE0]">
+                {filteredRows.map((row) => {
+                  const isSelected = activeRow?.fav.id === row.fav.id;
+                  const best = row.best;
+                  const added = best ? (isInList?.(best.item.id) ?? false) : false;
+
+                  return (
+                    <div
+                      key={row.fav.id}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => handleSelectRow(row)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          handleSelectRow(row);
+                        }
+                      }}
+                      className={`p-3 flex items-center justify-between gap-3 transition cursor-pointer border-l-4 ${
+                        isSelected
+                          ? "bg-[#F3FAF7] border-l-[#114B3C]"
+                          : "bg-white border-l-transparent hover:bg-[#FAF8F4]"
+                      }`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0 flex-1">
+                        <ProductReferenceImage
+                          query={row.fav.query}
+                          label={row.fav.label}
+                          customImageUrl={row.fav.referenceImageUrl}
+                          fallbackOfferImageUrl={best?.item.cutoutImageUrl}
+                          sizeClass="h-12 w-12"
+                        />
+
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-extrabold text-xs sm:text-sm text-[#181C1A] truncate">
+                              {row.fav.label}
+                            </span>
+                            {row.fav.pantryStatus === "low" && (
+                              <span className="shrink-0 rounded bg-[#FDF4E3] px-1.5 py-0.2 text-[9px] font-extrabold text-[#8F5D0B]">
+                                🧺 Vide
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5 mt-0.5 text-[11px]">
+                            <span
+                              className={`font-extrabold ${
+                                row.signal === "buy"
+                                  ? "text-[#114B3C]"
+                                  : row.signal === "ok"
+                                    ? "text-[#B87A14]"
+                                    : row.signal === "wait"
+                                      ? "text-[#D94E28]"
+                                      : "text-[#7F8782]"
+                              }`}
+                            >
+                              {row.signalBadge}
+                            </span>
+                            {best && (
+                              <span className="text-[#535C57] truncate">
+                                · {best.item.merchant}
+                                {row.offers.length > 1 ? ` (+${row.offers.length - 1})` : ""}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Price + Unit + Mini Gauge + Quick +List */}
+                      <div className="flex items-center gap-2.5 shrink-0">
+                        <div className="text-right">
+                          <div
+                            className={`font-mono text-sm font-black tabular-nums ${
+                              row.signal === "buy" ? "text-[#114B3C]" : "text-[#D94E28]"
+                            }`}
+                          >
+                            {best ? best.item.priceDisplay : "—"}
+                          </div>
+                          <div className="font-mono text-[10px] font-semibold text-[#7F8782]">
+                            {best?.anatomy.perContainerBadge ??
+                              best?.anatomy.unitPriceBadge ??
+                              (row.fav.targetPrice ? `≤ ${formatCAD(row.fav.targetPrice)}` : "Suivi")}
+                          </div>
+                        </div>
+
+                        <div className="hidden sm:block w-12" aria-hidden="true">
+                          <div
+                            className="relative h-1.5 rounded-full"
+                            style={{
+                              background:
+                                "linear-gradient(90deg, #16A34A 0%, #16A34A 32%, #EAB308 58%, #DC2626 100%)",
+                            }}
+                          >
+                            <div
+                              className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 h-2.5 w-2.5 rounded-full bg-white border border-[#181C1A]"
+                              style={{ left: `${row.gaugePct}%` }}
+                            />
+                          </div>
+                        </div>
+
+                        {best ? (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onAddToList(best.item);
+                            }}
+                            aria-label={`Ajouter ${row.fav.label} à Ma Liste`}
+                            className={`flex h-8 w-8 items-center justify-center rounded-xl transition cursor-pointer shrink-0 ${
+                              added
+                                ? "bg-[#E6F2EE] text-[#114B3C] border border-[#B6DDD0]"
+                                : "bg-[#114B3C] text-white hover:bg-[#0C392D]"
+                            }`}
+                            title="Ajouter le meilleur prix à Ma Liste"
+                          >
+                            {added ? <Check className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
+                          </button>
+                        ) : (
+                          <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#F4F1EA] text-[#7F8782]">
+                            <Clock className="h-3.5 w-3.5" />
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* RIGHT: FULL DETAIL CARD (#1) ON DESKTOP */}
+          <div className="hidden lg:block lg:col-span-6 sticky top-20">
+            {activeRow && renderDetailCard(activeRow)}
+          </div>
+        </div>
+      )}
+
+      {/* MOBILE FULL DETAIL BOTTOM SHEET WHEN TAPPING A FAVORITE PRODUCT */}
+      {mobileDetailOpen && activeRow && (
+        <div
+          className="lg:hidden fixed inset-0 z-50 flex flex-col justify-end bg-black/55 backdrop-blur-[1px]"
+          onClick={() => setMobileDetailOpen(false)}
+        >
+          <div
+            className="w-full max-h-[88vh] rounded-t-2xl bg-[#F7F5F0] border-t border-[#E5DFD3] shadow-2xl flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-4 py-2.5 border-b border-[#E5DFD3] bg-white">
+              <span className="text-xs font-extrabold text-[#181C1A] truncate">
+                Fiche détaillée · {activeRow.fav.label}
+              </span>
+              <button
+                type="button"
+                onClick={() => setMobileDetailOpen(false)}
+                className="rounded-lg bg-[#EFEAE0] px-2.5 py-1 text-xs font-bold text-[#181C1A]"
+              >
+                Fermer ✕
+              </button>
+            </div>
+            <div className="p-3 overflow-y-auto">{renderDetailCard(activeRow)}</div>
+          </div>
+        </div>
+      )}
+
+      {/* Multi-Flyer Picker Modal when clicking a Favorite Banner that has 2+ circulars */}
       {pickerBanner && (
         <div
           className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-[2px] p-0 sm:p-4"
@@ -642,7 +1671,7 @@ export function FavoritesView({
                   <img
                     src={pickerBanner.merchantLogo}
                     alt={pickerBanner.merchantName}
-                    className="h-10 w-16 object-contain"
+                    className="h-9 w-16 object-contain"
                   />
                 )}
                 <div>
@@ -664,44 +1693,50 @@ export function FavoritesView({
               </button>
             </div>
             <div className="p-4 space-y-2.5 max-h-[65vh] overflow-y-auto">
-              {pickerBanner.flyers.map((f) => (
-                <button
-                  key={f.id}
-                  type="button"
-                  onClick={() => {
-                    setPickerBanner(null);
-                    onOpenFlyer(f);
-                  }}
-                  className="w-full rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] p-3.5 text-left hover:border-[#114B3C] hover:bg-[#F3FAF7] transition flex items-center justify-between gap-3 cursor-pointer"
-                >
-                  <div className="min-w-0">
-                    <div className="font-extrabold text-sm text-[#181C1A] truncate">{formatQuebecFlyerTitle(f.name)}</div>
-                    <div className="text-xs text-[#535C57] mt-0.5 flex items-center gap-1.5">
-                      <Calendar className="h-3 w-3 text-[#7F8782]" />
-                      {shortFrDate(f.validFrom)} – {shortFrDate(f.validTo)}
-                      {f.status === "preview" && (
-                        <span className="rounded-full bg-[#FDF4E3] px-2 py-0.5 text-[10px] font-bold text-[#8F5D0B]">
-                          ✨ Avant-première
+              {pickerBanner.flyers.map((f) => {
+                const sched = classifyFlyerSchedule(f);
+                return (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => {
+                      setPickerBanner(null);
+                      onOpenFlyer(f);
+                    }}
+                    className="w-full rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] p-3.5 text-left hover:border-[#114B3C] hover:bg-[#F3FAF7] transition flex items-center justify-between gap-3 cursor-pointer"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
+                            sched.kind === "regular_weekly"
+                              ? "bg-[#114B3C] text-white"
+                              : sched.isUpcoming
+                                ? "bg-[#F3E8FF] text-[#6B21A8]"
+                                : "bg-[#FDF4E3] text-[#8F5D0B]"
+                          }`}
+                        >
+                          {sched.kindLabel}
                         </span>
-                      )}
+                        <span className="text-[11px] font-bold text-[#535C57]">
+                          {sched.timingBadge}
+                        </span>
+                      </div>
+                      <div className="font-extrabold text-sm text-[#181C1A] truncate">
+                        {formatQuebecFlyerTitle(f.name)}
+                      </div>
+                      <div className="text-xs text-[#535C57] flex items-center gap-1.5">
+                        <Calendar className="h-3 w-3 text-[#7F8782]" />
+                        {sched.dateRangeFr}
+                      </div>
                     </div>
-                  </div>
-                  <ArrowRight className="h-4 w-4 text-[#114B3C] shrink-0" />
-                </button>
-              ))}
+                    <ArrowRight className="h-4 w-4 text-[#114B3C] shrink-0" />
+                  </button>
+                );
+              })}
             </div>
           </div>
         </div>
-      )}
-
-      {onSaveCustomStoreFilter && onDeleteCustomStoreFilter && (
-        <StoreListsManager
-          lists={customStoreFilters}
-          flyers={flyers}
-          favoriteMerchants={favoriteMerchants}
-          onSave={onSaveCustomStoreFilter}
-          onDelete={onDeleteCustomStoreFilter}
-        />
       )}
     </div>
   );

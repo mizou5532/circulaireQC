@@ -95,7 +95,7 @@ describe("V3.6.1 — Retest 6 : note de la fiche reliée à celle de la grille",
 describe("V3.6.1 — Service worker : jamais une ancienne version si le réseau répond", () => {
   const sw = readFileSync(join(process.cwd(), "public/sw.js"), "utf8");
   it("nom de cache versionné (purge des caches « v1 »)", () => {
-    assert.match(sw, /CACHE_VERSION = "circulaireqc-v3\.6\.1"/);
+    assert.match(sw, /CACHE_VERSION = "circulaireqc-v\d+\.\d+\.\d+"/);
     assert.doesNotMatch(sw, /"circulaireqc-v1"/);
   });
   it("plus de stale-while-revalidate sur les pages ; cache d'abord seulement pour /_next/static", () => {

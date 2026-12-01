@@ -62,6 +62,23 @@ export type ProductFamily =
   | "potatoes_fresh"
   | "tomatoes_fresh"
   | "avocados_fresh"
+  | "energy_drink"
+  | "soft_drink"
+  | "sparkling_water"
+  | "bottled_water"
+  | "sports_drink"
+  | "chips_snacks"
+  | "chocolate_candy"
+  | "cookies_biscuits"
+  | "cereal_breakfast"
+  | "pork_fresh"
+  | "seafood_shrimp"
+  | "deli_meats"
+  | "condiments_sauces"
+  | "canned_soup_beans"
+  | "rice_grains"
+  | "frozen_meals"
+  | "jam_spreads"
   | "non_food"
   | "other";
 
@@ -156,6 +173,23 @@ const FAMILY_META: Record<ProductFamily, { label: string | null; queries: string
   potatoes_fresh: { label: "Pommes de terre", queries: ["pommes de terre"] },
   tomatoes_fresh: { label: "Tomates fraîches", queries: ["tomates"] },
   avocados_fresh: { label: "Avocats", queries: ["avocats"] },
+  energy_drink: { label: "Boisson énergisante", queries: ["red bull", "boisson energisante"] },
+  soft_drink: { label: "Boisson gazeuse", queries: ["boisson gazeuse", "coca cola", "pepsi"] },
+  sparkling_water: { label: "Eau pétillante", queries: ["eau petillante", "bubly", "perrier"] },
+  bottled_water: { label: "Eau de source", queries: ["eau de source"] },
+  sports_drink: { label: "Boisson sportive", queries: ["gatorade", "powerade"] },
+  chips_snacks: { label: "Croustilles & collations", queries: ["croustilles", "chips"] },
+  chocolate_candy: { label: "Chocolat & confiseries", queries: ["chocolat"] },
+  cookies_biscuits: { label: "Biscuits", queries: ["biscuits"] },
+  cereal_breakfast: { label: "Céréales & déjeuner", queries: ["cereales"] },
+  pork_fresh: { label: "Porc frais", queries: ["porc", "cotelettes porc"] },
+  seafood_shrimp: { label: "Crevettes & fruits de mer", queries: ["crevettes"] },
+  deli_meats: { label: "Charcuteries & viandes froides", queries: ["jambon", "charcuterie"] },
+  condiments_sauces: { label: "Condiments & sauces", queries: ["mayonnaise", "ketchup"] },
+  canned_soup_beans: { label: "Soupes & conserves", queries: ["soupe", "conserves"] },
+  rice_grains: { label: "Riz & céréales sèches", queries: ["riz"] },
+  frozen_meals: { label: "Repas surgelés", queries: ["repas surgele"] },
+  jam_spreads: { label: "Tartinades & confitures", queries: ["nutella", "confiture"] },
   non_food: { label: "Article non alimentaire", queries: [] },
   other: { label: null, queries: [] },
 };
@@ -295,6 +329,71 @@ const QC_BRAND_DEFINITIONS: Array<{ key: string; label: string; patterns: RegExp
   { key: "nutri", label: "Nutri", patterns: [/\bnutri\b/] },
   { key: "boustan", label: "Boustan", patterns: [/\bboustan\b/] },
   { key: "cedar", label: "Cedar", patterns: [/\bcedar\b/] },
+  // V4 : Boissons énergisantes, eaux pétillantes, boissons gazeuses, collations & marques QC populaires
+  { key: "red bull", label: "Red Bull", patterns: [/\bred\s*bull\b/] },
+  { key: "monster", label: "Monster Energy", patterns: [/\bmonster\b/] },
+  { key: "guru", label: "Guru", patterns: [/\bguru\b/] },
+  { key: "celsius", label: "Celsius", patterns: [/\bcelsius\b/] },
+  { key: "rockstar", label: "Rockstar", patterns: [/\brockstar\b/] },
+  { key: "alani nu", label: "Alani Nu", patterns: [/\balani\s*nu\b/] },
+  { key: "reign", label: "Reign", patterns: [/\breign\b/] },
+  { key: "prime", label: "Prime", patterns: [/\bprime\b(?=\s+(?:hydration|energy|boisson|drink|500|355))/] },
+  { key: "gatorade", label: "Gatorade", patterns: [/\bgatorade\b/] },
+  { key: "powerade", label: "Powerade", patterns: [/\bpowerade\b/] },
+  { key: "biosteel", label: "BioSteel", patterns: [/\bbiosteel\b/] },
+  { key: "bubly", label: "Bubly", patterns: [/\bbubly\b/] },
+  { key: "perrier", label: "Perrier", patterns: [/\bperrier\b/] },
+  { key: "montellier", label: "Montellier", patterns: [/\bmontellier\b/] },
+  { key: "san pellegrino", label: "San Pellegrino", patterns: [/\bsan\s*pellegrino\b/, /\bs\.?\s*pellegrino\b/] },
+  { key: "eska", label: "Eska", patterns: [/\beska\b/] },
+  { key: "labrador", label: "Labrador", patterns: [/\blabrador\b/] },
+  { key: "naya", label: "Naya", patterns: [/\bnaya\b/] },
+  { key: "7up", label: "7UP", patterns: [/\b7[\s-]*up\b/] },
+  { key: "sprite", label: "Sprite", patterns: [/\bsprite\b/] },
+  { key: "canada dry", label: "Canada Dry", patterns: [/\bcanada dry\b/] },
+  { key: "dr pepper", label: "Dr Pepper", patterns: [/\bdr\.?\s*pepper\b/] },
+  { key: "crush", label: "Crush", patterns: [/\bcrush\b/] },
+  { key: "schweppes", label: "Schweppes", patterns: [/\bschweppes\b/] },
+  { key: "brisk", label: "Brisk", patterns: [/\bbrisk\b/] },
+  { key: "nestea", label: "Nestea", patterns: [/\bnestea\b/] },
+  { key: "arizona", label: "AriZona", patterns: [/\barizona\b/] },
+  { key: "lays", label: "Lay's", patterns: [/\blay'?s\b/] },
+  { key: "ruffles", label: "Ruffles", patterns: [/\bruffles\b/] },
+  { key: "doritos", label: "Doritos", patterns: [/\bdoritos\b/] },
+  { key: "tostitos", label: "Tostitos", patterns: [/\btostitos\b/] },
+  { key: "miss vickies", label: "Miss Vickie's", patterns: [/\bmiss vickie'?s?\b/] },
+  { key: "pringles", label: "Pringles", patterns: [/\bpringles\b/] },
+  { key: "yum yum", label: "Yum Yum", patterns: [/\byum\s*yum\b/] },
+  { key: "cheetos", label: "Cheetos", patterns: [/\bcheetos\b/] },
+  { key: "smartfood", label: "Smartfood", patterns: [/\bsmartfood\b/] },
+  { key: "oreo", label: "Oreo", patterns: [/\boreo\b/] },
+  { key: "christie", label: "Christie", patterns: [/\bchristie\b/] },
+  { key: "leclerc", label: "Leclerc", patterns: [/\bleclerc\b/, /\bcelebration\b/] },
+  { key: "dare", label: "Dare", patterns: [/\bdare\b/] },
+  { key: "lindt", label: "Lindt", patterns: [/\blindt\b/] },
+  { key: "ferrero", label: "Ferrero", patterns: [/\bferrero\b/] },
+  { key: "cadbury", label: "Cadbury", patterns: [/\bcadbury\b/] },
+  { key: "hersheys", label: "Hershey's", patterns: [/\bhershey'?s?\b/] },
+  { key: "reese", label: "Reese", patterns: [/\breese'?s?\b/] },
+  { key: "kitkat", label: "KitKat", patterns: [/\bkit\s*kat\b/] },
+  { key: "nature valley", label: "Nature Valley", patterns: [/\bnature valley\b/, /\bval nature\b/] },
+  { key: "post", label: "Post", patterns: [/\bpost\b(?=\s+(?:cereales|shreddies|honey|bran))/] },
+  { key: "cheerios", label: "Cheerios", patterns: [/\bcheerios\b/] },
+  { key: "vector", label: "Vector", patterns: [/\bvector\b/] },
+  { key: "frenchs", label: "French's", patterns: [/\bfrench'?s\b/] },
+  { key: "maille", label: "Maille", patterns: [/\bmaille\b/] },
+  { key: "franks", label: "Frank's RedHot", patterns: [/\bfrank'?s\b/] },
+  { key: "campbells", label: "Campbell's", patterns: [/\bcampbell'?s?\b/] },
+  { key: "habitant", label: "Habitant", patterns: [/\bhabitant\b/] },
+  { key: "bens original", label: "Ben's Original", patterns: [/\bben'?s original\b/, /\buncle ben'?s\b/] },
+  { key: "minute rice", label: "Minute Rice", patterns: [/\bminute rice\b/] },
+  { key: "fontaine sante", label: "Fontaine Santé", patterns: [/\bfontaine sante\b/] },
+  { key: "old el paso", label: "Old El Paso", patterns: [/\bold el paso\b/] },
+  { key: "bonne maman", label: "Bonne Maman", patterns: [/\bbonne maman\b/] },
+  { key: "smuckers", label: "Smucker's", patterns: [/\bsmucker'?s?\b/] },
+  { key: "skippy", label: "Skippy", patterns: [/\bskippy\b/] },
+  { key: "jif", label: "Jif", patterns: [/\bjif\b/] },
+  { key: "kraft dinner", label: "Kraft Dinner", patterns: [/\bkraft dinner\b/, /\bkd\b/] },
   // Metro / Super C house brand "Selection" — strictly avoid matching "variétés sélectionnées" or "notre sélection"
   {
     key: "selection",
@@ -596,6 +695,108 @@ export function classifyProductIdentity(input: ProductMatchInput): ProductIdenti
       family = "tomatoes_fresh";
     } else if (/\bavocats?\b/.test(title) && !/\b(huile|guacamole|mayo|sauce|chips)\b/.test(full)) {
       family = "avocados_fresh";
+    }
+  }
+
+  // --- 8. V4 EXPANDED BEVERAGES, SNACKS, MEATS & PANTRY FAMILIES ---
+  if (family === "other") {
+    if (
+      /\b(red\s*bull|monster|guru|celsius|rockstar|alani\s*nu|reign|boisson\s+energisante|energy\s+drink)\b/.test(
+        full
+      )
+    ) {
+      family = "energy_drink";
+    } else if (
+      /\b(gatorade|powerade|biosteel|boisson\s+sportive|electrolyte)\b/.test(full)
+    ) {
+      family = "sports_drink";
+    } else if (
+      /\b(bubly|perrier|montellier|san\s*pellegrino|s\.?\s*pellegrino|eau\s+petillante|eau\s+gazeifiee|sparkling\s+water)\b/.test(
+        full
+      )
+    ) {
+      family = "sparkling_water";
+    } else if (
+      /\b(coca[\s-]*cola|coke|pepsi|7[\s-]*up|sprite|canada\s*dry|dr\.?\s*pepper|crush|schweppes|boisson\s+gazeuse|liqueur\s+douce|soda)\b/.test(
+        full
+      )
+    ) {
+      family = "soft_drink";
+    } else if (
+      /\b(eska|labrador|naya|eau\s+de\s+source|spring\s+water)\b/.test(full) &&
+      !/\b(petillante|gazeifiee|sparkling)\b/.test(full)
+    ) {
+      family = "bottled_water";
+    } else if (
+      /\b(croustilles?|chips|doritos|tostitos|ruffles|lay'?s|miss vickie|pringles|yum\s*yum|cheetos|smartfood|popcorn|mais\s+souffle|bretzels?)\b/.test(
+        full
+      )
+    ) {
+      family = "chips_snacks";
+    } else if (
+      /\b(chocolat|lindt|ferrero|cadbury|reese|kit\s*kat|hershey|bonbons?|confiserie|tablette\s+de\s+chocolat)\b/.test(
+        full
+      ) &&
+      !/\b(lait|yogourt|creme\s+glacee|biscuit|gateau|cereale|nutella|tartinade)\b/.test(title)
+    ) {
+      family = "chocolate_candy";
+    } else if (
+      /\b(biscuits?|cookies|oreo|leclerc|celebration|christie|dare)\b/.test(full) &&
+      !/\b(chien|chat|dog|cat)\b/.test(full)
+    ) {
+      family = "cookies_biscuits";
+    } else if (
+      /\b(cereales?|cheerios|vector|kellogg'?s|quaker|gruau|avoine|granola|barres?\s+tendres?|nature\s*valley|val\s*nature)\b/.test(
+        full
+      )
+    ) {
+      family = "cereal_breakfast";
+    } else if (
+      /\b(nutella|confiture|tartinade|miel|sirop\s+d'?erable|bonne\s+maman|smucker)\b/.test(full)
+    ) {
+      family = "jam_spreads";
+    } else if (
+      /\b(crevettes?|shrimp|homard|crabe|petoncles?|moules?|calmar|tilapia|morue|aiglefin|truite)\b/.test(
+        full
+      )
+    ) {
+      family = "seafood_shrimp";
+    } else if (
+      /\b(porc|cotelettes?\s+de\s+porc|filet\s+de\s+porc|epaule\s+de\s+porc|roti\s+de\s+porc|cotes?\s+levees?)\b/.test(
+        full
+      ) &&
+      !/\b(haricots?|feves?\s+au\s+lard|soupe)\b/.test(full)
+    ) {
+      family = "pork_fresh";
+    } else if (
+      /\b(jambon|salami|pepperoni|mortadelle|bologne|saucisson|charcuterie|viande\s+froide|dinde\s+tranchee|viande\s+fumee|smoked\s+meat)\b/.test(
+        full
+      ) &&
+      !/\b(pizza|sandwich|soupe)\b/.test(title)
+    ) {
+      family = "deli_meats";
+    } else if (
+      /\b(mayonnaise|ketchup|moutarde|vinaigrette|sauce\s+bbq|sauce\s+piquante|sriracha|salsa|relish|cornichons?|hellmann|heinz|french'?s|maille)\b/.test(
+        full
+      )
+    ) {
+      family = "condiments_sauces";
+    } else if (
+      /\b(soupe|bouillon|haricots?\s+en\s+conserve|pois\s+chiches?|lentilles?|thon\s+en\s+conserve|campbell|habitant)\b/.test(
+        full
+      )
+    ) {
+      family = "canned_soup_beans";
+    } else if (
+      /\b(riz|basmati|jasmin|quinoa|couscous|ben'?s\s+original|minute\s+rice)\b/.test(title)
+    ) {
+      family = "rice_grains";
+    } else if (
+      /\b(repas\s+surgele|lasagne\s+surgelee|pate\s+chinois|tourtiere|dumplings?|gyoza|samosas?|frites?\s+surgelees?|mccain|cavendish)\b/.test(
+        full
+      )
+    ) {
+      family = "frozen_meals";
     }
   }
 

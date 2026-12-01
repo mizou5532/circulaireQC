@@ -22,6 +22,7 @@ import {
   MapPin,
   Monitor,
   Moon,
+  Mouse,
   Palette,
   QrCode,
   RefreshCw,
@@ -55,6 +56,12 @@ import {
   type UiModeId,
   type UserAppearanceSettings,
 } from "@/lib/appearance";
+import {
+  DEFAULT_FLYER_DEVICE_NAV_PREFS,
+  type FlyerDeviceNavPrefs,
+  type FlyerInputMode,
+  type FlyerZoomSensitivity,
+} from "@/lib/flyer-gestures";
 import { formatCAD } from "@/lib/pricing";
 import type {
   AiAccessConfig,
@@ -70,6 +77,8 @@ interface SettingsModalProps {
   initialSection?: SettingsSectionId;
   profile: UserProfileState;
   appearance: UserAppearanceSettings;
+  deviceNavPrefs?: FlyerDeviceNavPrefs;
+  onChangeDeviceNavPrefs?: (prefs: FlyerDeviceNavPrefs) => void;
   dbStats: {
     totalSnapshots: number;
     distinctMerchants: number;
@@ -191,6 +200,8 @@ export function SettingsModal({
   initialSection = "theme",
   profile,
   appearance,
+  deviceNavPrefs = DEFAULT_FLYER_DEVICE_NAV_PREFS,
+  onChangeDeviceNavPrefs,
   dbStats,
   onClose,
   onUpdateAppearance,
@@ -937,11 +948,12 @@ export function SettingsModal({
                     <div className="text-xs font-extrabold text-[#181C1A]">
                       Onglet ouvert au démarrage (ordinateur)
                     </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
+                    <div className="grid grid-cols-2 sm:grid-cols-6 gap-1.5">
                       {(
                         [
                           { id: "circulaires", label: "Circulaires" },
-                          { id: "promos", label: "Grandes Promos" },
+                          { id: "promos", label: "Aubaines" },
+                          { id: "favoris", label: "Favoris" },
                           { id: "comparer", label: "Comparer" },
                           { id: "planificateur", label: "Planificateur" },
                           { id: "liste", label: "Mes Listes" },
@@ -1089,6 +1101,130 @@ export function SettingsModal({
                     </div>
                   </div>
                 </div>
+
+                {/* V4 Multi-Accessory GPU Zoom & Navigation (Stored locally per device!) */}
+                {onChangeDeviceNavPrefs && (
+                  <div className="qc-card p-4 space-y-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 font-extrabold text-sm text-[#181C1A]">
+                        <Mouse className="h-4 w-4 text-[#114B3C]" />
+                        Navigation &amp; Zoom du circulaire
+                      </div>
+                      <span className="rounded-full bg-[#E6F2EE] border border-[#B6DDD0] px-2 py-0.5 text-[10px] font-extrabold text-[#114B3C]">
+                        Mémorisé pour cet appareil
+                      </span>
+                    </div>
+                    <p className="text-xs text-[#535C57] leading-relaxed">
+                      En mode <strong>Auto</strong>, ta <strong>souris PC</strong> zoome directement à la
+                      molette sous le curseur (Mode B), tandis que ton <strong>trackpad MacBook</strong> et
+                      ton <strong>téléphone</strong> utilisent le pincement + glissement fluide (Mode A, avec
+                      zoom 1 main sur mobile : double-tap + glisser). Ce réglage reste propre à cet appareil
+                      et n&apos;écrase jamais tes autres appareils synchronisés.
+                    </p>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {(
+                        [
+                          {
+                            id: "auto",
+                            title: "✨ Auto (Recommandé)",
+                            desc: "Souris = Mode B (molette zoome) · Trackpad & Tactile = Mode A",
+                          },
+                          {
+                            id: "mouse",
+                            title: "🖱️ Souris (Mode B)",
+                            desc: "Molette zoome sous le curseur · Clic-glisser déplace",
+                          },
+                          {
+                            id: "trackpad",
+                            title: "💻 Trackpad (Mode A)",
+                            desc: "2 doigts = glisser X/Y · Pincer = zoom fluide",
+                          },
+                          {
+                            id: "touch",
+                            title: "📱 Tactile (Mode A)",
+                            desc: "Pincer + glisser + zoom 1 main (double-tap + glisser)",
+                          },
+                        ] as Array<{ id: FlyerInputMode; title: string; desc: string }>
+                      ).map((opt) => {
+                        const active = deviceNavPrefs.inputMode === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() =>
+                              onChangeDeviceNavPrefs({ ...deviceNavPrefs, inputMode: opt.id })
+                            }
+                            className={`rounded-xl border p-2.5 text-left transition cursor-pointer ${
+                              active
+                                ? "border-[#114B3C] bg-[#F3FAF7] ring-1 ring-[#114B3C]/20"
+                                : "border-[#E5DFD3] bg-white hover:bg-[#FAF8F4]"
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="text-xs font-extrabold text-[#181C1A]">
+                                {opt.title}
+                              </span>
+                              {active && <Check className="h-3.5 w-3.5 text-[#114B3C] shrink-0" />}
+                            </div>
+                            <p className="text-[11px] text-[#535C57] mt-0.5 leading-snug">
+                              {opt.desc}
+                            </p>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 border-t border-[#EFEAE0]">
+                      <div className="space-y-1.5">
+                        <div className="text-[11px] font-bold text-[#535C57]">
+                          Sensibilité du zoom
+                        </div>
+                        <div className="grid grid-cols-3 gap-1.5">
+                          {(
+                            [
+                              { id: "slow", label: "Douce" },
+                              { id: "normal", label: "Normale" },
+                              { id: "fast", label: "Rapide" },
+                            ] as Array<{ id: FlyerZoomSensitivity; label: string }>
+                          ).map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() =>
+                                onChangeDeviceNavPrefs({
+                                  ...deviceNavPrefs,
+                                  sensitivity: opt.id,
+                                })
+                              }
+                              className={`rounded-xl border py-1.5 text-xs font-bold transition cursor-pointer ${
+                                deviceNavPrefs.sensitivity === opt.id
+                                  ? "border-[#114B3C] bg-[#E6F2EE] text-[#114B3C]"
+                                  : "border-[#E5DFD3] bg-[#FAF8F4] text-[#535C57]"
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center">
+                        <ToggleRow
+                          title="Inertie fluide au glissement"
+                          description="Poursuit doucement l'élan après un glissement rapide (60/120 fps)."
+                          checked={deviceNavPrefs.inertia}
+                          onToggle={() =>
+                            onChangeDeviceNavPrefs({
+                              ...deviceNavPrefs,
+                              inertia: !deviceNavPrefs.inertia,
+                            })
+                          }
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
 
                 {/* Flyer Viewer Defaults */}
                 <div className="qc-card p-4 space-y-3">

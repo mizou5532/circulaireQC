@@ -1,8 +1,9 @@
+import { matchesOfferTimingFilter, resolveOfferTiming } from "./offer-timing";
 import { sortPlannerOffers } from "./planner-engine";
 import { normalizeSearchText } from "./pricing";
 import { detectQueryIntentLoose, matchesQueryIntent, passesFoodGuard } from "./query-relevance";
 import { isStrictlyRelevantToQuery as matchesQueryTokens } from "./search-taxonomy";
-import type { FlyerItem } from "./types";
+import type { FlyerItem, OfferTimingFilter } from "./types";
 
 /**
  * V3.5 (P1-12) — Alertes de prix pertinentes.
@@ -48,11 +49,24 @@ export function parseAlertInput(raw: string, explicitTarget?: string | null): Pa
   };
 }
 
-export function selectAlertMatches(items: FlyerItem[], query: string, limit = 3): FlyerItem[] {
+export function selectAlertMatches(
+  items: FlyerItem[],
+  query: string,
+  limit = 3,
+  options?: { timingFilter?: OfferTimingFilter; now?: Date | string | number; includeExpired?: boolean }
+): FlyerItem[] {
   const hasIntent = Boolean(detectQueryIntentLoose(query));
+  const timingFilter = options?.timingFilter ?? "all";
+  const includeExpired = options?.includeExpired ?? false;
+  const now = options?.now ?? new Date();
+
   const relevant = items.filter((it) => {
     if (it.price === null || it.price <= 0 || it.isRebateOnly) return false;
     if (!passesFoodGuard(it, query)) return false;
+    if (it.validFrom || it.validTo || it.saleStory) {
+      const timing = resolveOfferTiming(it, now);
+      if (!matchesOfferTimingFilter(timing, timingFilter, includeExpired)) return false;
+    }
     if (hasIntent) return matchesQueryIntent(it, query, { loose: true });
     return matchesQueryTokens(it, query);
   });

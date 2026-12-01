@@ -18,12 +18,15 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
+  Star,
   Store,
   Trash2,
   X,
 } from "lucide-react";
 import { getClientCache, setClientCache } from "@/lib/client-cache";
+import { matchesOfferTimingFilter, resolveOfferTiming } from "@/lib/offer-timing";
 import { detectFlyerTraps, formatCAD } from "@/lib/pricing";
+import { analyzeProductAnatomy } from "@/lib/product-anatomy";
 import {
   buildRefinementSteps,
   classifyItemAttributes,
@@ -55,6 +58,7 @@ import type {
   FlyerItem,
   FlyerSummary,
   LoyaltyProgram,
+  OfferTimingFilter,
 } from "@/lib/types";
 
 interface CompareViewProps {
@@ -69,11 +73,14 @@ interface CompareViewProps {
   onSaveCustomStoreFilter?: (filter: CustomStoreFilter) => void;
   onDeleteCustomStoreFilter?: (id: string) => void;
   isInList: (flyerItemId: number) => boolean;
+  isWatched?: (name: string) => boolean;
   onSelectItem: (item: FlyerItem) => void;
   onAddToList: (item: FlyerItem, options?: { isPriceMatch?: boolean }) => void;
+  onToggleWatch?: (item: FlyerItem, targetPrice: number | null) => void;
 }
 
 const QUICK_CHIPS: Array<{ query: string; emoji: string }> = [
+  { query: "Red Bull", emoji: "🐂" },
   { query: "Poitrine de poulet", emoji: "🍗" },
   { query: "Poulet halal", emoji: "🌙" },
   { query: "Bœuf halal", emoji: "🥩" },
@@ -153,8 +160,10 @@ export function CompareView({
   onSaveCustomStoreFilter,
   onDeleteCustomStoreFilter,
   isInList,
+  isWatched,
   onSelectItem,
   onAddToList,
+  onToggleWatch,
 }: CompareViewProps) {
   const [input, setInput] = useState(initialQuery || "Poitrine de poulet");
   const [activeQuery, setActiveQuery] = useState(initialQuery || "Poitrine de poulet");
@@ -165,6 +174,9 @@ export function CompareView({
   // Store filter can be: "Tous" | "__FAVORITES__" | "preset:<id>" | "<exact merchant name>"
   const [storeFilter, setStoreFilter] = useState<string>("Tous");
   const [dietaryFilter, setDietaryFilter] = useState<DietaryTag | "all">("all");
+  // V4 : filtre temporel intelligent (masque automatiquement les offres limitées expirées ex. fin de semaine Pharmaprix)
+  const [timingFilter, setTimingFilter] = useState<OfferTimingFilter>("active");
+  const [showExpired, setShowExpired] = useState(false);
   const [strictRelevance, setStrictRelevance] = useState(true);
   const [refinements, setRefinements] = useState<RefinementSelections>({});
   const [layoutMode, setLayoutMode] = useState<"cards" | "rows">("cards");
@@ -286,10 +298,9 @@ export function CompareView({
     [activePreset]
   );
 
-  // Step 1: Strict relevance + dietary + store/favorites/preset pre-filtering
-  const baseFilteredItems = useMemo(() => {
+  // Step 0: Pre-timing filtered list to compute exact temporal counts (En cours / Semaine prochaine / Expirées)
+  const preTimingItems = useMemo(() => {
     return rawItems.filter((i) => {
-      // V3.5 (P0-3) : garde non alimentaire TOUJOURS active (Revlon, guitare, plumeur, suif…)
       if (!passesFoodGuard(i, activeQuery)) return false;
       if (strictRelevance && !isStrictlyRelevantToQuery(i, activeQuery)) return false;
 
@@ -314,6 +325,39 @@ export function CompareView({
     activePresetSet,
     dietaryFilter,
   ]);
+
+  const timingCounts = useMemo(() => {
+    let active = 0;
+    let upcoming = 0;
+    let expired = 0;
+    for (const item of preTimingItems) {
+      const t = resolveOfferTiming({
+        validFrom: item.validFrom,
+        validTo: item.validTo,
+        saleStory: item.saleStory,
+        description: item.description,
+        name: item.name,
+      });
+      if (t.isExpired) expired += 1;
+      else if (t.isUpcoming) upcoming += 1;
+      else active += 1;
+    }
+    return { active, upcoming, expired, totalNonExpired: active + upcoming };
+  }, [preTimingItems]);
+
+  // Step 1: Apply temporal filter (auto-excludes expired limited-day specials unless showExpired is ON)
+  const baseFilteredItems = useMemo(() => {
+    return preTimingItems.filter((i) => {
+      const t = resolveOfferTiming({
+        validFrom: i.validFrom,
+        validTo: i.validTo,
+        saleStory: i.saleStory,
+        description: i.description,
+        name: i.name,
+      });
+      return matchesOfferTimingFilter(t, timingFilter, showExpired);
+    });
+  }, [preTimingItems, timingFilter, showExpired]);
 
   const excludedByRelevance = useMemo(() => {
     if (!strictRelevance) return 0;
@@ -790,6 +834,82 @@ export function CompareView({
           )}
         </div>
 
+        {/* V4 Temporal Filter Bar: En cours | Semaine prochaine | Tous (+ hidden expired counter) */}
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#EFEAE0] bg-[#FAF8F4] px-3 py-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-bold text-[#7F8782] mr-0.5">Validité :</span>
+            {(
+              [
+                {
+                  id: "active",
+                  label: "🟢 En cours",
+                  count: timingCounts.active,
+                  activeClass: "bg-[#114B3C] text-white border-[#114B3C]",
+                },
+                {
+                  id: "upcoming",
+                  label: "🟣 Sem. prochaine",
+                  count: timingCounts.upcoming,
+                  activeClass: "bg-[#6D28D9] text-white border-[#6D28D9]",
+                },
+                {
+                  id: "all",
+                  label: "📋 Tous",
+                  count: timingCounts.totalNonExpired,
+                  activeClass: "bg-[#181C1A] text-white border-[#181C1A]",
+                },
+              ] as Array<{
+                id: OfferTimingFilter;
+                label: string;
+                count: number;
+                activeClass: string;
+              }>
+            ).map((pill) => {
+              const active = timingFilter === pill.id;
+              return (
+                <button
+                  key={pill.id}
+                  type="button"
+                  onClick={() => setTimingFilter(pill.id)}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-bold transition cursor-pointer ${
+                    active
+                      ? pill.activeClass
+                      : "border-[#E5DFD3] bg-white text-[#535C57] hover:border-[#114B3C]"
+                  }`}
+                >
+                  <span>{pill.label}</span>
+                  {rawItems.length > 0 && (
+                    <span
+                      className={`rounded-full px-1.5 font-mono text-[10px] ${
+                        active ? "bg-white/20 text-white" : "bg-[#F4F1EA] text-[#535C57]"
+                      }`}
+                    >
+                      {pill.count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          {timingCounts.expired > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowExpired((v) => !v)}
+              className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
+                showExpired
+                  ? "border-[#D94E28] bg-[#FCECE7] text-[#B83B19]"
+                  : "border-[#E5DFD3] bg-white text-[#7F8782] hover:text-[#181C1A]"
+              }`}
+              title="Offres terminées (ex. spéciaux fin de semaine dépassés) masquées automatiquement"
+            >
+              {showExpired
+                ? `Masquer ${timingCounts.expired} expirée${timingCounts.expired > 1 ? "s" : ""}`
+                : `⛔ ${timingCounts.expired} expirée${timingCounts.expired > 1 ? "s" : ""} masquée${timingCounts.expired > 1 ? "s" : ""}`}
+            </button>
+          )}
+        </div>
+
         {/* Dietary filter bar + Strict Relevance Toggle */}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -1067,17 +1187,19 @@ export function CompareView({
           </p>
           {(activeRefinementEntries.length > 0 ||
             dietaryFilter !== "all" ||
-            storeFilter !== "Tous") && (
+            storeFilter !== "Tous" ||
+            timingFilter !== "all") && (
             <button
               type="button"
               onClick={() => {
                 setRefinements({});
                 setDietaryFilter("all");
                 setStoreFilter("Tous");
+                setTimingFilter("all");
               }}
               className="rounded-xl bg-[#114B3C] px-4 py-2 text-xs font-bold text-white hover:bg-[#0C392D] cursor-pointer"
             >
-              Afficher toutes les bannières
+              Afficher toutes les offres
             </button>
           )}
         </div>
@@ -1086,6 +1208,7 @@ export function CompareView({
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {sortedItems.map((it, idx) => {
             const added = isInList(it.id);
+            const watched = isWatched?.(it.name) ?? false;
             const isBest = idx === 0 && it.price !== null;
             // V3.5 (P1-10) : jamais d'Imbattable sans prix ni chez le magasin Imbattable lui-même
             const canPriceMatch = isPriceMatchEligible(it, priceMatchStore);
@@ -1094,6 +1217,19 @@ export function CompareView({
               it.loyaltyInfo && loyaltyCards.includes(it.loyaltyInfo.program);
             const cls = classifyItemAttributes(it);
             const traps = it.trapWarnings ?? detectFlyerTraps(it);
+            const timing = resolveOfferTiming({
+              validFrom: it.validFrom,
+              validTo: it.validTo,
+              saleStory: it.saleStory,
+              description: it.description,
+              name: it.name,
+            });
+            const anatomy = analyzeProductAnatomy(it);
+            const showTiming =
+              timing.isExpired ||
+              timing.isLimitedDays ||
+              timing.status === "ending_soon" ||
+              timing.isUpcoming;
 
             return (
               <Fragment key={`${it.flyerId}-${it.id}`}>
@@ -1102,7 +1238,11 @@ export function CompareView({
                 key={`${it.flyerId}-${it.id}`}
                 onClick={() => onSelectItem(it)}
                 className={`qc-card qc-card-interactive group flex flex-col overflow-hidden cursor-pointer bg-white ${
-                  isBest ? "ring-2 ring-[#114B3C]" : ""
+                  timing.isExpired
+                    ? "opacity-75"
+                    : isBest
+                      ? "ring-2 ring-[#114B3C]"
+                      : ""
                 }`}
               >
                 <div className="relative flex h-52 sm:h-56 w-full items-center justify-center bg-white border-b border-[#EFEAE0] p-4">
@@ -1122,7 +1262,7 @@ export function CompareView({
                   )}
 
                   <div className="absolute top-2.5 left-2.5 flex flex-wrap items-center gap-1.5 max-w-[72%]">
-                    {isBest && (
+                    {isBest && !timing.isExpired && (
                       <span className="rounded-full bg-[#114B3C] px-2.5 py-0.5 text-[11px] font-extrabold text-white shadow-sm">
                         🏆 #1 Meilleur
                       </span>
@@ -1164,12 +1304,22 @@ export function CompareView({
                   </div>
                 </div>
 
-                <div className="p-4 flex flex-col flex-1 gap-3">
+                <div className="p-4 flex flex-col flex-1 gap-2.5">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#7F8782]">
                       <span>{getAisleEmoji(it.aisle)}</span>
                       <span>{it.aisle}</span>
                     </span>
+                    {anatomy.brand && (
+                      <span className="rounded-md bg-[#F4F1EA] border border-[#E5DFD3] px-1.5 py-0.5 text-[10px] font-extrabold text-[#181C1A]">
+                        {anatomy.brand}
+                      </span>
+                    )}
+                    {anatomy.formatSummary && (
+                      <span className="rounded-md bg-[#FAF8F4] border border-[#E5DFD3] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#535C57]">
+                        {anatomy.formatSummary}
+                      </span>
+                    )}
                     {cls.shortTag && (
                       <span
                         className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-bold ${tagToneClass(
@@ -1178,6 +1328,20 @@ export function CompareView({
                       >
                         <span>{cls.shortTag.emoji}</span>
                         <span>{cls.shortTag.label}</span>
+                      </span>
+                    )}
+                    {showTiming && (
+                      <span
+                        title={timing.detailLabel}
+                        className={`inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10px] font-extrabold ${
+                          timing.isExpired
+                            ? "bg-[#FCECE7] border-[#F2C3B5] text-[#B83B19]"
+                            : timing.isUpcoming
+                              ? "bg-[#F3EEFF] border-[#D7C4FF] text-[#6D28D9]"
+                              : "bg-[#FDF4E3] border-[#ECD5A6] text-[#9A5B04]"
+                        }`}
+                      >
+                        {timing.shortBadge}
                       </span>
                     )}
                   </div>
@@ -1207,6 +1371,11 @@ export function CompareView({
 
                   <div className="mt-auto flex flex-wrap items-end justify-between gap-2 pt-1">
                     <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                      {it.unitInfo?.perContainerBadge && (
+                        <span className="inline-flex items-center rounded-md bg-[#FDF4E3] border border-[#ECD5A6] px-2 py-0.5 font-mono text-[11px] font-extrabold text-[#8F5D0B]">
+                          {it.unitInfo.perContainerBadge}
+                        </span>
+                      )}
                       {it.unitInfo?.displayBadge && (
                         <span className="inline-flex items-center gap-1 rounded-md bg-[#E6F2EE] px-2 py-0.5 font-mono text-[11px] font-bold text-[#114B3C]">
                           <Scale className="h-3 w-3 shrink-0" />
@@ -1283,6 +1452,25 @@ export function CompareView({
                       </button>
                     )}
 
+                    {onToggleWatch && (
+                      <button
+                        aria-label={watched ? `Retirer ${it.name} des favoris` : `Suivre ${it.name} dans mes favoris`}
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onToggleWatch(it, it.price);
+                        }}
+                        className={`inline-flex items-center justify-center rounded-xl border p-2 transition cursor-pointer ${
+                          watched
+                            ? "border-[#B87A14] bg-[#FDF4E3] text-[#B87A14]"
+                            : "border-[#E5DFD3] bg-[#FAF8F4] text-[#7F8782] hover:border-[#B87A14] hover:text-[#B87A14]"
+                        }`}
+                        title={watched ? "Suivi dans Mes Favoris" : "Suivre dans Mes Favoris"}
+                      >
+                        <Star className={`h-4 w-4 ${watched ? "fill-current" : ""}`} />
+                      </button>
+                    )}
+
                     <button
                       aria-label="Voir historique & statistiques"
                       type="button"
@@ -1307,12 +1495,26 @@ export function CompareView({
         <div className="space-y-2.5">
           {sortedItems.map((it, idx) => {
             const added = isInList(it.id);
+            const watched = isWatched?.(it.name) ?? false;
             const isBest = idx === 0 && it.price !== null;
             // V3.5 (P1-10) : jamais d'Imbattable sans prix ni chez le magasin Imbattable lui-même
             const canPriceMatch = isPriceMatchEligible(it, priceMatchStore);
             const unpriced = isUnpricedItem(it);
             const cls = classifyItemAttributes(it);
             const traps = it.trapWarnings ?? detectFlyerTraps(it);
+            const timing = resolveOfferTiming({
+              validFrom: it.validFrom,
+              validTo: it.validTo,
+              saleStory: it.saleStory,
+              description: it.description,
+              name: it.name,
+            });
+            const anatomy = analyzeProductAnatomy(it);
+            const showTiming =
+              timing.isExpired ||
+              timing.isLimitedDays ||
+              timing.status === "ending_soon" ||
+              timing.isUpcoming;
 
             return (
               <Fragment key={`${it.flyerId}-${it.id}`}>
@@ -1321,7 +1523,11 @@ export function CompareView({
                 key={`${it.flyerId}-${it.id}`}
                 onClick={() => onSelectItem(it)}
                 className={`qc-card qc-card-interactive p-3.5 flex flex-col sm:flex-row sm:items-center gap-4 cursor-pointer bg-white ${
-                  isBest ? "ring-1 ring-[#114B3C]/40" : ""
+                  timing.isExpired
+                    ? "opacity-75"
+                    : isBest
+                      ? "ring-1 ring-[#114B3C]/40"
+                      : ""
                 }`}
               >
                 <div className="flex items-center gap-4 flex-1 min-w-0">
@@ -1337,7 +1543,7 @@ export function CompareView({
                     ) : (
                       <Store className="h-6 w-6 text-[#7F8782]" />
                     )}
-                    {isBest && (
+                    {isBest && !timing.isExpired && (
                       <span className="absolute -top-2 -left-2 rounded-full bg-[#114B3C] px-2 py-0.5 text-[10px] font-extrabold text-white">
                         🏆 #1
                       </span>
@@ -1360,6 +1566,30 @@ export function CompareView({
                       <span className="text-[11px] text-[#7F8782]">
                         {getAisleEmoji(it.aisle)} {it.aisle}
                       </span>
+                      {anatomy.brand && (
+                        <span className="rounded bg-[#F4F1EA] border border-[#E5DFD3] px-1.5 py-0.5 text-[10px] font-extrabold text-[#181C1A]">
+                          {anatomy.brand}
+                        </span>
+                      )}
+                      {anatomy.formatSummary && (
+                        <span className="rounded bg-[#FAF8F4] border border-[#E5DFD3] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#535C57]">
+                          {anatomy.formatSummary}
+                        </span>
+                      )}
+                      {showTiming && (
+                        <span
+                          title={timing.detailLabel}
+                          className={`rounded border px-1.5 py-0.5 text-[10px] font-extrabold ${
+                            timing.isExpired
+                              ? "bg-[#FCECE7] border-[#F2C3B5] text-[#B83B19]"
+                              : timing.isUpcoming
+                                ? "bg-[#F3EEFF] border-[#D7C4FF] text-[#6D28D9]"
+                                : "bg-[#FDF4E3] border-[#ECD5A6] text-[#9A5B04]"
+                          }`}
+                        >
+                          {timing.shortBadge}
+                        </span>
+                      )}
                       {cls.shortTag && (
                         <span
                           className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-bold ${tagToneClass(
@@ -1389,13 +1619,20 @@ export function CompareView({
                       {it.name}
                     </h3>
 
-                    {it.unitInfo?.displayBadge && (
-                      <div className="mt-1 inline-flex items-center gap-1 rounded-md bg-[#E6F2EE] px-2 py-0.5 font-mono text-[11px] font-bold text-[#114B3C]">
-                        <Scale className="h-3 w-3" />
-                        {it.unitInfo.displayBadge}
-                        {it.unitInfo.secondaryBadge ? ` · ${it.unitInfo.secondaryBadge}` : ""}
-                      </div>
-                    )}
+                    <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                      {it.unitInfo?.perContainerBadge && (
+                        <span className="inline-flex items-center rounded-md bg-[#FDF4E3] border border-[#ECD5A6] px-2 py-0.5 font-mono text-[11px] font-extrabold text-[#8F5D0B]">
+                          {it.unitInfo.perContainerBadge}
+                        </span>
+                      )}
+                      {it.unitInfo?.displayBadge && (
+                        <span className="inline-flex items-center gap-1 rounded-md bg-[#E6F2EE] px-2 py-0.5 font-mono text-[11px] font-bold text-[#114B3C]">
+                          <Scale className="h-3 w-3" />
+                          {it.unitInfo.displayBadge}
+                          {it.unitInfo.secondaryBadge ? ` · ${it.unitInfo.secondaryBadge}` : ""}
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </div>
 
@@ -1409,6 +1646,24 @@ export function CompareView({
                     </div>
                   )}
                   <div className="flex items-center gap-1.5">
+                    {onToggleWatch && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onToggleWatch(it, it.price);
+                        }}
+                        aria-label={watched ? `Retirer ${it.name} des favoris` : `Suivre ${it.name} dans mes favoris`}
+                        className={`rounded-lg border p-1.5 transition cursor-pointer ${
+                          watched
+                            ? "border-[#B87A14] bg-[#FDF4E3] text-[#B87A14]"
+                            : "border-[#E5DFD3] bg-[#FAF8F4] text-[#7F8782] hover:border-[#B87A14] hover:text-[#B87A14]"
+                        }`}
+                        title={watched ? "Suivi dans Mes Favoris" : "Suivre dans Mes Favoris"}
+                      >
+                        <Star className={`h-3.5 w-3.5 ${watched ? "fill-current" : ""}`} />
+                      </button>
+                    )}
                     {canPriceMatch && (
                       <button
                         type="button"

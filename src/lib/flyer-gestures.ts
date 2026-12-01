@@ -13,14 +13,117 @@ export interface WheelGestureInput {
 
 export type WheelGestureKind = "pinch_zoom" | "pan";
 
+export type FlyerInputMode = "auto" | "mouse" | "trackpad" | "touch";
+export type FlyerZoomSensitivity = "slow" | "normal" | "fast";
+
+export interface FlyerDeviceNavPrefs {
+  inputMode: FlyerInputMode;
+  sensitivity: FlyerZoomSensitivity;
+  inertia: boolean;
+}
+
+export const FLYER_DEVICE_NAV_STORAGE_KEY = "circulaireqc_flyer_device_nav_v1";
+
+export const DEFAULT_FLYER_DEVICE_NAV_PREFS: FlyerDeviceNavPrefs = {
+  inputMode: "auto",
+  sensitivity: "normal",
+  inertia: true,
+};
+
+export function loadDeviceFlyerNavPrefs(): FlyerDeviceNavPrefs {
+  if (typeof window === "undefined") return { ...DEFAULT_FLYER_DEVICE_NAV_PREFS };
+  try {
+    const raw = window.localStorage.getItem(FLYER_DEVICE_NAV_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_FLYER_DEVICE_NAV_PREFS };
+    const parsed = JSON.parse(raw) as Partial<FlyerDeviceNavPrefs>;
+    const inputMode: FlyerInputMode =
+      parsed.inputMode === "auto" ||
+      parsed.inputMode === "mouse" ||
+      parsed.inputMode === "trackpad" ||
+      parsed.inputMode === "touch"
+        ? parsed.inputMode
+        : "auto";
+    const sensitivity: FlyerZoomSensitivity =
+      parsed.sensitivity === "slow" ||
+      parsed.sensitivity === "normal" ||
+      parsed.sensitivity === "fast"
+        ? parsed.sensitivity
+        : "normal";
+    return {
+      inputMode,
+      sensitivity,
+      inertia: typeof parsed.inertia === "boolean" ? parsed.inertia : true,
+    };
+  } catch {
+    return { ...DEFAULT_FLYER_DEVICE_NAV_PREFS };
+  }
+}
+
+export function saveDeviceFlyerNavPrefs(prefs: FlyerDeviceNavPrefs): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(FLYER_DEVICE_NAV_STORAGE_KEY, JSON.stringify(prefs));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export type WheelDetectedDevice = "pinch" | "mouse_wheel" | "trackpad_scroll";
+
 /**
- * Classifies a browser WheelEvent on the flyer canvas:
+ * Classifies a browser WheelEvent on the flyer canvas (V3.4 compat):
  * - Trackpad 2-finger pinch (Chrome/Firefox/Edge/Safari) sets `ctrlKey: true`.
  * - Explicit `Ctrl + wheel` / `Cmd + wheel` also sets `ctrlKey` or `metaKey`.
- * - Regular 2-finger trackpad scroll or mouse wheel MUST pan (or scroll page), NEVER zoom!
+ * - Regular 2-finger trackpad scroll or mouse wheel returns `"pan"`.
  */
 export function classifyWheelGesture(e: WheelGestureInput): WheelGestureKind {
   return e.ctrlKey || e.metaKey ? "pinch_zoom" : "pan";
+}
+
+/**
+ * V4 Multi-Accessory Heuristic: distinguishes physical notched mouse wheel ticks
+ * (Mode B: direct smooth zoom) from continuous MacBook/laptop 2-finger trackpad
+ * gestures (Mode A: smooth 2-finger pan, pinch-only zoom).
+ */
+export function detectWheelInputDevice(e: WheelGestureInput): WheelDetectedDevice {
+  if (e.ctrlKey || e.metaKey) return "pinch";
+  const absY = Math.abs(e.deltaY);
+  const absX = Math.abs(e.deltaX);
+  // Line-mode ticks (Firefox / Windows mouse wheel)
+  if ((e.deltaMode ?? 0) === 1 && absX === 0 && absY > 0) {
+    return "mouse_wheel";
+  }
+  // Classic notched mouse wheel in Chrome/Edge/Safari: exact integer jump >= 80px with zero horizontal delta
+  if (absX === 0 && absY >= 80 && Number.isInteger(e.deltaY)) {
+    return "mouse_wheel";
+  }
+  return "trackpad_scroll";
+}
+
+/**
+ * Resolves whether a wheel event should ZOOM or PAN according to the user's device profile:
+ * - `"auto"` (Combo): PC Mouse Wheel -> Zoom (Mode B) | MacBook Trackpad -> Pan + Pinch Zoom (Mode A)
+ * - `"mouse"` (Mode B): Direct wheel -> Zoom
+ * - `"trackpad"` / `"touch"` (Mode A): 2-finger scroll -> Pan, Pinch/Ctrl+wheel -> Zoom
+ */
+export function resolveWheelAction(
+  e: WheelGestureInput,
+  mode: FlyerInputMode = "auto"
+): { action: "zoom" | "pan"; detectedDevice: WheelDetectedDevice } {
+  const detectedDevice = detectWheelInputDevice(e);
+  if (detectedDevice === "pinch") {
+    return { action: "zoom", detectedDevice };
+  }
+  if (mode === "mouse") {
+    return { action: "zoom", detectedDevice: "mouse_wheel" };
+  }
+  if (mode === "trackpad" || mode === "touch") {
+    return { action: "pan", detectedDevice: "trackpad_scroll" };
+  }
+  return {
+    action: detectedDevice === "mouse_wheel" ? "zoom" : "pan",
+    detectedDevice,
+  };
 }
 
 /**
@@ -35,9 +138,7 @@ export function normalizeWheelDelta(delta: number, deltaMode = 0): number {
 }
 
 /**
- * Computes multiplicative zoom factor for pinch / Ctrl+wheel gestures.
- * Distinguishes fine-grained trackpad pinch events (|deltaY| < 40) from
- * notched mouse Ctrl+wheel ticks so both feel smooth and natural.
+ * Computes multiplicative zoom factor for pinch / Ctrl+wheel gestures (V3.4 compat).
  */
 export function computeWheelZoomFactor(deltaY: number, deltaMode = 0): number {
   const normalized = normalizeWheelDelta(deltaY, deltaMode);
@@ -47,12 +148,49 @@ export function computeWheelZoomFactor(deltaY: number, deltaMode = 0): number {
 }
 
 /**
+ * V4 Smooth GPU Zoom Factor (Figma / tldraw / Google Maps clamping pattern):
+ * Clamps discrete mouse-wheel spikes cleanly while keeping micro trackpad pinch steps ultra-fluid.
+ */
+export function computeSmoothWheelZoomFactor(params: {
+  deltaY: number;
+  deltaMode?: number;
+  isPinch: boolean;
+  sensitivity?: FlyerZoomSensitivity;
+}): number {
+  const normalized = normalizeWheelDelta(params.deltaY, params.deltaMode ?? 0);
+  const sensMult =
+    params.sensitivity === "slow" ? 0.7 : params.sensitivity === "fast" ? 1.38 : 1.0;
+
+  if (params.isPinch) {
+    // Trackpad pinch sends small frequent deltas (0.5 - 8); Ctrl+mouse wheel sends 100-120
+    const clamped = Math.max(-18, Math.min(18, -normalized * (Math.abs(normalized) >= 50 ? 0.14 : 0.9)));
+    return Math.exp(clamped * 0.0115 * sensMult);
+  }
+  // Direct mouse wheel zoom (Mode B): smooth ~16% per standard mouse click
+  const clamped = Math.max(-22, Math.min(22, -normalized * 0.14));
+  return Math.exp(clamped * 0.011 * sensMult);
+}
+
+/**
+ * V4 Mobile One-Handed Zoom (Google Maps / Apple Maps pattern):
+ * Double-tap, keep finger down on second tap, and drag vertically (down = zoom in, up = zoom out).
+ */
+export function computeOneHandedDragZoom(params: {
+  startZoom: number;
+  deltaY: number;
+  minZoom: number;
+  maxZoom: number;
+  sensitivity?: FlyerZoomSensitivity;
+}): number {
+  const sensMult =
+    params.sensitivity === "slow" ? 0.72 : params.sensitivity === "fast" ? 1.35 : 1.0;
+  const raw = params.startZoom * Math.exp(params.deltaY * 0.0068 * sensMult);
+  return Math.max(params.minZoom, Math.min(params.maxZoom, raw));
+}
+
+/**
  * Determines whether a non-pinch wheel event should pan the circular canvas
  * instead of letting the outer page scroll naturally.
- * - Always captures in fullscreen, when zoomed in (> 102%), when already panned,
- *   or whenever there is horizontal trackpad movement.
- * - At 100% zoom centered in non-fullscreen mode, pure vertical scroll passes through
- *   so users can scroll the webpage smoothly without ever zooming or getting trapped.
  */
 export function shouldCaptureWheelPan(params: {
   isFullscreen: boolean;

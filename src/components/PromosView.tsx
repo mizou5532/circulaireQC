@@ -17,11 +17,14 @@ import {
   ShieldCheck,
   ShoppingBag,
   Sparkles,
+  Star,
   Trophy,
   Utensils,
   X,
 } from "lucide-react";
 import { getClientCache, setClientCache } from "@/lib/client-cache";
+import { matchesOfferTimingFilter, resolveOfferTiming } from "@/lib/offer-timing";
+import { analyzeProductAnatomy } from "@/lib/product-anatomy";
 import type {
   BannerPromoRank,
   PromoDealItem,
@@ -29,7 +32,7 @@ import type {
 } from "@/lib/promos-engine";
 import { getFoodEmoji } from "@/lib/search-taxonomy";
 import { formatCAD } from "@/lib/pricing";
-import type { FavoriteMerchant, FlyerItem } from "@/lib/types";
+import type { FavoriteMerchant, FlyerItem, OfferTimingFilter } from "@/lib/types";
 
 type AspectTab =
   | "surprises"
@@ -44,8 +47,10 @@ interface PromosViewProps {
   defaultHalal: boolean;
   favoriteMerchants: FavoriteMerchant[];
   isInList: (flyerItemId: number) => boolean;
+  isWatched?: (name: string) => boolean;
   onSelectItem: (item: FlyerItem) => void;
   onAddToList: (item: FlyerItem) => void;
+  onToggleWatch?: (item: FlyerItem, targetPrice: number | null) => void;
 }
 
 const ASPECT_TABS: Array<{ id: AspectTab; label: string; emoji: string }> = [
@@ -61,14 +66,18 @@ function PodiumDealCard({
   item,
   rank,
   inList,
+  watched,
   onSelect,
   onAdd,
+  onToggleWatch,
 }: {
   item: PromoDealItem;
   rank: 1 | 2 | 3;
   inList: boolean;
+  watched: boolean;
   onSelect: () => void;
   onAdd: () => void;
+  onToggleWatch?: () => void;
 }) {
   const medalStyle =
     rank === 1
@@ -76,6 +85,15 @@ function PodiumDealCard({
       : rank === 2
         ? "bg-[#114B3C] text-white"
         : "bg-[#D94E28] text-white";
+  const timing = resolveOfferTiming({
+    validFrom: item.validFrom,
+    validTo: item.validTo,
+    saleStory: item.saleStory,
+    description: item.description,
+    name: item.name,
+  });
+  const showTiming =
+    timing.isLimitedDays || timing.status === "ending_soon" || timing.isUpcoming;
 
   return (
     <div
@@ -125,9 +143,23 @@ function PodiumDealCard({
           <h3 className="font-extrabold text-sm text-[#181C1A] line-clamp-2 leading-snug mt-1">
             {item.name}
           </h3>
-          <p className="text-[11px] text-[#114B3C] font-semibold mt-0.5 line-clamp-1">
-            {item.surpriseReason}
-          </p>
+          <div className="mt-0.5 flex flex-wrap items-center gap-1">
+            {showTiming && (
+              <span
+                title={timing.detailLabel}
+                className={`inline-flex items-center rounded px-1.5 py-0.5 text-[9px] font-extrabold border ${
+                  timing.isUpcoming
+                    ? "bg-[#F3EEFF] border-[#D7C4FF] text-[#6D28D9]"
+                    : "bg-[#FDF4E3] border-[#ECD5A6] text-[#9A5B04]"
+                }`}
+              >
+                {timing.shortBadge}
+              </span>
+            )}
+            <p className="text-[11px] text-[#114B3C] font-semibold line-clamp-1">
+              {item.surpriseReason}
+            </p>
+          </div>
         </div>
 
         <div className="flex items-end justify-between gap-2 pt-1">
@@ -142,28 +174,54 @@ function PodiumDealCard({
                 </span>
               )}
             </div>
-            {(item.unitInfo?.displayBadge || item.formatLabel) && (
+            {(item.unitInfo?.perContainerBadge || item.unitInfo?.displayBadge || item.formatLabel) && (
               <div className="text-[10px] font-mono font-semibold text-[#535C57] mt-0.5 truncate">
-                {[item.formatLabel, item.unitInfo?.displayBadge].filter(Boolean).join(" · ")}
+                {[
+                  item.formatLabel,
+                  item.unitInfo?.perContainerBadge,
+                  item.unitInfo?.displayBadge,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
               </div>
             )}
           </div>
 
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onAdd();
-            }}
-            className={`shrink-0 inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-bold transition cursor-pointer ${
-              inList
-                ? "bg-[#E6F2EE] text-[#114B3C] border border-[#B6DDD0]"
-                : "bg-[#114B3C] text-white hover:bg-[#0C392D]"
-            }`}
-          >
-            {inList ? <Check className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
-            {inList ? "Ajouté" : "Liste"}
-          </button>
+          <div className="flex items-center gap-1 shrink-0">
+            {onToggleWatch && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleWatch();
+                }}
+                className={`rounded-xl border p-1.5 transition cursor-pointer ${
+                  watched
+                    ? "border-[#B87A14] bg-[#FDF4E3] text-[#B87A14]"
+                    : "border-[#E5DFD3] bg-[#FAF8F4] text-[#7F8782] hover:border-[#B87A14] hover:text-[#B87A14]"
+                }`}
+                aria-label={watched ? `Retirer ${item.name} des favoris` : `Suivre ${item.name} dans mes favoris`}
+                title={watched ? "Suivi dans Mes Favoris" : "Suivre dans Mes Favoris"}
+              >
+                <Star className={`h-3.5 w-3.5 ${watched ? "fill-current" : ""}`} />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onAdd();
+              }}
+              className={`shrink-0 inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-bold transition cursor-pointer ${
+                inList
+                  ? "bg-[#E6F2EE] text-[#114B3C] border border-[#B6DDD0]"
+                  : "bg-[#114B3C] text-white hover:bg-[#0C392D]"
+              }`}
+            >
+              {inList ? <Check className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
+              {inList ? "Ajouté" : "Liste"}
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -173,15 +231,29 @@ function PodiumDealCard({
 function PromoDealCard({
   item,
   inList,
+  watched,
   onSelect,
   onAdd,
+  onToggleWatch,
 }: {
   item: PromoDealItem;
   inList: boolean;
+  watched: boolean;
   onSelect: () => void;
   onAdd: () => void;
+  onToggleWatch?: () => void;
 }) {
   const topTrap = item.trapWarnings?.[0];
+  const timing = resolveOfferTiming({
+    validFrom: item.validFrom,
+    validTo: item.validTo,
+    saleStory: item.saleStory,
+    description: item.description,
+    name: item.name,
+  });
+  const anatomy = analyzeProductAnatomy(item);
+  const showTiming =
+    timing.isLimitedDays || timing.status === "ending_soon" || timing.isUpcoming;
 
   return (
     <div
@@ -246,8 +318,15 @@ function PromoDealCard({
       {/* Card Body */}
       <div className="p-3.5 flex flex-col gap-2 flex-1">
         <div>
-          <div className="text-[10px] font-bold uppercase tracking-wide text-[#7F8782] truncate">
-            {item.merchant} · {item.aisle}
+          <div className="flex flex-wrap items-center gap-1 text-[10px] font-bold uppercase tracking-wide text-[#7F8782]">
+            <span className="truncate">
+              {item.merchant} · {item.aisle}
+            </span>
+            {anatomy.brand && (
+              <span className="rounded bg-[#F4F1EA] px-1.5 py-0.2 normal-case text-[#181C1A]">
+                {anatomy.brand}
+              </span>
+            )}
           </div>
           <h4 className="font-extrabold text-xs sm:text-sm text-[#181C1A] line-clamp-2 leading-snug mt-0.5">
             {item.name}
@@ -258,14 +337,30 @@ function PromoDealCard({
           {item.surpriseReason}
         </p>
 
-        {topTrap && (
-          <div className="inline-flex items-center gap-1 text-[10px] font-bold text-[#8F5D0B] bg-[#FDF4E3] border border-[#ECD5A6] rounded-md px-2 py-0.5 w-fit max-w-full">
-            <AlertTriangle className="h-3 w-3 shrink-0" />
-            <span className="truncate">{topTrap.badge}</span>
+        {(showTiming || topTrap) && (
+          <div className="flex flex-wrap items-center gap-1">
+            {showTiming && (
+              <span
+                title={timing.detailLabel}
+                className={`inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10px] font-extrabold ${
+                  timing.isUpcoming
+                    ? "bg-[#F3EEFF] border-[#D7C4FF] text-[#6D28D9]"
+                    : "bg-[#FDF4E3] border-[#ECD5A6] text-[#9A5B04]"
+                }`}
+              >
+                {timing.shortBadge}
+              </span>
+            )}
+            {topTrap && (
+              <div className="inline-flex items-center gap-1 text-[10px] font-bold text-[#8F5D0B] bg-[#FDF4E3] border border-[#ECD5A6] rounded-md px-2 py-0.5 w-fit max-w-full">
+                <AlertTriangle className="h-3 w-3 shrink-0" />
+                <span className="truncate">{topTrap.badge}</span>
+              </div>
+            )}
           </div>
         )}
 
-        {/* Price + $/100g + Quick Add */}
+        {/* Price + $/100g + Quick Add + Watch */}
         <div className="mt-auto pt-2 flex items-end justify-between gap-2 border-t border-[#EFEAE0]">
           <div className="min-w-0">
             <div className="flex items-baseline gap-1.5">
@@ -278,10 +373,11 @@ function PromoDealCard({
                 </span>
               )}
             </div>
-            {(item.unitInfo?.displayBadge || item.formatLabel) && (
+            {(item.unitInfo?.perContainerBadge || item.unitInfo?.displayBadge || item.formatLabel) && (
               <div className="text-[10px] font-mono font-semibold text-[#535C57] mt-0.5 truncate">
                 {[
-                  item.formatLabel,
+                  item.formatLabel ?? anatomy.formatSummary,
+                  item.unitInfo?.perContainerBadge,
                   item.unitInfo?.displayBadge
                     ? `${item.unitInfo.isEstimated && !item.unitInfo.displayBadge.includes("–") ? "~" : ""}${item.unitInfo.displayBadge}`
                     : null,
@@ -292,22 +388,42 @@ function PromoDealCard({
             )}
           </div>
 
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onAdd();
-            }}
-            className={`shrink-0 inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-bold transition cursor-pointer ${
-              inList
-                ? "bg-[#E6F2EE] text-[#114B3C] border border-[#B6DDD0]"
-                : "bg-[#114B3C] text-white hover:bg-[#0C392D]"
-            }`}
-            aria-label={inList ? "Déjà dans ta liste" : `Ajouter ${item.name} à la liste`}
-          >
-            {inList ? <Check className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
-            {inList ? "Ajouté" : "Liste"}
-          </button>
+          <div className="flex items-center gap-1 shrink-0">
+            {onToggleWatch && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleWatch();
+                }}
+                className={`rounded-xl border p-1.5 transition cursor-pointer ${
+                  watched
+                    ? "border-[#B87A14] bg-[#FDF4E3] text-[#B87A14]"
+                    : "border-[#E5DFD3] bg-[#FAF8F4] text-[#7F8782] hover:border-[#B87A14] hover:text-[#B87A14]"
+                }`}
+                aria-label={watched ? `Retirer ${item.name} des favoris` : `Suivre ${item.name} dans mes favoris`}
+                title={watched ? "Suivi dans Mes Favoris" : "Suivre dans Mes Favoris"}
+              >
+                <Star className={`h-3.5 w-3.5 ${watched ? "fill-current" : ""}`} />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onAdd();
+              }}
+              className={`shrink-0 inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-bold transition cursor-pointer ${
+                inList
+                  ? "bg-[#E6F2EE] text-[#114B3C] border border-[#B6DDD0]"
+                  : "bg-[#114B3C] text-white hover:bg-[#0C392D]"
+              }`}
+              aria-label={inList ? "Déjà dans ta liste" : `Ajouter ${item.name} à la liste`}
+            >
+              {inList ? <Check className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
+              {inList ? "Ajouté" : "Liste"}
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -319,13 +435,16 @@ export function PromosView({
   defaultHalal,
   favoriteMerchants,
   isInList,
+  isWatched,
   onSelectItem,
   onAddToList,
+  onToggleWatch,
 }: PromosViewProps) {
   const [aspect, setAspect] = useState<AspectTab>("surprises");
   const [halalOnly, setHalalOnly] = useState(defaultHalal);
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [noTrapsOnly, setNoTrapsOnly] = useState(false);
+  const [timingFilter, setTimingFilter] = useState<OfferTimingFilter>("active");
   const [selectedBanner, setSelectedBanner] = useState<string | null>(null);
   const [showHowItWorks, setShowHowItWorks] = useState(false);
   const [refreshNonce, setRefreshNonce] = useState(0);
@@ -378,42 +497,52 @@ export function PromosView({
     };
   }, [cacheKey, postalCode, halalOnly, noTrapsOnly, favNamesParam, refreshNonce]);
 
-  const filterByBanner = (list: PromoDealItem[]) =>
-    selectedBanner
-      ? list.filter((i) => i.merchant.toLowerCase() === selectedBanner.toLowerCase())
-      : list;
+  const filterByBannerAndTiming = (list: PromoDealItem[]) =>
+    list.filter((i) => {
+      if (selectedBanner && i.merchant.toLowerCase() !== selectedBanner.toLowerCase()) {
+        return false;
+      }
+      const timing = resolveOfferTiming({
+        validFrom: i.validFrom,
+        validTo: i.validTo,
+        saleStory: i.saleStory,
+        description: i.description,
+        name: i.name,
+      });
+      return matchesOfferTimingFilter(timing, timingFilter, false);
+    });
 
   // V3.5 (P1-11) : « Voir tout » affiche TOUTES les aubaines vérifiées (et plus seulement le Top)
   const [showAllGreat, setShowAllGreat] = useState(false);
   const surprises = useMemo(
     () =>
-      filterByBanner(
+      filterByBannerAndTiming(
         showAllGreat && (data?.allGreatDeals?.length ?? 0) > 0
           ? (data?.allGreatDeals ?? [])
           : (data?.biggestSurprises ?? [])
       ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data?.biggestSurprises, data?.allGreatDeals, selectedBanner, showAllGreat]
+    [data?.biggestSurprises, data?.allGreatDeals, selectedBanner, showAllGreat, timingFilter]
   );
   const proteins = useMemo(
-    () => filterByBanner(data?.proteinShocks ?? []),
+    () => filterByBannerAndTiming(data?.proteinShocks ?? []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data?.proteinShocks, selectedBanner]
+    [data?.proteinShocks, selectedBanner, timingFilter]
   );
   const produce = useMemo(
-    () => filterByBanner(data?.produceSurprises ?? []),
+    () => filterByBannerAndTiming(data?.produceSurprises ?? []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data?.produceSurprises, selectedBanner]
+    [data?.produceSurprises, selectedBanner, timingFilter]
   );
   const essentials = useMemo(
-    () => filterByBanner(data?.pantryDairyHits ?? []),
+    () => filterByBannerAndTiming(data?.pantryDairyHits ?? []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data?.pantryDairyHits, selectedBanner]
+    [data?.pantryDairyHits, selectedBanner, timingFilter]
   );
   const loyaltyFlash = useMemo(
-    () => filterByBanner(data?.loyaltyAndFlash ?? []),
+    () => filterByBannerAndTiming(data?.loyaltyAndFlash ?? []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data?.loyaltyAndFlash, selectedBanner]
+    [data?.loyaltyAndFlash, selectedBanner, timingFilter]
   );
 
   const activeItems =
@@ -580,6 +709,31 @@ export function PromosView({
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
+            <div className="inline-flex items-center rounded-full border border-[#E5DFD3] bg-[#FAF8F4] p-0.5">
+              {(
+                [
+                  { id: "active", label: "🟢 En cours" },
+                  { id: "upcoming", label: "🟣 Sem. proc." },
+                  { id: "all", label: "📋 Tous" },
+                ] as Array<{ id: OfferTimingFilter; label: string }>
+              ).map((pill) => (
+                <button
+                  key={pill.id}
+                  type="button"
+                  onClick={() => setTimingFilter(pill.id)}
+                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold transition cursor-pointer ${
+                    timingFilter === pill.id
+                      ? pill.id === "upcoming"
+                        ? "bg-[#6D28D9] text-white"
+                        : "bg-[#114B3C] text-white"
+                      : "text-[#535C57] hover:text-[#181C1A]"
+                  }`}
+                >
+                  {pill.label}
+                </button>
+              ))}
+            </div>
+
             <button
               type="button"
               onClick={() => setHalalOnly((v) => !v)}
@@ -811,8 +965,12 @@ export function PromosView({
                     item={item}
                     rank={(idx + 1) as 1 | 2 | 3}
                     inList={isInList(item.id)}
+                    watched={isWatched?.(item.name) ?? false}
                     onSelect={() => onSelectItem(item)}
                     onAdd={() => onAddToList(item)}
+                    onToggleWatch={
+                      onToggleWatch ? () => onToggleWatch(item, item.price) : undefined
+                    }
                   />
                 ))}
               </div>
@@ -878,8 +1036,12 @@ export function PromosView({
                     key={`${item.merchant}-${item.id}`}
                     item={item}
                     inList={isInList(item.id)}
+                    watched={isWatched?.(item.name) ?? false}
                     onSelect={() => onSelectItem(item)}
                     onAdd={() => onAddToList(item)}
+                    onToggleWatch={
+                      onToggleWatch ? () => onToggleWatch(item, item.price) : undefined
+                    }
                   />
                 ))}
               </div>
@@ -891,7 +1053,7 @@ export function PromosView({
                 Aucune promotion dans cette catégorie avec ces filtres
               </p>
               <p className="text-xs text-[#535C57]">
-                Essaie de retirer le filtre bannière ou « Sans pièges » pour élargir la sélection.
+                Essaie de passer sur « 📋 Tous » ou de retirer le filtre bannière / « Sans pièges ».
               </p>
               <button
                 type="button"
@@ -900,6 +1062,7 @@ export function PromosView({
                   setHalalOnly(false);
                   setFavoritesOnly(false);
                   setNoTrapsOnly(false);
+                  setTimingFilter("all");
                   setAspect("surprises");
                 }}
                 className="mt-2 rounded-xl bg-[#114B3C] px-4 py-2 text-xs font-bold text-white cursor-pointer"

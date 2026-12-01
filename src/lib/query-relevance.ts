@@ -91,6 +91,10 @@ const QUERY_INTENTS: QueryIntent[] = [
   { id: "crackers", test: /^craquelins?$/, families: ["crackers_buttery", "crackers_wholegrain", "crackers_other"] },
   { id: "strawberries", test: /^fraises?$/, families: ["strawberries_fresh"] },
   { id: "toilet_paper", test: /^papier hygienique$/, families: ["toilet_paper"] },
+  { id: "red_bull", test: /^red\s*bull$/, families: ["energy_drink"], requires: /\bred\s*bull\b/ },
+  { id: "energy_drink", test: /^boissons? energisantes?$/, families: ["energy_drink"] },
+  { id: "sparkling_water", test: /^eau petillante$/, families: ["sparkling_water"] },
+  { id: "soft_drink", test: /^boissons? gazeuses?$/, families: ["soft_drink"] },
 ];
 
 export function detectQueryIntent(query: string): QueryIntent | null {

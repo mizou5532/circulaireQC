@@ -28,6 +28,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { resolveOfferTiming } from "@/lib/offer-timing";
 import { classifyAisle, formatCAD, formatSavings } from "@/lib/pricing";
 import { getAisleEmoji } from "@/lib/search-taxonomy";
 import {
@@ -938,12 +939,32 @@ export function ShoppingListView({
                 {groupItems.map((it) => {
                   const pricing = computeItemNetPricing(it);
                   const couponOpen = couponItemId === it.id;
+                  const timing =
+                    it.merchant !== "Ajout manuel" && (it.validFrom || it.validTo || it.saleStory)
+                      ? resolveOfferTiming({
+                          validFrom: it.validFrom,
+                          validTo: it.validTo,
+                          saleStory: it.saleStory,
+                          name: it.name,
+                        })
+                      : null;
+                  const showTimingBadge = Boolean(
+                    timing &&
+                      (timing.isExpired ||
+                        timing.status === "ending_soon" ||
+                        timing.isUpcoming ||
+                        timing.isLimitedDays)
+                  );
 
                   return (
                     <div
                       key={it.id}
                       className={`p-3 flex flex-col gap-2 transition ${
-                        it.checked ? "bg-[#FAF8F4] opacity-65" : "bg-white"
+                        it.checked
+                          ? "bg-[#FAF8F4] opacity-65"
+                          : timing?.isExpired
+                            ? "bg-[#FFF8F6]"
+                            : "bg-white"
                       }`}
                     >
                       <div className="flex items-start gap-3">
@@ -987,6 +1008,20 @@ export function ShoppingListView({
                             <span className="font-semibold text-[#114B3C]">{it.merchant}</span>
                             {it.unitBadge && (
                               <span className="font-mono text-[#7F8782]">· {it.unitBadge}</span>
+                            )}
+                            {showTimingBadge && timing && (
+                              <span
+                                title={timing.detailLabel}
+                                className={`inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-extrabold border ${
+                                  timing.isExpired
+                                    ? "bg-[#FCECE7] border-[#F2C3B5] text-[#B83B19]"
+                                    : timing.isUpcoming
+                                      ? "bg-[#F3EEFF] border-[#D7C4FF] text-[#6D28D9]"
+                                      : "bg-[#FDF4E3] border-[#ECD5A6] text-[#9A5B04]"
+                                }`}
+                              >
+                                {timing.shortBadge}
+                              </span>
                             )}
                             {it.isPriceMatch && (
                               <span className="inline-flex items-center gap-0.5 rounded bg-[#E6F2EE] px-1.5 py-0.5 text-[10px] font-bold text-[#114B3C]">

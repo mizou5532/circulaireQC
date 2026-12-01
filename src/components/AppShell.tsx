@@ -9,7 +9,6 @@ import {
   Cloud,
   CreditCard,
   Flame,
-  Heart,
   MapPin,
   MoreHorizontal,
   PanelRightClose,
@@ -20,6 +19,7 @@ import {
   Settings,
   ShoppingBasket,
   Sparkles,
+  Star,
   X,
 } from "lucide-react";
 import {
@@ -31,12 +31,21 @@ import {
   type UserAppearanceSettings,
 } from "@/lib/appearance";
 import { getClientCache, setClientCache } from "@/lib/client-cache";
+import {
+  DEFAULT_FLYER_DEVICE_NAV_PREFS,
+  loadDeviceFlyerNavPrefs,
+  saveDeviceFlyerNavPrefs,
+  type FlyerDeviceNavPrefs,
+} from "@/lib/flyer-gestures";
 import { classifyAisle, formatCAD } from "@/lib/pricing";
+import { suggestFavoriteCategory } from "@/lib/product-anatomy";
 import { computeListMetrics, listCounterTitle } from "@/lib/shopping-helpers";
 import type {
   AiAccessConfig,
   ComparableOffer,
   CustomStoreFilter,
+  FavoriteMerchant,
+  FavoriteProduct,
   FlyerItem,
   FlyerSummary,
   GroceryAisle,
@@ -45,7 +54,6 @@ import type {
   ShoppingListCollection,
   ShoppingListItem,
   UserProfileState,
-  FavoriteMerchant,
 } from "@/lib/types";
 import {
   buildNavUrlSearch,
@@ -217,9 +225,28 @@ export function AppShell() {
   const [scannerOpen, setScannerOpen] = useState(false);
   const [walletOpen, setWalletOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  // V4 : préférences de navigation/zoom du circulaire propres à CET appareil (jamais synchronisées au Cloud)
+  const [deviceNavPrefs, setDeviceNavPrefs] = useState<FlyerDeviceNavPrefs>(
+    DEFAULT_FLYER_DEVICE_NAV_PREFS
+  );
   const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const profileUpdatedAtRef = useRef<string>(profile.updatedAt);
   const isPopStateNavRef = useRef(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    Promise.resolve().then(() => {
+      if (!cancelled) setDeviceNavPrefs(loadDeviceFlyerNavPrefs());
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleChangeDeviceNavPrefs = useCallback((next: FlyerDeviceNavPrefs) => {
+    setDeviceNavPrefs(next);
+    saveDeviceFlyerNavPrefs(next);
+  }, []);
 
   const effectiveSelectedFlyer = useMemo(() => {
     if (selectedFlyer) return selectedFlyer;
@@ -972,8 +999,31 @@ export function AppShell() {
     [updateProfile, showToast]
   );
 
+  const isWatchedProduct = useCallback(
+    (name: string) => {
+      const low = name.trim().toLowerCase();
+      if (!low) return false;
+      return profile.favoriteProducts.some(
+        (p) => p.label.toLowerCase() === low || p.query.toLowerCase() === low
+      );
+    },
+    [profile.favoriteProducts]
+  );
+
   const handleToggleWatchProduct = useCallback(
     (item: FlyerItem, targetPrice: number | null) => {
+      const lowName = item.name.trim().toLowerCase();
+      const existing = profile.favoriteProducts.find(
+        (p) => p.label.toLowerCase() === lowName
+      );
+      if (existing) {
+        updateProfile((prev) => ({
+          ...prev,
+          favoriteProducts: prev.favoriteProducts.filter((p) => p.id !== existing.id),
+        }));
+        showToast(`Retiré de Mes Favoris`);
+        return;
+      }
       const query = item.name.split(/\s+/).slice(0, 3).join(" ");
       updateProfile((prev) => ({
         ...prev,
@@ -984,20 +1034,35 @@ export function AppShell() {
             label: item.name,
             targetPrice,
             preferredUnit: "item",
+            category: suggestFavoriteCategory(item.name, item.aisle),
+            referenceImageUrl: item.cutoutImageUrl ?? null,
+            pantryStatus: "low",
             createdAt: new Date().toISOString(),
           },
           ...prev.favoriteProducts.filter(
-            (p) => p.label.toLowerCase() !== item.name.toLowerCase()
+            (p) => p.label.toLowerCase() !== lowName
           ),
         ],
       }));
       showToast(
         targetPrice
-          ? `Alerte créée : ${query} ≤ ${formatCAD(targetPrice)}`
-          : `Produit ajouté aux favoris`
+          ? `⭐ Suivi dans Mes Favoris : ${query} ≤ ${formatCAD(targetPrice)}`
+          : `⭐ Ajouté à Mes Favoris !`
       );
     },
-    [updateProfile, showToast]
+    [profile.favoriteProducts, updateProfile, showToast]
+  );
+
+  const handleUpdateFavoriteProduct = useCallback(
+    (id: string, patch: Partial<FavoriteProduct>) => {
+      updateProfile((prev) => ({
+        ...prev,
+        favoriteProducts: prev.favoriteProducts.map((p) =>
+          p.id === id ? { ...p, ...patch } : p
+        ),
+      }));
+    },
+    [updateProfile]
   );
 
   const listMetrics = useMemo(() => {
@@ -1049,9 +1114,15 @@ export function AppShell() {
     setActiveTab("budget");
   }, [activeList, listMetrics, updateProfile, showToast]);
 
+  // V4 (Combo D) : quand FlyerViewer est ouvert, il embarque son propre dock droit (Ma Liste + Inspecteur),
+  // donc on masque la barre latérale externe pour éviter toute double liste côte à côte.
+  const isFlyerViewerOpen =
+    activeTab === "circulaires" && Boolean(effectiveSelectedFlyer) && !splitViewActive;
+
   const showSidePanel =
     showDesktopDrawer &&
     !splitViewActive &&
+    !isFlyerViewerOpen &&
     (activeTab === "circulaires" ||
       activeTab === "promos" ||
       activeTab === "comparer" ||
@@ -1192,23 +1263,24 @@ export function AppShell() {
             </div>
           </button>
 
-          {/* Desktop Primary Nav Tabs (Épuré = 4 tabs + Plus ▾ dropdown | Complet = all 7 tabs) */}
+          {/* Desktop Primary Nav Tabs (Épuré = 5 tabs incl. Favoris + Plus ▾ dropdown | Complet = all 7 tabs) */}
           {(() => {
             const isEpure = appearance.uiMode === "epure";
             const primaryTabs: Array<{ id: NavTab; label: string; icon: typeof BookOpen }> = isEpure
               ? [
                   { id: "circulaires", label: "Circulaires", icon: BookOpen },
                   { id: "promos", label: "Aubaines", icon: Flame },
+                  { id: "favoris", label: "Favoris", icon: Star },
                   { id: "comparer", label: "Comparer", icon: Scale },
                   { id: "liste", label: "Ma liste", icon: ShoppingBasket },
                 ]
               : [
                   { id: "circulaires", label: "Circulaires", icon: BookOpen },
-                  { id: "promos", label: "Grandes Promos", icon: Flame },
+                  { id: "promos", label: "Aubaines", icon: Flame },
+                  { id: "favoris", label: "Favoris", icon: Star },
                   { id: "comparer", label: "Comparer", icon: Scale },
                   { id: "planificateur", label: "Planificateur", icon: Sparkles },
                   { id: "liste", label: "Mes Listes", icon: ShoppingBasket },
-                  { id: "favoris", label: "Favoris", icon: Heart },
                   { id: "budget", label: "Budget", icon: PiggyBank },
                 ];
 
@@ -1216,7 +1288,6 @@ export function AppShell() {
               Record<NavTab, { label: string; icon: typeof BookOpen }>
             > = {
               planificateur: { label: "Planificateur", icon: Sparkles },
-              favoris: { label: "Favoris", icon: Heart },
               budget: { label: "Budget", icon: PiggyBank },
             };
             const activeSecondary = isEpure ? secondaryTabMeta[activeTab] : undefined;
@@ -1240,10 +1311,24 @@ export function AppShell() {
                     >
                       <Icon
                         className={`h-3.5 w-3.5 shrink-0 ${
-                          tab.id === "promos" && !active ? "text-[#D94E28]" : ""
+                          tab.id === "promos" && !active
+                            ? "text-[#D94E28]"
+                            : tab.id === "favoris" && !active
+                              ? "text-[#B87A14]"
+                              : ""
                         }`}
                       />
                       <span>{tab.label}</span>
+                      {tab.id === "favoris" && profile.favoriteProducts.length > 0 && (
+                        <span
+                          className={`ml-0.5 rounded-full px-1.5 py-0.2 text-[10px] font-mono ${
+                            active ? "bg-[#B87A14] text-white" : "bg-[#FDF4E3] text-[#8F5D0B]"
+                          }`}
+                          title={`${profile.favoriteProducts.length} produit(s) suivi(s) dans Mes Favoris`}
+                        >
+                          {profile.favoriteProducts.length}
+                        </span>
+                      )}
                       {tab.id === "liste" && listMetrics.unchecked > 0 && (
                         <span
                           className={`ml-0.5 rounded-full px-1.5 py-0.2 text-[10px] font-mono ${
@@ -1296,12 +1381,6 @@ export function AppShell() {
                               label: "Planificateur panier",
                               desc: "Simule le meilleur itinéraire d'épicerie",
                               icon: Sparkles,
-                            },
-                            {
-                              id: "favoris",
-                              label: "Favoris & alertes",
-                              desc: "Bannières épinglées et prix cibles",
-                              icon: Heart,
                             },
                             {
                               id: "budget",
@@ -1504,10 +1583,11 @@ export function AppShell() {
               )}
             </button>
 
-            {(activeTab === "circulaires" ||
-              activeTab === "promos" ||
-              activeTab === "comparer" ||
-              activeTab === "planificateur") && (
+            {!isFlyerViewerOpen &&
+              (activeTab === "circulaires" ||
+                activeTab === "promos" ||
+                activeTab === "comparer" ||
+                activeTab === "planificateur") && (
               <button
                 type="button"
                 onClick={() => setShowDesktopDrawer((v) => !v)}
@@ -1584,6 +1664,7 @@ export function AppShell() {
                   key={effectiveSelectedFlyer.id}
                   flyer={effectiveSelectedFlyer}
                   postalCode={profile.postalCode}
+                  priceMatchStore={profile.priceMatchStore}
                   isFavoriteMerchant={profile.favoriteMerchants.some(
                     (m) =>
                       m.merchantId === effectiveSelectedFlyer.merchantId ||
@@ -1591,17 +1672,31 @@ export function AppShell() {
                         merchantCanonicalKey(effectiveSelectedFlyer.merchant)
                   )}
                   isInList={isInList}
+                  isWatched={isWatchedProduct}
                   defaultViewMode={appearance.defaultFlyerView}
                   defaultQuickCircle={appearance.defaultQuickCircle}
                   defaultShowHotspots={appearance.defaultShowHotspots}
                   defaultFullscreenBackdrop={appearance.defaultFullscreenBackdrop}
+                  shoppingListNode={
+                    <ShoppingListView
+                      compact
+                      priceMatchStore={profile.priceMatchStore}
+                      {...listHandlers}
+                      onOpenPriceMatch={(proof) => setPriceMatchProof(proof)}
+                    />
+                  }
+                  shoppingListCount={listMetrics.unchecked}
+                  deviceNavPrefs={deviceNavPrefs}
+                  onChangeDeviceNavPrefs={handleChangeDeviceNavPrefs}
                   onToggleFavoriteMerchant={handleToggleFavoriteMerchant}
                   onClose={() => {
                     setSelectedFlyer(null);
                     setPendingFlyerId(null);
                   }}
                   onSelectItem={(it) => setSelectedItem(it)}
-                  onAddToList={(it) => handleAddToList(it)}
+                  onAddToList={handleAddToList}
+                  onAddComparableToList={handleAddComparableToList}
+                  onToggleWatch={handleToggleWatchProduct}
                   onRemoveFromListByFlyerItemId={handleRemoveFromListByFlyerItemId}
                   onOpenSplitView={(f) => {
                     setSplitLeftFlyer(f);
@@ -1609,13 +1704,9 @@ export function AppShell() {
                     setSplitViewActive(true);
                   }}
                   onOpenShoppingList={() => {
-                    if (typeof window !== "undefined" && window.innerWidth >= 1280) {
-                      setShowDesktopDrawer(true);
-                    } else {
-                      setSelectedFlyer(null);
-                      setPendingFlyerId(null);
-                      setActiveTab("liste");
-                    }
+                    setSelectedFlyer(null);
+                    setPendingFlyerId(null);
+                    setActiveTab("liste");
                   }}
                 />
               ) : (
@@ -1703,8 +1794,10 @@ export function AppShell() {
                 defaultHalal={profile.halalPreference}
                 favoriteMerchants={profile.favoriteMerchants}
                 isInList={isInList}
+                isWatched={isWatchedProduct}
                 onSelectItem={(it) => setSelectedItem(it)}
                 onAddToList={(it) => handleAddToList(it)}
+                onToggleWatch={handleToggleWatchProduct}
               />
             )}
 
@@ -1722,8 +1815,10 @@ export function AppShell() {
                 onSaveCustomStoreFilter={handleSaveCustomStoreFilter}
                 onDeleteCustomStoreFilter={handleDeleteCustomStoreFilter}
                 isInList={isInList}
+                isWatched={isWatchedProduct}
                 onSelectItem={(it) => setSelectedItem(it)}
                 onAddToList={handleAddToList}
+                onToggleWatch={handleToggleWatchProduct}
               />
             )}
 
@@ -1787,6 +1882,7 @@ export function AppShell() {
             {activeTab === "favoris" && (
               <FavoritesView
                 postalCode={profile.postalCode}
+                priceMatchStore={profile.priceMatchStore}
                 flyers={flyers}
                 flyersLoading={flyersLoading}
                 customStoreFilters={profile.customStoreFilters ?? []}
@@ -1794,6 +1890,7 @@ export function AppShell() {
                 onDeleteCustomStoreFilter={handleDeleteCustomStoreFilter}
                 favoriteMerchants={profile.favoriteMerchants}
                 favoriteProducts={profile.favoriteProducts}
+                isInList={isInList}
                 onOpenFlyer={(f) => {
                   setSplitViewActive(false);
                   setSelectedFlyer(f);
@@ -1809,7 +1906,7 @@ export function AppShell() {
                     ),
                   }))
                 }
-                onAddFavoriteProduct={(query, targetPrice, label) =>
+                onAddFavoriteProduct={(query, targetPrice, label, extra) =>
                   updateProfile((prev) => ({
                     ...prev,
                     favoriteProducts: [
@@ -1819,12 +1916,16 @@ export function AppShell() {
                         label: label || query,
                         targetPrice,
                         preferredUnit: "item",
+                        category: extra?.category ?? suggestFavoriteCategory(label || query),
+                        referenceImageUrl: extra?.referenceImageUrl ?? null,
+                        pantryStatus: extra?.pantryStatus ?? "low",
                         createdAt: new Date().toISOString(),
                       },
                       ...prev.favoriteProducts,
                     ],
                   }))
                 }
+                onUpdateFavoriteProduct={handleUpdateFavoriteProduct}
                 onRemoveFavoriteProduct={(id) =>
                   updateProfile((prev) => ({
                     ...prev,
@@ -1864,13 +1965,19 @@ export function AppShell() {
                   }
                 }}
                 onAddStarterProducts={() => {
-                  const starters: Array<{ query: string; label: string; target: number }> = [
-                    { query: "poulet halal", label: "Poulet halal", target: 6.99 },
-                    { query: "beurre", label: "Beurre 454 g", target: 4.99 },
-                    { query: "fromage cheddar", label: "Fromage cheddar", target: 4.99 },
-                    { query: "oeufs", label: "Œufs (12 un.)", target: 3.49 },
-                    { query: "cafe", label: "Café moulu / grains", target: 11.99 },
-                    { query: "fraises", label: "Fraises fraîches", target: 2.99 },
+                  const starters: Array<{
+                    query: string;
+                    label: string;
+                    target: number;
+                    category: FavoriteProduct["category"];
+                  }> = [
+                    { query: "Red Bull", label: "Red Bull", target: 7.49, category: "Boissons" },
+                    { query: "poulet halal", label: "Poulet halal", target: 6.99, category: "Protéines" },
+                    { query: "beurre", label: "Beurre 454 g", target: 4.99, category: "Essentiels" },
+                    { query: "fromage cheddar", label: "Fromage cheddar", target: 4.99, category: "Essentiels" },
+                    { query: "oeufs", label: "Œufs (12 un.)", target: 3.49, category: "Protéines" },
+                    { query: "cafe", label: "Café moulu / grains", target: 11.99, category: "Boissons" },
+                    { query: "fraises", label: "Fraises fraîches", target: 2.99, category: "Fruits & légumes" },
                   ];
                   const now = new Date().toISOString();
                   updateProfile((prev) => ({
@@ -1881,13 +1988,15 @@ export function AppShell() {
                       label: s.label,
                       targetPrice: s.target,
                       preferredUnit: "item",
+                      category: s.category,
+                      pantryStatus: "low",
                       createdAt: now,
                     })),
                   }));
-                  showToast("6 essentiels QC ajoutés aux alertes !");
+                  showToast("7 essentiels QC (dont Red Bull) ajoutés à Mes Favoris !");
                 }}
                 onSelectItem={(it) => setSelectedItem(it)}
-                onAddToList={(it) => handleAddToList(it)}
+                onAddToList={handleAddToList}
               />
             )}
 
@@ -1943,6 +2052,71 @@ export function AppShell() {
               [
                 { id: "liste", label: "Ma liste", icon: ShoppingBasket },
                 { id: "circulaires", label: "Circulaires", icon: BookOpen },
+                { id: "favoris", label: "Favoris", icon: Star },
+                { id: "comparer", label: "Comparer", icon: Scale },
+              ] as Array<{ id: NavTab; label: string; icon: typeof BookOpen }>
+            ).map((tab) => {
+              const Icon = tab.icon;
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => navigateToTab(tab.id)}
+                  className={`relative flex flex-col items-center justify-center gap-0.5 py-1.5 text-[10px] font-bold transition cursor-pointer ${
+                    active ? "text-[#114B3C]" : "text-[#7F8782]"
+                  }`}
+                >
+                  <div className="relative">
+                    <Icon
+                      className={`h-5 w-5 ${active ? "stroke-[2.5]" : ""} ${
+                        tab.id === "favoris" && !active ? "text-[#B87A14]" : ""
+                      }`}
+                    />
+                    {tab.id === "liste" && listMetrics.unchecked > 0 && (
+                      <span
+                        className="absolute -top-1.5 -right-2.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#D94E28] px-1 font-mono text-[10px] font-extrabold text-white"
+                        aria-label={listCounterTitle(activeList.name, listMetrics.unchecked, listMetrics.itemCount)}
+                      >
+                        {listMetrics.unchecked}
+                      </span>
+                    )}
+                    {tab.id === "favoris" && profile.favoriteProducts.length > 0 && (
+                      <span
+                        className="absolute -top-1.5 -right-2.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#B87A14] px-1 font-mono text-[10px] font-extrabold text-white"
+                      >
+                        {profile.favoriteProducts.length}
+                      </span>
+                    )}
+                  </div>
+                  <span className="truncate max-w-full px-0.5">{tab.label}</span>
+                </button>
+              );
+            })}
+
+            <button
+              type="button"
+              onClick={() => setMobileMoreOpen((v) => !v)}
+              className={`relative flex flex-col items-center justify-center gap-0.5 py-1.5 text-[10px] font-bold transition cursor-pointer ${
+                mobileMoreOpen ||
+                activeTab === "promos" ||
+                activeTab === "planificateur" ||
+                activeTab === "budget"
+                  ? "text-[#114B3C]"
+                  : "text-[#7F8782]"
+              }`}
+            >
+              <MoreHorizontal className="h-5 w-5" />
+              <span>Plus</span>
+            </button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-6 px-0.5 pt-1.5">
+            {(
+              [
+                { id: "liste", label: "Listes", icon: ShoppingBasket },
+                { id: "circulaires", label: "Circul.", icon: BookOpen },
+                { id: "favoris", label: "Favoris", icon: Star },
                 { id: "promos", label: "Aubaines", icon: Flame },
                 { id: "comparer", label: "Comparer", icon: Scale },
               ] as Array<{ id: NavTab; label: string; icon: typeof BookOpen }>
@@ -1961,67 +2135,11 @@ export function AppShell() {
                   <div className="relative">
                     <Icon
                       className={`h-5 w-5 ${active ? "stroke-[2.5]" : ""} ${
-                        tab.id === "promos" && !active ? "text-[#D94E28]" : ""
-                      }`}
-                    />
-                    {tab.id === "liste" && listMetrics.unchecked > 0 && (
-                      <span
-                        className="absolute -top-1.5 -right-2.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#D94E28] px-1 font-mono text-[10px] font-extrabold text-white"
-                        aria-label={listCounterTitle(activeList.name, listMetrics.unchecked, listMetrics.itemCount)}
-                      >
-                        {listMetrics.unchecked}
-                      </span>
-                    )}
-                  </div>
-                  <span className="truncate max-w-full px-0.5">{tab.label}</span>
-                </button>
-              );
-            })}
-
-            <button
-              type="button"
-              onClick={() => setMobileMoreOpen((v) => !v)}
-              className={`relative flex flex-col items-center justify-center gap-0.5 py-1.5 text-[10px] font-bold transition cursor-pointer ${
-                mobileMoreOpen ||
-                activeTab === "planificateur" ||
-                activeTab === "favoris" ||
-                activeTab === "budget"
-                  ? "text-[#114B3C]"
-                  : "text-[#7F8782]"
-              }`}
-            >
-              <MoreHorizontal className="h-5 w-5" />
-              <span>Plus</span>
-            </button>
-          </div>
-        ) : (
-          // V3.5 (P1-M1) : mode Complet mobile → « Tournée » (au lieu de « Panier » trompeur) + bouton
-          // « Plus » donnant TOUJOURS accès en 1 tap à Favoris & alertes, Budget, Cartes, Scanner, IA.
-          <div className="grid grid-cols-6 px-0.5 pt-1.5">
-            {(
-              [
-                { id: "liste", label: "Listes", icon: ShoppingBasket },
-                { id: "circulaires", label: "Circul.", icon: BookOpen },
-                { id: "promos", label: "Promos", icon: Flame },
-                { id: "comparer", label: "Comparer", icon: Scale },
-                { id: "planificateur", label: "Tournée", icon: Sparkles },
-              ] as Array<{ id: NavTab; label: string; icon: typeof BookOpen }>
-            ).map((tab) => {
-              const Icon = tab.icon;
-              const active = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => navigateToTab(tab.id)}
-                  className={`relative flex flex-col items-center justify-center gap-0.5 py-1.5 text-[10px] font-bold transition cursor-pointer ${
-                    active ? "text-[#114B3C]" : "text-[#7F8782]"
-                  }`}
-                >
-                  <div className="relative">
-                    <Icon
-                      className={`h-5 w-5 ${active ? "stroke-[2.5]" : ""} ${
-                        tab.id === "promos" && !active ? "text-[#D94E28]" : ""
+                        tab.id === "promos" && !active
+                          ? "text-[#D94E28]"
+                          : tab.id === "favoris" && !active
+                            ? "text-[#B87A14]"
+                            : ""
                       }`}
                     />
                     {tab.id === "liste" && listMetrics.unchecked > 0 && (
@@ -2029,6 +2147,11 @@ export function AppShell() {
                         {listMetrics.unchecked}
                       </span>
                     )}
+                    {tab.id === "favoris" && profile.favoriteProducts.length > 0 && (
+                      <span className="absolute -top-1.5 -right-2.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#B87A14] px-1 font-mono text-[10px] font-extrabold text-white">
+                        {profile.favoriteProducts.length}
+                      </span>
+                    )}
                   </div>
                   <span className="truncate max-w-full px-0.5">{tab.label}</span>
                 </button>
@@ -2037,9 +2160,9 @@ export function AppShell() {
             <button
               type="button"
               onClick={() => setMobileMoreOpen((v) => !v)}
-              aria-label="Plus d'outils : Favoris & alertes, Budget, Cartes, Scanner"
+              aria-label="Plus d'outils : Tournée, Budget, Cartes, Scanner"
               className={`relative flex flex-col items-center justify-center gap-0.5 py-1.5 text-[10px] font-bold transition cursor-pointer ${
-                mobileMoreOpen || activeTab === "favoris" || activeTab === "budget"
+                mobileMoreOpen || activeTab === "planificateur" || activeTab === "budget"
                   ? "text-[#114B3C]"
                   : "text-[#7F8782]"
               }`}
@@ -2051,7 +2174,7 @@ export function AppShell() {
         )}
       </nav>
 
-      {/* Mobile Plus Menu Sheet (Épuré mode) */}
+      {/* Mobile Plus Menu Sheet */}
       {mobileMoreOpen && (
         <div
           className="lg:hidden fixed inset-0 z-40 flex items-end bg-black/40 backdrop-blur-[1px]"
@@ -2075,19 +2198,19 @@ export function AppShell() {
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
+                onClick={() => navigateToTab("promos")}
+                className="flex items-center gap-2.5 rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] p-3 text-left"
+              >
+                <Flame className="h-4 w-4 text-[#D94E28]" />
+                <span className="text-xs font-bold text-[#181C1A]">Aubaines</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => navigateToTab("planificateur")}
                 className="flex items-center gap-2.5 rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] p-3 text-left"
               >
                 <Sparkles className="h-4 w-4 text-[#114B3C]" />
                 <span className="text-xs font-bold text-[#181C1A]">Tournée</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => navigateToTab("favoris")}
-                className="flex items-center gap-2.5 rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] p-3 text-left"
-              >
-                <Heart className="h-4 w-4 text-[#D94E28]" />
-                <span className="text-xs font-bold text-[#181C1A]">Favoris</span>
               </button>
               <button
                 type="button"
@@ -2166,9 +2289,7 @@ export function AppShell() {
           );
         }}
         isInList={isInList}
-        isWatched={(name) =>
-          profile.favoriteProducts.some((p) => p.label.toLowerCase() === name.toLowerCase())
-        }
+        isWatched={isWatchedProduct}
         onClose={() => setSelectedItem(null)}
         onAddToList={handleAddToList}
         onAddComparableToList={handleAddComparableToList}
@@ -2190,8 +2311,10 @@ export function AppShell() {
         open={scannerOpen}
         postalCode={profile.postalCode}
         priceMatchStore={profile.priceMatchStore}
+        isWatched={isWatchedProduct}
         onClose={() => setScannerOpen(false)}
         onAddToList={handleAddToList}
+        onToggleWatch={handleToggleWatchProduct}
         onOpenPriceMatch={(proof) => {
           setScannerOpen(false);
           setPriceMatchProof(proof);
@@ -2228,6 +2351,8 @@ export function AppShell() {
         initialSection={settingsSection}
         profile={profile}
         appearance={appearance}
+        deviceNavPrefs={deviceNavPrefs}
+        onChangeDeviceNavPrefs={handleChangeDeviceNavPrefs}
         dbStats={dbStats}
         onClose={() => setSettingsOpen(false)}
         onUpdateAppearance={(patch) => {
