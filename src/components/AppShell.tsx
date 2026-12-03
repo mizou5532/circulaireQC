@@ -36,8 +36,14 @@ import {
   saveDeviceFlyerNavPrefs,
   type FlyerDeviceNavPrefs,
 } from "@/lib/flyer-gestures";
+import { resolveFavoriteComparisonPlan } from "@/lib/favorite-filters";
 import { classifyAisle, formatCAD } from "@/lib/pricing";
-import { suggestFavoriteCategory } from "@/lib/product-anatomy";
+import {
+  analyzeProductAnatomy,
+  cleanProductTitle,
+  suggestFavoriteCategory,
+} from "@/lib/product-anatomy";
+import { mergeHydratedProfiles } from "@/lib/profile-sync";
 import { computeListMetrics, listCounterTitle } from "@/lib/shopping-helpers";
 import type {
   AiAccessConfig,
@@ -229,7 +235,11 @@ export function AppShell() {
     DEFAULT_FLYER_DEVICE_NAV_PREFS
   );
   const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const profileRef = useRef<UserProfileState>(profile);
   const profileUpdatedAtRef = useRef<string>(profile.updatedAt);
+  const serverBaseUpdatedAtRef = useRef<string | null>(null);
+  const lastFlushedUpdatedAtRef = useRef<string | null>(null);
+  const cloudSyncReadyRef = useRef(false);
   const isPopStateNavRef = useRef(false);
 
   useEffect(() => {
@@ -313,6 +323,7 @@ export function AppShell() {
   const profileFingerprintRef = useRef<string>("");
   const profileSyncLinkedAtRef = useRef<string | null | undefined>(null);
   useEffect(() => {
+    profileRef.current = profile;
     profileUpdatedAtRef.current = profile.updatedAt;
     profileFingerprintRef.current = profileContentFingerprint(profile);
     profileSyncLinkedAtRef.current = profile.syncLinkedAt;
@@ -418,7 +429,52 @@ export function AppShell() {
     [shoppingLists, profile.activeListId]
   );
 
+  const sendProfilePut = useCallback(
+    async (
+      targetProfile: UserProfileState,
+      opts?: { keepalive?: boolean; forceOverwrite?: boolean }
+    ) => {
+      try {
+        const res = await fetch("/api/profile", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          keepalive: Boolean(opts?.keepalive),
+          body: JSON.stringify({
+            ...targetProfile,
+            clientUpdatedAt: serverBaseUpdatedAtRef.current ?? targetProfile.updatedAt,
+            ...(opts?.forceOverwrite ? { forceOverwrite: true } : {}),
+          }),
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as { ok?: boolean; profile?: UserProfileState };
+        if (data?.profile?.updatedAt) {
+          serverBaseUpdatedAtRef.current = data.profile.updatedAt;
+          // If server reconciliation preserved newer cloud state / locked photos without newer local edits
+          if (
+            profileRef.current.updatedAt === targetProfile.updatedAt &&
+            profileContentFingerprint(data.profile) !== profileContentFingerprint(targetProfile)
+          ) {
+            const reconciled = mergeProfileDefaults(data.profile);
+            profileRef.current = reconciled;
+            lastFlushedUpdatedAtRef.current = reconciled.updatedAt;
+            setProfile(reconciled);
+            try {
+              localStorage.setItem(STORAGE_KEY, JSON.stringify(reconciled));
+            } catch {
+              // ignore quota errors
+            }
+          }
+        }
+      } catch {
+        // ignore offline sync errors
+      }
+    },
+    []
+  );
+
   // Hydrate profile from localStorage or ?sync= QR link + restore exact URL page on refresh
+  // V4.2 : cloudSyncReadyRef bloque tout PUT sortant tant que le GET /api/profile initial n'a pas réconcilié
+  // l'état Cloud, empêchant l'ordinateur B d'écraser les photos personnalisées enregistrées sur l'ordinateur A.
   useEffect(() => {
     let cancelled = false;
 
@@ -432,6 +488,7 @@ export function AppShell() {
       } catch {
         // ignore corrupted storage
       }
+      serverBaseUpdatedAtRef.current = initial.updatedAt;
 
       const initialUrlNav =
         typeof window !== "undefined"
@@ -454,6 +511,7 @@ export function AppShell() {
                 ...mergeProfileDefaults(data.profile),
                 syncLinkedAt: data.profile.syncLinkedAt ?? new Date().toISOString(),
               };
+              serverBaseUpdatedAtRef.current = data.profile.updatedAt;
               localStorage.setItem(STORAGE_KEY, JSON.stringify(initial));
               showToast(`Listes synchronisées (${urlSyncCode}) !`);
             }
@@ -461,6 +519,7 @@ export function AppShell() {
         } catch {
           // ignore offline
         }
+        cloudSyncReadyRef.current = true;
         try {
           const cleanUrl = new URL(window.location.href);
           cleanUrl.searchParams.delete("sync");
@@ -472,6 +531,8 @@ export function AppShell() {
 
       if (cancelled) return;
       const initialAppearance = normalizeAppearance(initial.appearance);
+      profileRef.current = initial;
+      lastFlushedUpdatedAtRef.current = initial.updatedAt;
       setProfile(initial);
       setHydrated(true);
 
@@ -502,17 +563,40 @@ export function AppShell() {
       if (initial.syncCode && !urlSyncCode) {
         try {
           const r = await fetch(`/api/profile?code=${encodeURIComponent(initial.syncCode)}`);
-          if (!r.ok || cancelled) return;
-          const data = (await r.json()) as { exists?: boolean; profile?: UserProfileState };
-          if (data?.exists && data.profile && !cancelled) {
-            if (Date.parse(data.profile.updatedAt) > Date.parse(initial.updatedAt)) {
-              const merged = mergeProfileDefaults(data.profile);
+          if (cancelled) return;
+          if (r.ok) {
+            const data = (await r.json()) as { exists?: boolean; profile?: UserProfileState };
+            if (data?.exists && data.profile && !cancelled) {
+              serverBaseUpdatedAtRef.current = data.profile.updatedAt;
+              const merged = mergeProfileDefaults(
+                mergeHydratedProfiles(profileRef.current, mergeProfileDefaults(data.profile))
+              );
+              profileRef.current = merged;
+              lastFlushedUpdatedAtRef.current = merged.updatedAt;
+              cloudSyncReadyRef.current = true;
               setProfile(merged);
-              localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+              try {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+              } catch {
+                // ignore quota errors
+              }
+              // If local had newer offline edits than remote, push reconciled state to cloud
+              if (
+                profileContentFingerprint(merged) !== profileContentFingerprint(data.profile) &&
+                Date.parse(merged.updatedAt) > Date.parse(data.profile.updatedAt)
+              ) {
+                void sendProfilePut(merged);
+              }
+            } else {
+              cloudSyncReadyRef.current = true;
             }
+          } else if (r.status === 404) {
+            // Brand-new profile not yet registered on server -> enable sync & seed row
+            cloudSyncReadyRef.current = true;
+            void sendProfilePut(profileRef.current);
           }
         } catch {
-          // ignore offline
+          // Offline on boot: cloudSyncReadyRef stays false until an explicit user mutation occurs
         }
       }
     };
@@ -521,7 +605,7 @@ export function AppShell() {
     return () => {
       cancelled = true;
     };
-  }, [showToast]);
+  }, [showToast, sendProfilePut]);
 
   // Persist locally & debounce cloud sync whenever profile changes
   useEffect(() => {
@@ -532,19 +616,19 @@ export function AppShell() {
       // ignore quota errors
     }
 
+    if (!cloudSyncReadyRef.current) return;
+    if (lastFlushedUpdatedAtRef.current === profile.updatedAt) return;
+
     if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
     syncTimerRef.current = setTimeout(() => {
-      fetch("/api/profile", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(profile),
-      }).catch(() => {});
+      lastFlushedUpdatedAtRef.current = profile.updatedAt;
+      void sendProfilePut(profile);
     }, 600);
 
     return () => {
       if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
     };
-  }, [profile, hydrated]);
+  }, [profile, hydrated, sendProfilePut]);
 
   // Real-time Family Collaborative Sync polling (#9)
   useEffect(() => {
@@ -565,12 +649,18 @@ export function AppShell() {
           // l'écho de notre propre sauvegarde (contenu identique) ne compte pas.
           const remoteDiffers =
             profileContentFingerprint(data.profile) !== profileFingerprintRef.current;
+          const reconciled = mergeProfileDefaults(
+            mergeHydratedProfiles(profileRef.current, mergeProfileDefaults(data.profile))
+          );
           const merged = {
-            ...mergeProfileDefaults(data.profile),
+            ...reconciled,
             syncLinkedAt:
               data.profile.syncLinkedAt ??
               (remoteDiffers ? new Date().toISOString() : profileSyncLinkedAtRef.current ?? null),
           };
+          serverBaseUpdatedAtRef.current = data.profile.updatedAt;
+          profileRef.current = merged;
+          lastFlushedUpdatedAtRef.current = merged.updatedAt;
           setProfile(merged);
           localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
         }
@@ -664,12 +754,37 @@ export function AppShell() {
 
   const updateProfile = useCallback(
     (updater: (prev: UserProfileState) => UserProfileState) => {
+      cloudSyncReadyRef.current = true;
       setProfile((prev) => ({
         ...updater(prev),
         updatedAt: new Date().toISOString(),
       }));
     },
     []
+  );
+
+  const commitProfileImmediately = useCallback(
+    (
+      updater: (prev: UserProfileState) => UserProfileState,
+      opts?: { forceOverwrite?: boolean }
+    ) => {
+      cloudSyncReadyRef.current = true;
+      const next: UserProfileState = {
+        ...updater(profileRef.current),
+        updatedAt: new Date().toISOString(),
+      };
+      profileRef.current = next;
+      lastFlushedUpdatedAtRef.current = next.updatedAt;
+      if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore quota errors
+      }
+      setProfile(next);
+      void sendProfilePut(next, { keepalive: true, forceOverwrite: opts?.forceOverwrite });
+    },
+    [sendProfilePut]
   );
 
   // Helper to update items in the currently active list (and keep legacy shoppingList mirrored)
@@ -1002,9 +1117,12 @@ export function AppShell() {
     (name: string) => {
       const low = name.trim().toLowerCase();
       if (!low) return false;
-      return profile.favoriteProducts.some(
-        (p) => p.label.toLowerCase() === low || p.query.toLowerCase() === low
-      );
+      const cleanLow = cleanProductTitle(name).trim().toLowerCase();
+      return profile.favoriteProducts.some((p) => {
+        const pLabel = p.label.toLowerCase();
+        const pQuery = p.query.toLowerCase();
+        return pLabel === low || pQuery === low || (Boolean(cleanLow) && pLabel === cleanLow);
+      });
     },
     [profile.favoriteProducts]
   );
@@ -1012,56 +1130,65 @@ export function AppShell() {
   const handleToggleWatchProduct = useCallback(
     (item: FlyerItem, targetPrice: number | null) => {
       const lowName = item.name.trim().toLowerCase();
-      const existing = profile.favoriteProducts.find(
-        (p) => p.label.toLowerCase() === lowName
-      );
+      const anatomy = analyzeProductAnatomy(item);
+      const cleanLabel = anatomy.cleanName.trim() || item.name.trim();
+      const cleanLow = cleanLabel.toLowerCase();
+      const existing = profile.favoriteProducts.find((p) => {
+        const pLabel = p.label.toLowerCase();
+        return pLabel === lowName || pLabel === cleanLow;
+      });
       if (existing) {
-        updateProfile((prev) => ({
+        commitProfileImmediately((prev) => ({
           ...prev,
           favoriteProducts: prev.favoriteProducts.filter((p) => p.id !== existing.id),
         }));
         showToast(`Retiré de Mes Favoris`);
         return;
       }
-      const query = item.name.split(/\s+/).slice(0, 3).join(" ");
-      updateProfile((prev) => ({
+      const plan = resolveFavoriteComparisonPlan({
+        query: item.name,
+        label: cleanLabel,
+      });
+      const query = plan.intentQuery || cleanLabel.split(/\s+/).slice(0, 3).join(" ");
+      commitProfileImmediately((prev) => ({
         ...prev,
         favoriteProducts: [
           {
             id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
             query,
-            label: item.name,
+            label: cleanLabel,
             targetPrice,
             preferredUnit: "item",
-            category: suggestFavoriteCategory(item.name, item.aisle),
+            category: suggestFavoriteCategory(cleanLabel, item.aisle),
             referenceImageUrl: null,
             pantryStatus: "low",
             createdAt: new Date().toISOString(),
           },
-          ...prev.favoriteProducts.filter(
-            (p) => p.label.toLowerCase() !== lowName
-          ),
+          ...prev.favoriteProducts.filter((p) => {
+            const pLabel = p.label.toLowerCase();
+            return pLabel !== lowName && pLabel !== cleanLow;
+          }),
         ],
       }));
       showToast(
         targetPrice
           ? `⭐ Suivi dans Mes Favoris : ${query} ≤ ${formatCAD(targetPrice)}`
-          : `⭐ Ajouté à Mes Favoris !`
+          : `⭐ Suivi dans Mes Favoris (${query}) !`
       );
     },
-    [profile.favoriteProducts, updateProfile, showToast]
+    [profile.favoriteProducts, commitProfileImmediately, showToast]
   );
 
   const handleUpdateFavoriteProduct = useCallback(
     (id: string, patch: Partial<FavoriteProduct>) => {
-      updateProfile((prev) => ({
+      commitProfileImmediately((prev) => ({
         ...prev,
         favoriteProducts: prev.favoriteProducts.map((p) =>
           p.id === id ? { ...p, ...patch } : p
         ),
       }));
     },
-    [updateProfile]
+    [commitProfileImmediately]
   );
 
   const listMetrics = useMemo(() => {
@@ -1774,11 +1901,20 @@ export function AppShell() {
                 defaultTimingFilter={appearance.defaultTimingFilter}
                 defaultSort={appearance.defaultPromosSort}
                 favoriteMerchants={profile.favoriteMerchants}
+                favoriteProducts={profile.favoriteProducts}
+                flyers={flyers}
                 isInList={isInList}
                 isWatched={isWatchedProduct}
                 onSelectItem={(it) => setSelectedItem(it)}
                 onAddToList={(it) => handleAddToList(it)}
                 onToggleWatch={handleToggleWatchProduct}
+                onOpenFlyer={(f) => {
+                  setSplitViewActive(false);
+                  setSelectedFlyer(f);
+                  setPendingFlyerId(f.id);
+                  setActiveTab("circulaires");
+                }}
+                onNavigateToFavorites={() => navigateToTab("favoris")}
               />
             )}
 
@@ -1892,27 +2028,33 @@ export function AppShell() {
                   }))
                 }
                 onAddFavoriteProduct={(query, targetPrice, label, extra) =>
-                  updateProfile((prev) => ({
-                    ...prev,
-                    favoriteProducts: [
-                      {
-                        id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-                        query,
-                        label: label || query,
-                        targetPrice,
-                        preferredUnit: "item",
-                        category: extra?.category ?? suggestFavoriteCategory(label || query),
-                        referenceImageUrl: extra?.referenceImageUrl ?? null,
-                        pantryStatus: extra?.pantryStatus ?? "low",
-                        createdAt: new Date().toISOString(),
-                      },
-                      ...prev.favoriteProducts,
-                    ],
-                  }))
+                  commitProfileImmediately((prev) => {
+                    const nowIso = new Date().toISOString();
+                    const customPhoto = extra?.referenceImageUrl ?? null;
+                    return {
+                      ...prev,
+                      favoriteProducts: [
+                        {
+                          id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                          query,
+                          label: label || query,
+                          targetPrice,
+                          preferredUnit: "item",
+                          category: extra?.category ?? suggestFavoriteCategory(label || query),
+                          referenceImageUrl: customPhoto,
+                          referenceImageLocked: Boolean(customPhoto),
+                          photoUpdatedAt: customPhoto ? nowIso : null,
+                          pantryStatus: extra?.pantryStatus ?? "low",
+                          createdAt: nowIso,
+                        },
+                        ...prev.favoriteProducts,
+                      ],
+                    };
+                  })
                 }
                 onUpdateFavoriteProduct={handleUpdateFavoriteProduct}
                 onRemoveFavoriteProduct={(id) =>
-                  updateProfile((prev) => ({
+                  commitProfileImmediately((prev) => ({
                     ...prev,
                     favoriteProducts: prev.favoriteProducts.filter((p) => p.id !== id),
                   }))
@@ -1965,7 +2107,7 @@ export function AppShell() {
                     { query: "fraises", label: "Fraises fraîches", target: 2.99, category: "Fruits & légumes" },
                   ];
                   const now = new Date().toISOString();
-                  updateProfile((prev) => ({
+                  commitProfileImmediately((prev) => ({
                     ...prev,
                     favoriteProducts: starters.map((s, idx) => ({
                       id: `starter-${Date.now()}-${idx}`,
@@ -2027,6 +2169,19 @@ export function AppShell() {
             </aside>
           )}
         </div>
+
+        {/* Transparence & indépendance (anti-faux-positif Safe Browsing) */}
+        <footer className="mt-8 border-t border-[#E5DFD3] pt-4 pb-2 text-[11px] text-[#7F8782] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <p className="leading-relaxed">
+            <strong className="text-[#535C57]">CirculaireQC</strong> est un outil personnel et
+            indépendant de consultation et de comparaison des circulaires d&apos;épicerie au Québec.
+            Non affilié aux bannières mentionnées (Maxi, Super C, IGA, Metro, Provigo, Walmart,
+            Adonis, Costco, etc.) — marques déposées de leurs propriétaires respectifs.
+          </p>
+          <p className="shrink-0 text-[#535C57] font-medium">
+            Aucun mot de passe, NIP ni renseignement bancaire demandé.
+          </p>
+        </footer>
       </main>
 
       {/* Mobile Bottom Navigation Bar */}
@@ -2408,6 +2563,10 @@ export function AppShell() {
                 ...mergeProfileDefaults(data.profile),
                 syncLinkedAt: new Date().toISOString(),
               };
+              serverBaseUpdatedAtRef.current = data.profile.updatedAt;
+              profileRef.current = merged;
+              lastFlushedUpdatedAtRef.current = merged.updatedAt;
+              cloudSyncReadyRef.current = true;
               setProfile(merged);
               localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
               return {
@@ -2453,12 +2612,7 @@ export function AppShell() {
             syncCode: profile.syncCode,
             updatedAt: new Date().toISOString(),
           });
-          setProfile(merged);
-          try {
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
-          } catch {
-            // ignore quota errors
-          }
+          commitProfileImmediately(() => merged, { forceOverwrite: true });
           showToast("Sauvegarde restaurée avec succès !");
           return {
             ok: true,
@@ -2467,10 +2621,13 @@ export function AppShell() {
         }}
         onUpdateAiAccess={async (nextAi: AiAccessConfig) => {
           const nextProfile: UserProfileState = {
-            ...profile,
+            ...profileRef.current,
             aiAccess: nextAi,
             updatedAt: new Date().toISOString(),
           };
+          cloudSyncReadyRef.current = true;
+          profileRef.current = nextProfile;
+          lastFlushedUpdatedAtRef.current = nextProfile.updatedAt;
           setProfile(nextProfile);
           try {
             localStorage.setItem(STORAGE_KEY, JSON.stringify(nextProfile));
@@ -2482,11 +2639,18 @@ export function AppShell() {
             const res = await fetch("/api/profile", {
               method: "PUT",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify(nextProfile),
+              body: JSON.stringify({
+                ...nextProfile,
+                clientUpdatedAt: serverBaseUpdatedAtRef.current ?? nextProfile.updatedAt,
+              }),
             });
             if (!res.ok) {
               showToast("Clé IA enregistrée localement (erreur synchro serveur)");
               return { ok: false, message: "Erreur de synchronisation Cloud." };
+            }
+            const data = (await res.json()) as { profile?: UserProfileState };
+            if (data?.profile?.updatedAt) {
+              serverBaseUpdatedAtRef.current = data.profile.updatedAt;
             }
             showToast(
               nextAi.enabled

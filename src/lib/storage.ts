@@ -1,5 +1,6 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import * as sqlite from "./db";
+import { reconcileProfileWrite } from "./profile-sync";
 import type { FlyerItem, UserProfileState } from "./types";
 
 let supabaseClient: SupabaseClient | null = null;
@@ -130,7 +131,12 @@ export async function recordPriceSnapshotsStore(
   const nowIso = new Date().toISOString();
   const cleanPostal = postalCode.toUpperCase().replace(/\s+/g, "");
   const rows = items
-    .filter((it) => it.price !== null && it.price > 0)
+    .filter(
+      (it) =>
+        it.price !== null &&
+        it.price > 0 &&
+        it.merchant.trim().toLowerCase() !== "circulaire"
+    )
     .map((it) => ({
       flyer_id: it.flyerId,
       flyer_item_id: it.id,
@@ -517,11 +523,16 @@ export async function getUserProfileStore(syncCode: string): Promise<UserProfile
   };
 }
 
-export async function upsertUserProfileStore(profile: UserProfileState): Promise<UserProfileState> {
+export async function upsertUserProfileStore(
+  rawProfile: UserProfileState,
+  options?: { clientUpdatedAt?: string | null; forceOverwrite?: boolean }
+): Promise<UserProfileState> {
   const sb = getSupabase();
-  if (!sb) return sqlite.upsertUserProfile(profile);
+  if (!sb) return sqlite.upsertUserProfile(rawProfile, options);
 
-  const code = (profile.syncCode || sqlite.generateSyncCode()).trim().toUpperCase();
+  const code = (rawProfile.syncCode || sqlite.generateSyncCode()).trim().toUpperCase();
+  const existing = await getUserProfileStore(code).catch(() => null);
+  const profile = reconcileProfileWrite(existing, { ...rawProfile, syncCode: code }, options);
   const updatedAt = new Date().toISOString();
 
   const { error } = await sb.from("user_profiles").upsert(
@@ -557,7 +568,7 @@ export async function upsertUserProfileStore(profile: UserProfileState): Promise
 
   if (error) {
     console.error("[Supabase upsertUserProfile]", error.message);
-    return sqlite.upsertUserProfile(profile);
+    return sqlite.upsertUserProfile(rawProfile, options);
   }
 
   return {

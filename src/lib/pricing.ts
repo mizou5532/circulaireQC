@@ -873,7 +873,7 @@ export function estimateQuickDealScore10(
     | "loyaltyInfo"
     | "shrinkflation"
     | "aisle"
-  > & { isRebateOnly?: boolean }
+  > & { isRebateOnly?: boolean; pageNumber?: number | null }
 ): number {
   const price = item.price;
   if (item.isRebateOnly || price === null || !Number.isFinite(price) || price <= 0) {
@@ -911,6 +911,20 @@ export function estimateQuickDealScore10(
 
   let stapleFloor = 0;
 
+  // Raw unpackaged meat/produce in Flipp's circular feed (e.g. Super C / Maxi) often omits "/lb"
+  // in item.name when no fixed package weight (g/kg/ml/un.) is present. Use price as /lb ONLY for score estimation!
+  const isUnpackagedWeightCandidate =
+    !unit &&
+    !/\b(sac|sacs|caisse|boite|paquet|plateau|pot|bouteille|conserve|\d+\s*(?:g|kg|ml|l|oz|un))\b/.test(
+      text
+    );
+  const inferLbForScore = (maxReasonableLb: number): number | null => {
+    if (perLb !== null) return perLb;
+    if (/\b(lb|lbs|livre|livres)\b/.test(text)) return price;
+    if (isUnpackagedWeightCandidate && price >= 0.79 && price <= maxReasonableLb) return price;
+    return null;
+  };
+
   // Poitrine de poulet désossée (exclut pané/surgelé/charcuterie/bouillon)
   const isNonRawPoultry =
     /\b(pane|panes|panee|panees|breaded|pepite|pepites|nugget|nuggets|croquette|croquettes|tranche|tranches|charcuterie|deli|roti|rotie|bouillon|soupe|broth)\b/.test(
@@ -918,71 +932,98 @@ export function estimateQuickDealScore10(
     );
   if (!isNonRawPoultry && /\bpoitrines?\b/.test(text) && /\b(poulet|chicken)\b/.test(text)) {
     const isBoneless = /\b(desossee?s?|sans os|boneless)\b/.test(text);
-    const lbVal = perLb ?? (/\b(lb|lbs|livre|livres)\b/.test(text) ? price : null);
+    const lbVal = inferLbForScore(9.99);
     if (lbVal !== null) {
       if (isBoneless) {
         if (lbVal <= 4.49) stapleFloor = 9.5;
         else if (lbVal <= 4.99) stapleFloor = 9.0;
         else if (lbVal <= 5.99) stapleFloor = 8.2;
-        else if (lbVal <= 6.79) stapleFloor = 7.3;
+        else if (lbVal <= 6.79) stapleFloor = 7.5;
       } else {
         if (lbVal <= 2.49) stapleFloor = 9.0;
-        else if (lbVal <= 2.99) stapleFloor = 8.2;
+        else if (lbVal <= 2.99) stapleFloor = 8.3;
       }
     }
   } else if (
     !isNonRawPoultry &&
-    /\b(cuisses?|pilons?|poulet entier|poulet frais)\b/.test(text) &&
-    /\bpoulet\b/.test(text)
+    /\b(cuisses?|pilons?|hauts? de cuisse|poulet entier|poulet frais)\b/.test(text) &&
+    /\b(poulet|chicken)\b/.test(text)
   ) {
-    const lbVal = perLb ?? (/\b(lb|lbs|livre|livres)\b/.test(text) ? price : null);
+    const lbVal = inferLbForScore(4.99);
     if (lbVal !== null) {
-      if (lbVal <= 1.99) stapleFloor = 9.1;
-      else if (lbVal <= 2.49) stapleFloor = 8.3;
+      if (lbVal <= 1.99) stapleFloor = 9.2;
+      else if (lbVal <= 2.49) stapleFloor = 8.5;
+      else if (lbVal <= 2.99) stapleFloor = 7.9;
     }
+  }
+
+  // Ailes de poulet & poulet pané surgelé (La Cage, St-Hubert, Flamingo, Pinty's)
+  if (/\b(ailes? de poulet|chicken wings)\b/.test(text)) {
+    if (price <= 6.99) stapleFloor = Math.max(stapleFloor, 9.0);
+    else if (price <= 8.49) stapleFloor = Math.max(stapleFloor, 8.4);
+    else if (price <= 9.99) stapleFloor = Math.max(stapleFloor, 7.8);
+  } else if (
+    /\b(pepites?|lanieres?|languettes?|croquettes?|popcorn)\b/.test(text) &&
+    /\b(poulet|chicken)\b/.test(text)
+  ) {
+    if (price <= 6.99) stapleFloor = Math.max(stapleFloor, 8.9);
+    else if (price <= 8.49) stapleFloor = Math.max(stapleFloor, 8.2);
   }
 
   // Bœuf haché
   if (/\bboeuf\b/.test(text) && /\bhachee?s?\b/.test(text)) {
-    const lbVal = perLb ?? (/\b(lb|lbs|livre|livres)\b/.test(text) ? price : null);
+    const lbVal = inferLbForScore(7.99);
     if (lbVal !== null) {
-      if (lbVal <= 3.99) stapleFloor = Math.max(stapleFloor, 9.1);
-      else if (lbVal <= 4.99) stapleFloor = Math.max(stapleFloor, 8.3);
-      else if (lbVal <= 5.79) stapleFloor = Math.max(stapleFloor, 7.5);
+      if (lbVal <= 3.99) stapleFloor = Math.max(stapleFloor, 9.2);
+      else if (lbVal <= 4.99) stapleFloor = Math.max(stapleFloor, 8.6);
+      else if (lbVal <= 5.79) stapleFloor = Math.max(stapleFloor, 7.8);
     }
   }
 
   // Saumon / truite
-  if (/\b(saumon|truite)\b/.test(text) && !/\b(fume|boite|conserve|chat)\b/.test(text)) {
-    const lbVal = perLb ?? (/\b(lb|livre)\b/.test(text) ? price : null);
+  if (/\b(saumon|truite)\b/.test(text) && !/\b(fume|boite|conserve|chat|poke)\b/.test(text)) {
+    const lbVal = inferLbForScore(12.99);
     if (lbVal !== null) {
       if (lbVal <= 7.99) stapleFloor = Math.max(stapleFloor, 9.2);
-      else if (lbVal <= 9.99) stapleFloor = Math.max(stapleFloor, 8.3);
+      else if (lbVal <= 9.99) stapleFloor = Math.max(stapleFloor, 8.4);
     }
   }
 
   // Beurre (454 g)
-  if (/\bbeurre\b/.test(text) && !/\b(arachide|amande|noisette|corps|karite|biscuit|croissant)\b/.test(text)) {
-    const isStandardPack = (unit?.rawUnit === "g" && unit.quantity >= 400) || /\b454\s*g\b/.test(text);
+  if (/\bbeurre\b/.test(text) && !/\b(arachide|amande|noisette|corps|karite|biscuits?|croissants?|buches?|tartes?)\b/.test(text)) {
+    const isStandardPack =
+      (unit?.rawUnit === "g" && unit.quantity >= 400) ||
+      /\b454\s*g\b/.test(text) ||
+      (!unit && price >= 3.29 && price <= 5.99);
     if (isStandardPack) {
       if (price <= 4.49) stapleFloor = Math.max(stapleFloor, 9.6);
       else if (price <= 4.99) stapleFloor = Math.max(stapleFloor, 9.2);
       else if (price <= 5.49) stapleFloor = Math.max(stapleFloor, 8.3);
-      else if (price <= 5.99) stapleFloor = Math.max(stapleFloor, 7.4);
+      else if (price <= 5.99) stapleFloor = Math.max(stapleFloor, 7.6);
     } else if (per100g !== null) {
       if (per100g <= 1.1) stapleFloor = Math.max(stapleFloor, 9.1);
       else if (per100g <= 1.25) stapleFloor = Math.max(stapleFloor, 8.2);
     }
   }
 
-  // Fromage cheddar / mozzarella en bloc
-  if (/\b(fromage|cheddar|mozzarella)\b/.test(text) && !/\b(pizza|croustille|craquelin|sauce|macaroni)\b/.test(text)) {
+  // Margarine (427–907 g)
+  if (/\bmargarine\b/.test(text)) {
+    if (price <= 2.99) stapleFloor = Math.max(stapleFloor, 8.7);
+    else if (price <= 5.99 && (/\b(850|907)\s*g\b/.test(text) || !unit)) {
+      stapleFloor = Math.max(stapleFloor, 8.1);
+    }
+  }
+
+  // Fromage cheddar / mozzarella / fromage à la crème
+  if (/\b(fromage|cheddar|mozzarella|brie|camembert|bocconcini)\b/.test(text) && !/\b(pizza|croustille|craquelin|sauce|macaroni|gateau)\b/.test(text)) {
     if (per100g !== null) {
       if (per100g <= 1.1) stapleFloor = Math.max(stapleFloor, 9.2);
       else if (per100g <= 1.25) stapleFloor = Math.max(stapleFloor, 8.6);
       else if (per100g <= 1.45) stapleFloor = Math.max(stapleFloor, 7.9);
-    } else if (price <= 4.49 && /\b(400|450)\s*g\b/.test(text)) {
+    } else if (price <= 4.99 && /\b(400|450|500)\s*g\b/.test(text)) {
       stapleFloor = Math.max(stapleFloor, 9.0);
+    } else if (price <= 3.99) {
+      stapleFloor = Math.max(stapleFloor, 8.1);
     }
   }
 
@@ -992,76 +1033,90 @@ export function estimateQuickDealScore10(
       if (perUnit <= 0.25) stapleFloor = Math.max(stapleFloor, 9.2);
       else if (perUnit <= 0.29) stapleFloor = Math.max(stapleFloor, 8.6);
       else if (perUnit <= 0.33) stapleFloor = Math.max(stapleFloor, 7.8);
-    } else if (/\b12\b/.test(text)) {
+    } else if (/\b12\b/.test(text) || (!unit && price >= 2.29 && price <= 3.79)) {
       if (price <= 2.99) stapleFloor = Math.max(stapleFloor, 9.2);
       else if (price <= 3.49) stapleFloor = Math.max(stapleFloor, 8.5);
+      else stapleFloor = Math.max(stapleFloor, 7.9);
     }
   }
 
-  // Petits fruits (fraises, bleuets, framboises)
-  if (/\b(fraises?|bleuets?|framboises?)\b/.test(text) && !/\b(yogourt|confiture|sirop|cereal|biscuit|gateau|boisson|jus)\b/.test(text)) {
+  // Petits fruits (fraises, bleuets, framboises, mûres)
+  if (/\b(fraises?|bleuets?|framboises?|mures?)\b/.test(text) && !/\b(yogourt|confiture|sirop|cereal|biscuit|gateau|boisson|jus)\b/.test(text)) {
     if (price <= 1.99) stapleFloor = Math.max(stapleFloor, 9.4);
     else if (price <= 2.49) stapleFloor = Math.max(stapleFloor, 8.9);
-    else if (price <= 2.99) stapleFloor = Math.max(stapleFloor, 8.2);
+    else if (price <= 2.99) stapleFloor = Math.max(stapleFloor, 8.3);
+    else if (price <= 3.49) stapleFloor = Math.max(stapleFloor, 7.7);
   }
 
-  // Café moulu / grains
-  if (/\bcafe\b/.test(text) && !/\b(creme|biscuit|gateau|glace)\b/.test(text) && per100g !== null) {
-    if (per100g <= 1.75) stapleFloor = Math.max(stapleFloor, 9.0);
-    else if (per100g <= 2.15) stapleFloor = Math.max(stapleFloor, 8.2);
+  // Café moulu / grains / capsules
+  if (/\bcafe\b/.test(text) && !/\b(creme|cremier|biscuit|gateau|glace)\b/.test(text)) {
+    if (per100g !== null) {
+      if (per100g <= 1.75) stapleFloor = Math.max(stapleFloor, 9.0);
+      else if (per100g <= 2.15) stapleFloor = Math.max(stapleFloor, 8.2);
+    } else if (/\b(capsules?|tassimo|k-?cup|nespresso|dosettes?)\b/.test(text) && price <= 6.99) {
+      stapleFloor = Math.max(stapleFloor, 8.5);
+    } else if (price <= 6.99) {
+      stapleFloor = Math.max(stapleFloor, 8.2);
+    }
   }
 
-  // Huile d'olive
-  if (/\bhuile d['’ ]?olive\b/.test(text) && per100ml !== null) {
-    if (per100ml <= 0.99) stapleFloor = Math.max(stapleFloor, 9.1);
-    else if (per100ml <= 1.25) stapleFloor = Math.max(stapleFloor, 8.3);
+  // Huile d'olive & huile végétale
+  if (/\bhuile d['’ ]?olive\b/.test(text)) {
+    if (per100ml !== null) {
+      if (per100ml <= 0.99) stapleFloor = Math.max(stapleFloor, 9.1);
+      else if (per100ml <= 1.25) stapleFloor = Math.max(stapleFloor, 8.3);
+    } else if (price <= 8.99) {
+      stapleFloor = Math.max(stapleFloor, 8.3);
+    }
   }
 
-  // Pâtes sèches
-  if (/\b(pates|spaghetti|penne|macaroni|fusilli)\b/.test(text) && !/\b(sauce|salade|repas|surgele)\b/.test(text)) {
-    if (price <= 1.19) stapleFloor = Math.max(stapleFloor, 9.1);
-    else if (price <= 1.49) stapleFloor = Math.max(stapleFloor, 8.4);
+  // Pâtes sèches, sauces pâtes, soupes & bouillons, légumineuses/conserves
+  if (/\b(pates|spaghetti|penne|macaroni|fusilli|rigatoni)\b/.test(text) && !/\b(sauce|salade|repas|surgele)\b/.test(text)) {
+    if (price <= 1.29) stapleFloor = Math.max(stapleFloor, 9.1);
+    else if (price <= 1.79) stapleFloor = Math.max(stapleFloor, 8.3);
+  } else if (/\b(sauce (?:pates|tomate|spaghetti|marinara)|classico)\b/.test(text) && price <= 2.79) {
+    stapleFloor = Math.max(stapleFloor, 8.2);
+  } else if (/\b(bouillon|soupe)\b/.test(text) && !/\bnouille\b/.test(text) && price <= 1.99) {
+    stapleFloor = Math.max(stapleFloor, 8.1);
   }
 
-  // Papier hygiénique
-  if (/\bpapier hygienique\b/.test(text) && perUnit !== null) {
-    if (perUnit <= 0.42) stapleFloor = Math.max(stapleFloor, 9.0);
-    else if (perUnit <= 0.55) stapleFloor = Math.max(stapleFloor, 8.2);
+  // Papier hygiénique & essuie-tout
+  if (/\bpapier hygienique\b/.test(text)) {
+    if (perUnit !== null) {
+      if (perUnit <= 0.42) stapleFloor = Math.max(stapleFloor, 9.0);
+      else if (perUnit <= 0.55) stapleFloor = Math.max(stapleFloor, 8.2);
+    } else if (price <= 6.99) {
+      stapleFloor = Math.max(stapleFloor, 8.2);
+    }
   }
 
-  // General low-price produce highlight (under $1.49/lb for apples, potatoes, onions, carrots)
-  if (
-    item.aisle === "Fruits & légumes" &&
-    /\b(pommes?|patates?|pommes? de terre|carottes?|oignons?|bananes?|courges?)\b/.test(text) &&
-    perLb !== null &&
-    perLb <= 1.19
-  ) {
-    stapleFloor = Math.max(stapleFloor, 8.4);
-  }
-
-  // V4.1 Additional Quebec weekly grocery staples (catches front-page deals even without originalPrice!)
-  // Porc frais (côtelettes, filet, rôti, porc haché)
+  // Porc frais (côtelettes, filet, rôti, porc haché) & Saucisses / Jambon
   if (
     /\bporc\b/.test(text) &&
     !/\b(saucisse|bacon|jambon|charcuterie|bouillon)\b/.test(text)
   ) {
-    const lbVal = perLb ?? (/\b(lb|lbs|livre|livres)\b/.test(text) ? price : null);
+    const lbVal = inferLbForScore(5.49);
     if (lbVal !== null) {
       if (lbVal <= 2.49) stapleFloor = Math.max(stapleFloor, 9.1);
       else if (lbVal <= 2.99) stapleFloor = Math.max(stapleFloor, 8.6);
-      else if (lbVal <= 3.79) stapleFloor = Math.max(stapleFloor, 7.9);
+      else if (lbVal <= 3.99) stapleFloor = Math.max(stapleFloor, 8.0);
     }
+  } else if (/\bsaucisses?\b/.test(text) && price <= 4.49) {
+    stapleFloor = Math.max(stapleFloor, 8.3);
+  } else if (/\b(jambon|charcuterie|dinde tranchee|poulet tranche)\b/.test(text) && price <= 4.99) {
+    stapleFloor = Math.max(stapleFloor, 8.0);
   }
 
-  // Bœuf (steak, rôti, cubes)
+  // Bœuf (steak, rôti, cubes) & Veau
   if (
-    /\b(boeuf|bifteck|steak|roti de boeuf|contre-filet|haut de surlonge)\b/.test(text) &&
+    /\b(boeuf|bifteck|steak|roti de boeuf|roti de palette|contre-filet|haut de surlonge)\b/.test(text) &&
     !/\b(hache|bouillon|soupe|sauce|epice|chat|chien)\b/.test(text)
   ) {
-    const lbVal = perLb ?? (/\b(lb|lbs|livre|livres)\b/.test(text) ? price : null);
+    const lbVal = inferLbForScore(11.99);
     if (lbVal !== null) {
-      if (lbVal <= 6.99) stapleFloor = Math.max(stapleFloor, 9.0);
-      else if (lbVal <= 8.99) stapleFloor = Math.max(stapleFloor, 8.2);
+      if (lbVal <= 6.99) stapleFloor = Math.max(stapleFloor, 9.1);
+      else if (lbVal <= 8.99) stapleFloor = Math.max(stapleFloor, 8.4);
+      else if (lbVal <= 9.99) stapleFloor = Math.max(stapleFloor, 7.8);
     }
   }
 
@@ -1069,92 +1124,112 @@ export function estimateQuickDealScore10(
   if (/\bbacon\b/.test(text) && !/\b(saveur|croustille|craquelin|trempette|salade|soupe)\b/.test(text)) {
     if (price <= 3.99) stapleFloor = Math.max(stapleFloor, 9.1);
     else if (price <= 4.99) stapleFloor = Math.max(stapleFloor, 8.4);
-    else if (price <= 5.49) stapleFloor = Math.max(stapleFloor, 7.7);
+    else if (price <= 5.49) stapleFloor = Math.max(stapleFloor, 7.8);
   }
 
   // Crevettes & thon en boîte
   if (/\bcrevettes?\b/.test(text) && !/\b(saveur|nouille|ramen|croustille)\b/.test(text)) {
-    if (price <= 6.99) stapleFloor = Math.max(stapleFloor, 8.7);
-    else if (price <= 8.49) stapleFloor = Math.max(stapleFloor, 8.0);
-  } else if (/\bthon\b/.test(text) && !/\b(chat|salade preparee)\b/.test(text) && price <= 1.29) {
+    if (price <= 6.99) stapleFloor = Math.max(stapleFloor, 8.8);
+    else if (price <= 8.99) stapleFloor = Math.max(stapleFloor, 8.2);
+  } else if (/\bthon\b/.test(text) && !/\b(chat|salade preparee)\b/.test(text) && price <= 1.49) {
     stapleFloor = Math.max(stapleFloor, 8.5);
   }
 
-  // Lait (2 L / 4 L)
+  // Lait (2 L / 4 L / PurFiltre / Sans lactose)
   if (
     /\blait\b/.test(text) &&
-    !/\b(chocolat|laitue|corporel|demaquillant|evapore|condense|coco)\b/.test(text)
+    !/\b(chocolat|laitue|corporel|demaquillant|evapore|condense|coco|nutella|tartinade|poule)\b/.test(text)
   ) {
     if (per100ml !== null) {
       if (per100ml <= 0.19) stapleFloor = Math.max(stapleFloor, 8.7);
-      else if (per100ml <= 0.22) stapleFloor = Math.max(stapleFloor, 8.0);
-    } else if (/\b2\s*l\b/.test(text) && price <= 4.19) {
+      else if (per100ml <= 0.24) stapleFloor = Math.max(stapleFloor, 8.1);
+    } else if (/\b(pur\s*filtre|sans lactose|microfiltre)\b/.test(text) && price <= 4.99) {
+      stapleFloor = Math.max(stapleFloor, 8.5);
+    } else if (/\b2\s*l\b/.test(text) && price <= 4.49) {
       stapleFloor = Math.max(stapleFloor, 8.2);
     } else if (/\b4\s*l\b/.test(text) && price <= 7.79) {
       stapleFloor = Math.max(stapleFloor, 8.3);
     }
   }
 
-  // Yogourt (pot 650–750 g)
+  // Yogourt (pot 650–750 g ou multipack)
   if (/\b(yogourt|yaourt)\b/.test(text) && !/\b(glace|barre|biscuit)\b/.test(text)) {
     if (per100g !== null) {
       if (per100g <= 0.42) stapleFloor = Math.max(stapleFloor, 8.8);
-      else if (per100g <= 0.52) stapleFloor = Math.max(stapleFloor, 8.1);
-    } else if (price <= 2.99 && /\b(650|750)\s*g\b/.test(text)) {
-      stapleFloor = Math.max(stapleFloor, 8.6);
+      else if (per100g <= 0.55) stapleFloor = Math.max(stapleFloor, 8.1);
+    } else if (price <= 3.49) {
+      stapleFloor = Math.max(stapleFloor, 8.3);
     }
   }
 
-  // Fruits & légumes populaires au Québec (raisins, clémentines, avocats, tomates, poivrons, brocoli, concombres, laitue, melons, mangues, oranges)
+  // Fruits & légumes populaires au Québec
   if (item.aisle === "Fruits & légumes") {
-    if (/\b(raisins?|clementines?|mandarines?|oranges?|peches?|nectarines?|prunes?|cerises?)\b/.test(text)) {
-      const lbVal = perLb ?? (/\b(lb|livre)\b/.test(text) ? price : null);
-      if (lbVal !== null && lbVal <= 1.99) stapleFloor = Math.max(stapleFloor, 8.8);
+    if (/\b(pommes?|poires?|raisins?|clementines?|mandarines?|oranges?|peches?|nectarines?|prunes?|cerises?)\b/.test(text)) {
+      const lbVal = inferLbForScore(3.49);
+      if (lbVal !== null && lbVal <= 1.49) stapleFloor = Math.max(stapleFloor, 9.0);
+      else if (lbVal !== null && lbVal <= 1.99) stapleFloor = Math.max(stapleFloor, 8.6);
       else if (lbVal !== null && lbVal <= 2.49) stapleFloor = Math.max(stapleFloor, 8.1);
+      else if (price <= 2.99) stapleFloor = Math.max(stapleFloor, 8.2);
+    } else if (
+      /\b(avocats?|brocoli|chou-?fleur|concombres?|laitue|romaine|coeurs? de laitue|epinards?|tomates?|poivrons?|celeri|cantaloup|melon|ananas|mangues?|carottes?|oignons?|patates?|pommes? de terre|champignons?|courges?|courgettes?)\b/.test(
+        text
+      )
+    ) {
+      if (price <= 1.49) stapleFloor = Math.max(stapleFloor, 9.0);
+      else if (price <= 1.99) stapleFloor = Math.max(stapleFloor, 8.5);
       else if (price <= 2.99) stapleFloor = Math.max(stapleFloor, 8.0);
-    } else if (/\b(avocats?|brocoli|chou-?fleur|concombre|laitue|romaine|epinards?|tomates?|poivrons?|celeri|cantaloup|melon|ananas|mangues?)\b/.test(text)) {
-      if (price <= 1.49) stapleFloor = Math.max(stapleFloor, 8.9);
-      else if (price <= 1.99) stapleFloor = Math.max(stapleFloor, 8.3);
-      else if (price <= 2.49) stapleFloor = Math.max(stapleFloor, 7.8);
     }
   }
 
-  // Boissons populaires (Red Bull, Monster, caisse 12 boissons gazeuses / eau pétillante, jus)
-  if (/\b(red\s*bull|monster)\b/.test(text)) {
+  // Boissons populaires (Red Bull, Monster, caisse boissons gazeuses / eau pétillante, jus)
+  if (/\b(red\s*bull|monster)\b/.test(text) && !/\b(monster\s+jam|vehicule)\b/.test(text)) {
     const canPrice = unit?.perContainerPrice ?? (/\b4\s*[x×]/.test(text) ? price / 4 : null);
     if (canPrice !== null && canPrice <= 1.85) stapleFloor = Math.max(stapleFloor, 8.9);
     else if (canPrice !== null && canPrice <= 2.15) stapleFloor = Math.max(stapleFloor, 8.2);
     else if (price <= 2.29) stapleFloor = Math.max(stapleFloor, 8.0);
   } else if (
-    /\b(coca-?cola|pepsi|7\s*up|sprite|ginger ale|montellier|perrier|bubly|aha|eau petillante|boissons? gazeuses?)\b/.test(text) &&
-    /\b12\b/.test(text)
+    /\b(coca-?cola|pepsi|7\s*up|sprite|ginger ale|canada dry|montellier|perrier|bubly|aha|eau petillante|boissons? gazeuses?)\b/.test(text)
   ) {
-    if (price <= 5.49) stapleFloor = Math.max(stapleFloor, 8.7);
-    else if (price <= 6.49) stapleFloor = Math.max(stapleFloor, 8.0);
+    if (/\b24\b/.test(text) && price <= 10.99) stapleFloor = Math.max(stapleFloor, 8.8);
+    else if (/\b12\b/.test(text) && price <= 5.99) stapleFloor = Math.max(stapleFloor, 8.6);
+    else if (/\b12\b/.test(text) && price <= 6.79) stapleFloor = Math.max(stapleFloor, 8.0);
+    else if (/\b2\s*l\b/.test(text) && price <= 1.99) stapleFloor = Math.max(stapleFloor, 8.4);
   } else if (/\b(jus d'orange|jus de pomme|oasis|tropicana|simply)\b/.test(text)) {
     if (price <= 2.49) stapleFloor = Math.max(stapleFloor, 8.7);
-    else if (price <= 3.49) stapleFloor = Math.max(stapleFloor, 8.0);
+    else if (price <= 3.49) stapleFloor = Math.max(stapleFloor, 8.1);
   }
 
-  // Pain, bagels, céréales, beurre d'arachide, croustilles, crème glacée, pizza surgelée
-  if (/\b(pain tranche|pain blanc|pain ble|bagels?)\b/.test(text) && price <= 2.49) {
+  // Pain, bagels, céréales, beurre d'arachide, croustilles, biscuits/craquelins, crème glacée, pizza surgelée
+  if (/\b(pain tranche|pain blanc|pain ble|bagels?|tortillas?|muffins? anglais)\b/.test(text) && price <= 2.79) {
     stapleFloor = Math.max(stapleFloor, 8.4);
-  } else if (/\bcereales?\b/.test(text) && !/\bbarre\b/.test(text) && price <= 2.99) {
+  } else if (/\b(cereales?|gruau|barres? tendres?)\b/.test(text) && price <= 2.99) {
+    stapleFloor = Math.max(stapleFloor, 8.5);
+  } else if (/\bbeurre d'?arachide\b/.test(text) && price <= 5.49) {
     stapleFloor = Math.max(stapleFloor, 8.6);
-  } else if (/\bbeurre d'?arachide\b/.test(text) && /\b1\s*kg\b/.test(text) && price <= 4.99) {
-    stapleFloor = Math.max(stapleFloor, 8.8);
   } else if (/\b(croustilles|chips|doritos|lays|ruffles|tostitos|miss vickie)\b/.test(text)) {
     if (price <= 2.49) stapleFloor = Math.max(stapleFloor, 8.6);
-    else if (price <= 2.99) stapleFloor = Math.max(stapleFloor, 7.9);
-  } else if (/\b(creme glacee|gelato|sorbet|haagen-?dazs|coaticook|chapman)\b/.test(text) && price <= 3.99) {
-    stapleFloor = Math.max(stapleFloor, 8.6);
+    else if (price <= 2.99) stapleFloor = Math.max(stapleFloor, 8.0);
+  } else if (/\b(biscuits?|craquelins?|oreo|leclerc|christie|ritz|breton|triscuit)\b/.test(text) && !/\b(chien|chat)\b/.test(text) && price <= 2.99) {
+    stapleFloor = Math.max(stapleFloor, 8.2);
+  } else if (/\b(creme glacee|gelato|sorbet|haagen-?dazs|coaticook|chapman)\b/.test(text) && price <= 4.49) {
+    stapleFloor = Math.max(stapleFloor, 8.5);
   } else if (/\bpizza\b/.test(text) && item.aisle === "Surgelés") {
-    if (price <= 3.79) stapleFloor = Math.max(stapleFloor, 8.7);
-    else if (price <= 4.49) stapleFloor = Math.max(stapleFloor, 8.0);
+    if (price <= 3.99) stapleFloor = Math.max(stapleFloor, 8.8);
+    else if (price <= 4.99) stapleFloor = Math.max(stapleFloor, 8.1);
   }
 
   if (stapleFloor > 0) {
     score = Math.max(score, stapleFloor);
+  }
+
+  // Page 1 Front-Cover recognition: retailers put their flagship weekly loss leaders on Page 1!
+  if (
+    item.pageNumber === 1 &&
+    item.aisle !== "Pharmacie & maison" &&
+    item.aisle !== "Autres" &&
+    price <= 18.99
+  ) {
+    score = Math.max(score + 0.35, 7.9);
   }
 
   // 3. Loyalty reward boost

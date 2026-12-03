@@ -505,7 +505,7 @@ export function classifyProductIdentity(input: ProductMatchInput): ProductIdenti
   } else if (
     /\bbeurre\b/.test(full) &&
     input.unitInfo?.rawUnit !== "ml" &&
-    !/\b(biscuit|croissant|brioche|tarte|gateau|caramel|poulet au beurre|butter chicken|sauce|mais|popcorn|croustille|craquelin|haricot|courge|lait de beurre|babeurre|buttermilk)\b/.test(
+    !/\b(biscuits?|biscuiteries?|croissants?|brioches?|tartes?|tartelettes?|gateaux?|buches?|pralinee?s?|creme au beurre|caramel|poulet au beurre|butter chicken|sauces?|mais|popcorn|croustilles?|craquelins?|sables?|haricots?|courges?|pates?\s+brisees?|feuilletes?|lait de beurre|babeurre|buttermilk)\b/.test(
       full
     )
   ) {
@@ -534,7 +534,7 @@ export function classifyProductIdentity(input: ProductMatchInput): ProductIdenti
 
   // --- 2. CHICKEN & POULTRY ---
   else if (
-    /\b(poulet|chicken|pilon|pilons|cuisse|cuisses|poitrine|poitrines|aile|ailes|pepite|pepites|croquette|croquettes|nugget|nuggets)\b/.test(
+    /\b(poulet|chicken|pilon|pilons|cuisse|cuisses|poitrine|poitrines|aile|ailes|pepite|pepites|croquette|croquettes|languette|languettes|nugget|nuggets)\b/.test(
       full
     ) &&
     !/\b(bouillon|soupe|broth|soup|ramen|nouilles|sauce|chat|chien|cat|dog|epice|assaisonnement|tourtiere|pate au poulet|pizza|poutine|lasagne|salade|burrito|wrap|empanada|dumpling|gyoza|samosa)\b/.test(
@@ -544,6 +544,13 @@ export function classifyProductIdentity(input: ProductMatchInput): ProductIdenti
   ) {
     if (attrs.prepForm === "deli_sliced") {
       family = "chicken_deli";
+    } else if (
+      attrs.prepForm === "breaded_frozen" &&
+      /\b(pepite|pepites|croquette|croquettes|languette|languettes|nugget|nuggets|popcorn|laniere|lanieres)\b/.test(
+        title
+      )
+    ) {
+      family = "chicken_breaded_frozen";
     } else if (/\b(aile|ailes|wings)\b/.test(full)) {
       family = "chicken_wings";
     } else if (attrs.prepForm === "breaded_frozen") {
@@ -606,7 +613,7 @@ export function classifyProductIdentity(input: ProductMatchInput): ProductIdenti
   ) {
     family = "eggs";
   } else if (
-    /\b(fromage|cheddar|mozzarella|marbre|monterey|gouda|havarti|suisse)\b/.test(full) &&
+    /\b(fromage|cheddar|mozzarella|marbre|monterey|gouda|havarti|suisse|parmigiano|parmesan|reggiano|pecorino|brie|camembert)\b/.test(full) &&
     !/\b(pizza|croustille|craquelin|sauce|macaroni|lasagne|burger|bagel|pain|bouch|batonnet|biscuit|soupe|gateau|cheesecake)\b/.test(
       full
     )
@@ -628,14 +635,16 @@ export function classifyProductIdentity(input: ProductMatchInput): ProductIdenti
   } else if (
     /\b(boisson|lait)\b/.test(full) &&
     /\b(amande|avoine|soya|soja|coco|cajou|vegetal)\b/.test(full) &&
-    !/\b(chocolat|biscuit|yogourt|creme glacee)\b/.test(full)
+    !/\b(chocolat|biscuit|yogourt|creme glacee)\b/.test(full) &&
+    !/^\s*lait\b.*\bou\s+(?:silk|boissons?\s+vegetales?)\b/.test(title)
   ) {
     family = "plant_milk";
   } else if (
     /\blait\b/.test(title) &&
-    !/\b(chocolat au lait|chocolat|condense|evapore|poudre|coco|amande|avoine|soya|soja|creme|beurre|fromage|yogourt|pain|biscuit|savon|lotion|corps|frappe|frappes|aromatise|aromatises|fouette|milkshake|cafe|latte|fraise|vanille|bebe|maternise|preparation pour nourrissons)\b/.test(
-      full
-    )
+    !/\b(nutella|tartinades?|noisettes?|cacao|lait de poule|eggnog|parmigiano|parmesan|reggiano|pecorino|au lait de (?:vache|brebis|chevre)|chocolat au lait|condense|evapore|poudre|coco|amande|avoine|soya|soja|creme|beurre|fromage|yogourt|pain|biscuits?|savon|lotion|corps|frappe|frappes|aromatise|aromatises|fouette|milkshake|cafe|latte|fraise|vanille|bebe|maternise|preparation pour nourrissons)\b/.test(
+      full.replace(/\blait\s+ou\s+lait\s+au\s+chocolat\b/g, "lait")
+    ) &&
+    (!/\bchocolat\b/.test(full.replace(/\blait\s+ou\s+lait\s+au\s+chocolat\b/g, "lait")))
   ) {
     family = "milk_dairy";
   }
@@ -702,6 +711,9 @@ export function classifyProductIdentity(input: ProductMatchInput): ProductIdenti
   if (family === "other") {
     if (
       /\b(red\s*bull|monster|guru|celsius|rockstar|alani\s*nu|reign|boisson\s+energisante|energy\s+drink)\b/.test(
+        full
+      ) &&
+      !/\b(monster\s+jam|monster\s+high|vehicules?|echelle|jouets?|figurines?|tubbz|camions?|peluches?|lego|jeux?)\b/.test(
         full
       )
     ) {

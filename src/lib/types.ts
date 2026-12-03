@@ -318,6 +318,12 @@ export interface FavoriteProduct {
   /** V4 : Garde-manger intelligent, catégorie et image de référence studio */
   category?: FavoriteProductCategory;
   referenceImageUrl?: string | null;
+  /** V4.2 : Verrou explicite quand l'utilisateur a choisi/collé lui-même sa photo (jamais remplacée auto) */
+  referenceImageLocked?: boolean;
+  /** V4.2 : Photo studio résolue automatiquement mise en cache dans le profil pour éviter tout clignotement au F5 */
+  autoImageUrl?: string | null;
+  /** V4.2 : Horodatage ISO du dernier choix photo utilisateur (protège contre l'écrasement par un vieil onglet/PC) */
+  photoUpdatedAt?: string | null;
   pantryStatus?: "ok" | "low";
   restockIntervalDays?: number | null;
   lastPurchasedAt?: string | null;

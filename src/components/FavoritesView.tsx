@@ -36,9 +36,11 @@ import {
   extractAvailableOfferFacets,
   getSmartExclusionPresets,
   isPlantBasedExcludedForFavorite,
+  resolveFavoriteComparisonPlan,
   sortFavoriteOffers,
   summarizeFavoriteFilters,
   type AvailableOfferFacets,
+  type FavoriteComparisonPlan,
 } from "@/lib/favorite-filters";
 import { formatQuebecFlyerTitle } from "@/lib/flyer-title";
 import { isPriceMatchEligible } from "@/lib/item-actions";
@@ -140,11 +142,14 @@ interface EnrichedWatchOffer {
 
 interface EvaluatedWatchRow {
   fav: FavoriteProduct;
+  plan: FavoriteComparisonPlan;
   category: FavoriteProductCategory;
   /** All timing-matched offers before per-product personalization filters (used to discover brands/variants!) */
   allOffers: EnrichedWatchOffer[];
   /** Filtered & sorted offers according to fav.filters and fav.offerSort */
   offers: EnrichedWatchOffer[];
+  /** Upcoming next-week offers ready as an automatic bridge when En cours has 0–2 offers */
+  upcomingPreviewOffers: EnrichedWatchOffer[];
   facets: AvailableOfferFacets;
   effectiveSort: FavoriteOfferSort;
   filterPills: string[];
@@ -166,8 +171,9 @@ function evaluateWatchProduct(
 ): EvaluatedWatchRow {
   const category: FavoriteProductCategory =
     fav.category ?? suggestFavoriteCategory(fav.label || fav.query);
+  const plan = resolveFavoriteComparisonPlan(fav);
 
-  const matched = selectAlertMatches(rawOffers, fav.query, 32, {
+  const matched = selectAlertMatches(rawOffers, plan.intentQuery, 40, {
     timingFilter,
     now,
     includeExpired: false,
@@ -180,8 +186,35 @@ function evaluateWatchProduct(
     score10: estimateQuickDealScore10(item),
   }));
 
-  const facets = extractAvailableOfferFacets(allOffers);
   const effectiveSort: FavoriteOfferSort = fav.offerSort ?? defaultSort;
+
+  // Smart bridge: when viewing "En cours", also inspect "Semaine prochaine" so Wednesday evening / preview deals are never hidden!
+  let upcomingPreviewOffers: EnrichedWatchOffer[] = [];
+  if (timingFilter === "active") {
+    const upRaw = selectAlertMatches(rawOffers, plan.intentQuery, 24, {
+      timingFilter: "upcoming",
+      now,
+      includeExpired: false,
+    });
+    const activeIds = new Set(allOffers.map((o) => o.item.id));
+    const upEnriched: EnrichedWatchOffer[] = upRaw
+      .filter((it) => !activeIds.has(it.id))
+      .map((item) => ({
+        item,
+        anatomy: analyzeProductAnatomy(item),
+        timing: resolveOfferTiming(item, now),
+        score10: estimateQuickDealScore10(item),
+      }));
+    upcomingPreviewOffers = sortFavoriteOffers(
+      applyFavoriteProductFilters(upEnriched, fav),
+      effectiveSort
+    );
+  }
+
+  // Facets include both active and upcoming offers when active is empty so brand/variant chips are always populated
+  const facets = extractAvailableOfferFacets(
+    allOffers.length > 0 ? allOffers : upcomingPreviewOffers
+  );
   const filtered = applyFavoriteProductFilters(allOffers, fav);
   const enriched = sortFavoriteOffers(filtered, effectiveSort);
   const filterPills = summarizeFavoriteFilters(fav);
@@ -190,11 +223,14 @@ function evaluateWatchProduct(
 
   if (!best || best.item.price === null) {
     const filteredOutCount = allOffers.length - enriched.length;
+    const bestUp = upcomingPreviewOffers[0] ?? null;
     return {
       fav,
+      plan,
       category,
       allOffers,
       offers: enriched,
+      upcomingPreviewOffers,
       facets,
       effectiveSort,
       filterPills,
@@ -203,18 +239,22 @@ function evaluateWatchProduct(
       signalBadge:
         filteredOutCount > 0
           ? "🎛️ Filtré (0 exact)"
-          : timingFilter === "upcoming"
-            ? "⚪ Pas en avant-première"
-            : "⚪ Hors circulaire",
+          : bestUp
+            ? `🟣 Sem. proc. (${upcomingPreviewOffers.length})`
+            : timingFilter === "upcoming"
+              ? "⚪ Pas en avant-première"
+              : "⚪ Hors circulaire",
       signalReason:
         filteredOutCount > 0
           ? `${filteredOutCount} offre${filteredOutCount > 1 ? "s" : ""} masquée${filteredOutCount > 1 ? "s" : ""} par tes filtres personnalisés — élargis en mode Général si besoin.`
-          : timingFilter === "upcoming"
-            ? "Pas encore annoncé dans les circulaires de la semaine prochaine."
-            : "Aucun spécial actif repéré dans les circulaires cette semaine.",
+          : bestUp
+            ? `Pas en spécial aujourd'hui, mais ${upcomingPreviewOffers.length} offre${upcomingPreviewOffers.length > 1 ? "s" : ""} dès la semaine prochaine (${bestUp.item.priceDisplay} chez ${bestUp.item.merchant}) !`
+            : timingFilter === "upcoming"
+              ? "Pas encore annoncé dans les circulaires de la semaine prochaine."
+              : "Aucun spécial actif repéré dans les circulaires cette semaine.",
       gaugePct: 60,
       hitTarget: false,
-      urgencyRank: fav.pantryStatus === "low" ? 3 : 4,
+      urgencyRank: bestUp ? 2 : fav.pantryStatus === "low" ? 3 : 4,
     };
   }
 
@@ -265,9 +305,11 @@ function evaluateWatchProduct(
 
   return {
     fav,
+    plan,
     category,
     allOffers,
     offers: enriched,
+    upcomingPreviewOffers,
     facets,
     effectiveSort,
     filterPills,
@@ -358,6 +400,8 @@ export function FavoritesView({
 
   // Inline editing states for the selected product card
   const [editingMeta, setEditingMeta] = useState(false);
+  const [editLabelStr, setEditLabelStr] = useState("");
+  const [editQueryStr, setEditQueryStr] = useState("");
   const [editTargetStr, setEditTargetStr] = useState("");
   const [editCategory, setEditCategory] = useState<FavoriteProductCategory>("Essentiels");
 
@@ -367,8 +411,10 @@ export function FavoritesView({
     flyers: FlyerSummary[];
   } | null>(null);
 
-  // Fetch raw search results for every watched product (cached 15 min)
-  const favSignature = `favs:v41:${postalCode}:${favoriteProducts.map((f) => `${f.id}:${f.query}`).join(",")}`;
+  // Fetch broad multi-store search results for every watched product (cached 15 min)
+  const favSignature = `favs:v42:${postalCode}:${favoriteProducts
+    .map((f) => `${f.id}:${f.query}:${f.label}`)
+    .join(",")}`;
   const [cacheTick, setCacheTick] = useState(0);
   const [nowMs] = useState<number>(() => Date.now());
 
@@ -388,16 +434,16 @@ export function FavoritesView({
 
     Promise.all(
       favoriteProducts.map(async (fav) => {
-        const searchKey = `search:v2:${fav.query.trim().toLowerCase()}:${postalCode}`;
+        const searchKey = `search:broad:v42:${fav.query.trim().toLowerCase()}:${fav.label.trim().toLowerCase()}:${postalCode}`;
         const existing = getClientCache<FlyerItem[]>(searchKey);
         if (existing) {
           return [fav.id, existing] as const;
         }
         try {
           const r = await fetch(
-            `/api/search?q=${encodeURIComponent(fav.query)}&postalCode=${encodeURIComponent(
-              postalCode
-            )}`
+            `/api/search?q=${encodeURIComponent(fav.query)}&label=${encodeURIComponent(
+              fav.label
+            )}&broad=1&postalCode=${encodeURIComponent(postalCode)}`
           );
           const data = (await r.json()) as { items?: FlyerItem[] };
           const all = data.items ?? [];
@@ -535,6 +581,8 @@ export function FavoritesView({
   }, []);
 
   const handleOpenEditMeta = (row: EvaluatedWatchRow) => {
+    setEditLabelStr(row.fav.label);
+    setEditQueryStr(row.fav.query);
     setEditTargetStr(row.fav.targetPrice !== null ? String(row.fav.targetPrice) : "");
     setEditCategory(row.category);
     setEditingMeta(true);
@@ -543,7 +591,11 @@ export function FavoritesView({
   const handleSaveEditMeta = (favId: string) => {
     if (!onUpdateFavoriteProduct) return;
     const parsedTarget = Number.parseFloat(editTargetStr.replace(",", ".").replace(/[^0-9.]/g, ""));
+    const cleanLabel = editLabelStr.trim();
+    const cleanQuery = editQueryStr.trim();
     onUpdateFavoriteProduct(favId, {
+      ...(cleanLabel ? { label: cleanLabel } : {}),
+      ...(cleanQuery ? { query: cleanQuery } : {}),
       targetPrice: Number.isFinite(parsedTarget) && parsedTarget > 0 ? Math.round(parsedTarget * 100) / 100 : null,
       category: editCategory,
     });
@@ -655,7 +707,18 @@ export function FavoritesView({
               query={row.fav.query}
               label={row.fav.label}
               customImageUrl={row.fav.referenceImageUrl}
+              isLocked={Boolean(row.fav.referenceImageLocked)}
+              autoImageUrl={row.fav.autoImageUrl}
               fallbackOfferImageUrl={best?.item.cutoutImageUrl}
+              onResolvedImage={
+                onUpdateFavoriteProduct
+                  ? (url) => {
+                      if (!row.fav.referenceImageLocked && !row.fav.autoImageUrl) {
+                        onUpdateFavoriteProduct(row.fav.id, { autoImageUrl: url });
+                      }
+                    }
+                  : undefined
+              }
               onEditClick={
                 onUpdateFavoriteProduct ? () => setPhotoPickerFav(row.fav) : undefined
               }
@@ -667,7 +730,7 @@ export function FavoritesView({
                 type="button"
                 onClick={() => setPhotoPickerFav(row.fav)}
                 className="inline-flex items-center gap-1 rounded-lg border border-[#E5DFD3] bg-[#FAF8F4] px-2 py-0.5 text-[10px] font-bold text-[#114B3C] hover:border-[#114B3C] hover:bg-[#E6F2EE] transition cursor-pointer"
-                title="Choisir une autre photo produit, coller (Ctrl+V) ou importer une image"
+                title="Choisir une photo dans la banque de base, coller (Ctrl+V) ou importer ta propre image"
               >
                 <Camera className="h-3 w-3" />
                 Photo
@@ -702,7 +765,7 @@ export function FavoritesView({
                     type="button"
                     onClick={() => (editingMeta ? setEditingMeta(false) : handleOpenEditMeta(row))}
                     className="rounded-lg border border-[#E5DFD3] bg-[#FAF8F4] p-1.5 text-[#535C57] hover:border-[#114B3C] hover:text-[#114B3C] cursor-pointer"
-                    title="Modifier le prix cible ou la catégorie"
+                    title="Modifier le nom, le mot-clé comparé, le prix cible ou la catégorie"
                     aria-label="Modifier ce produit suivi"
                   >
                     <Pencil className="h-3.5 w-3.5" />
@@ -747,11 +810,11 @@ export function FavoritesView({
           </div>
         </div>
 
-        {/* Inline Target Price & Category Editor */}
+        {/* Inline Name, Search Keyword, Target Price & Category Editor */}
         {editingMeta && onUpdateFavoriteProduct && (
           <div className="rounded-xl border border-[#B6DDD0] bg-[#F3FAF7] p-3 space-y-2.5 text-xs">
             <div className="font-extrabold text-[#114B3C] flex items-center justify-between">
-              <span>Prix cible &amp; catégorie</span>
+              <span>Personnaliser le produit &amp; la comparaison</span>
               <button
                 type="button"
                 onClick={() => setEditingMeta(false)}
@@ -762,12 +825,34 @@ export function FavoritesView({
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <label className="space-y-1">
+                <span className="text-[11px] font-bold text-[#535C57]">Nom affiché</span>
+                <input
+                  type="text"
+                  value={editLabelStr}
+                  onChange={(e) => setEditLabelStr(e.target.value)}
+                  placeholder="ex. Beurre 454 g"
+                  className="w-full rounded-lg border border-[#D5CEC0] bg-white px-2.5 py-1.5 text-xs font-semibold"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-[11px] font-bold text-[#535C57]">
+                  Mot-clé comparé dans les circulaires
+                </span>
+                <input
+                  type="text"
+                  value={editQueryStr}
+                  onChange={(e) => setEditQueryStr(e.target.value)}
+                  placeholder="ex. beurre, lait, poulet…"
+                  className="w-full rounded-lg border border-[#D5CEC0] bg-white px-2.5 py-1.5 text-xs font-mono"
+                />
+              </label>
+              <label className="space-y-1">
                 <span className="text-[11px] font-bold text-[#535C57]">Prix cible ($)</span>
                 <input
                   type="text"
                   value={editTargetStr}
                   onChange={(e) => setEditTargetStr(e.target.value)}
-                  placeholder="ex. 6.99"
+                  placeholder="ex. 4.99"
                   className="w-full rounded-lg border border-[#D5CEC0] bg-white px-2.5 py-1.5 font-mono text-xs"
                 />
               </label>
@@ -786,6 +871,15 @@ export function FavoritesView({
                 </select>
               </label>
             </div>
+            {row.plan.broadFamilyQuery && editQueryStr.toLowerCase() !== row.plan.broadFamilyQuery.toLowerCase() && (
+              <button
+                type="button"
+                onClick={() => setEditQueryStr(row.plan.broadFamilyQuery!)}
+                className="text-[11px] font-bold text-[#114B3C] underline cursor-pointer"
+              >
+                💡 Utiliser la recherche large recommandée : « {row.plan.broadFamilyQuery} »
+              </button>
+            )}
             <div className="flex items-center justify-between gap-2">
               <button
                 type="button"
@@ -818,7 +912,7 @@ export function FavoritesView({
           </div>
         )}
 
-        {/* V4.1 BROAD VS PRECISE PER-PRODUCT PERSONALIZATION PANEL */}
+        {/* V4.1/V4.2 BROAD VS PRECISE PER-PRODUCT PERSONALIZATION PANEL */}
         {onUpdateFavoriteProduct && (
           <div className="rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] p-3 space-y-2.5 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -844,7 +938,7 @@ export function FavoritesView({
                         ? "bg-[#114B3C] text-white"
                         : "text-[#535C57] hover:text-[#181C1A]"
                     }`}
-                    title="Toutes les marques compatibles (les exclusions comme le lait végétal restent actives)"
+                    title="Toutes les marques compatibles de cette catégorie dans toutes les circulaires"
                   >
                     🌐 Général
                   </button>
@@ -859,7 +953,7 @@ export function FavoritesView({
                         ? "bg-[#D94E28] text-white"
                         : "text-[#535C57] hover:text-[#181C1A]"
                     }`}
-                    title="Choisir tes marques, variantes (ex. 2 %, sans lactose, bio) et magasins précis"
+                    title="Choisir tes marques, variantes (ex. 2 %, sans lactose, salé, bio) et magasins précis"
                   >
                     🎯 Précis
                   </button>
@@ -886,9 +980,25 @@ export function FavoritesView({
               <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
                 <span className="rounded-full bg-white border border-[#E5DFD3] px-2 py-0.5 font-bold text-[#535C57]">
                   {scope === "general"
-                    ? "Toutes les marques compatibles"
+                    ? row.plan.familyLabel
+                      ? `Comparé partout : ${row.plan.familyLabel}`
+                      : "Toutes les marques compatibles"
                     : "Mode précis activé"}
                 </span>
+                {row.plan.isPureBrandOnly && row.plan.broadFamilyQuery && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateFavoriteProduct(row.fav.id, {
+                        query: row.plan.broadFamilyQuery!,
+                      })
+                    }
+                    className="rounded-full bg-white border border-[#114B3C]/35 px-2 py-0.5 font-bold text-[#114B3C] hover:bg-[#E6F2EE] cursor-pointer"
+                    title="Inclure aussi toutes les marques concurrentes de cette catégorie"
+                  >
+                    + Toutes marques ({row.plan.familyLabel ?? row.plan.broadFamilyQuery})
+                  </button>
+                )}
                 {row.filterPills.map((p) => (
                   <span
                     key={p}
@@ -1566,6 +1676,74 @@ export function FavoritesView({
               })}
             </div>
           )}
+
+          {/* Smart Temporal Bridge: surface next-week offers automatically when "En cours" is empty or scarce! */}
+          {timingFilter === "active" &&
+            row.upcomingPreviewOffers.length > 0 &&
+            displayedSelectedOffers.length <= 2 && (
+              <div className="rounded-xl border border-[#D7C4FF] bg-[#FAF7FF] p-3 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-extrabold text-[#6D28D9]">
+                    🟣 Déjà annoncé pour la semaine prochaine ({row.upcomingPreviewOffers.length} offre
+                    {row.upcomingPreviewOffers.length > 1 ? "s" : ""})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setTimingFilter("all")}
+                    className="text-[11px] font-extrabold text-[#6D28D9] underline cursor-pointer"
+                  >
+                    Afficher En cours + Sem. prochaine →
+                  </button>
+                </div>
+                <div className="space-y-1.5">
+                  {row.upcomingPreviewOffers.slice(0, 4).map((offer) => {
+                    const added = isInList?.(offer.item.id) ?? false;
+                    return (
+                      <div
+                        key={`up-${offer.item.flyerId}-${offer.item.id}`}
+                        onClick={() => onSelectItem(offer.item)}
+                        className="rounded-lg border border-[#E6DAFF] bg-white px-3 py-2 flex items-center justify-between gap-2 cursor-pointer hover:border-[#6D28D9]"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 text-xs">
+                            <span className="font-extrabold text-[#181C1A]">
+                              {offer.item.merchant}
+                            </span>
+                            <span className="rounded-full bg-[#F3E8FF] px-1.5 py-0.2 text-[9px] font-bold text-[#6B21A8]">
+                              {offer.timing.shortBadge}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-[#535C57] truncate">
+                            {offer.anatomy.cleanName}
+                            {offer.anatomy.unitPriceBadge ? ` · ${offer.anatomy.unitPriceBadge}` : ""}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className="font-mono text-sm font-black text-[#6D28D9] tabular-nums">
+                            {offer.item.priceDisplay}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onAddToList(offer.item);
+                            }}
+                            className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-extrabold cursor-pointer ${
+                              added
+                                ? "bg-[#E6F2EE] text-[#114B3C]"
+                                : "bg-[#6D28D9] text-white hover:bg-[#5B21B6]"
+                            }`}
+                          >
+                            {added ? <Check className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
+                            {added ? "Ajouté" : "Liste"}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
         </div>
       </div>
     );
@@ -1675,13 +1853,13 @@ export function FavoritesView({
             placeholder="+ Suivre un produit (ex. Red Bull, Beurre Lactantia, Café Lavazza…)"
             className="flex-1 rounded-xl border border-[#D5CEC0] bg-[#FAF8F4] px-3.5 py-2 text-sm focus:border-[#114B3C] focus:bg-white focus:outline-none"
           />
-          <div className="flex gap-2">
-            <div className="relative flex-1 sm:w-36">
+          <div className="flex flex-wrap sm:flex-nowrap gap-2">
+            <div className="relative flex-1 min-w-[115px] sm:w-36">
               <input
                 type="text"
                 value={newTarget}
                 onChange={(e) => setNewTarget(e.target.value)}
-                placeholder="Cible (ex. 6.99)"
+                placeholder="Cible (6.99)"
                 className="w-full rounded-xl border border-[#D5CEC0] bg-[#FAF8F4] px-3 py-2 pr-6 font-mono text-sm focus:border-[#114B3C] focus:bg-white focus:outline-none"
               />
               <span className="absolute right-2.5 top-2 text-sm text-[#7F8782]">$</span>
@@ -2026,7 +2204,21 @@ export function FavoritesView({
                           query={row.fav.query}
                           label={row.fav.label}
                           customImageUrl={row.fav.referenceImageUrl}
+                          isLocked={Boolean(row.fav.referenceImageLocked)}
+                          autoImageUrl={row.fav.autoImageUrl}
                           fallbackOfferImageUrl={best?.item.cutoutImageUrl}
+                          onResolvedImage={
+                            onUpdateFavoriteProduct
+                              ? (url) => {
+                                  if (!row.fav.referenceImageLocked && !row.fav.autoImageUrl) {
+                                    onUpdateFavoriteProduct(row.fav.id, { autoImageUrl: url });
+                                  }
+                                }
+                              : undefined
+                          }
+                          onEditClick={
+                            onUpdateFavoriteProduct ? () => setPhotoPickerFav(row.fav) : undefined
+                          }
                           sizeClass="h-12 w-12"
                         />
 
@@ -2246,7 +2438,7 @@ export function FavoritesView({
           </div>
         </div>
       )}
-      {/* V4.1 Real Product Photo Picker Modal (Suggestions + Ctrl+V Paste + File Upload + URL) */}
+      {/* V4.2 Real Product Photo Picker Modal (Built-in Bank + Suggestions + Ctrl+V Permanent Embed + Upload) */}
       {photoPickerFav && onUpdateFavoriteProduct && (
         <FavoritePhotoPickerModal
           key={photoPickerFav.id}
@@ -2254,8 +2446,23 @@ export function FavoritesView({
           productLabel={photoPickerFav.label}
           initialQuery={photoPickerFav.query || photoPickerFav.label}
           currentImageUrl={photoPickerFav.referenceImageUrl}
+          isLocked={Boolean(photoPickerFav.referenceImageLocked)}
+          offerImageCandidates={
+            (evaluatedRows.find((r) => r.fav.id === photoPickerFav.id)?.allOffers ?? [])
+              .filter((o) => Boolean(o.item.cutoutImageUrl))
+              .slice(0, 6)
+              .map((o) => ({
+                url: o.item.cutoutImageUrl!,
+                label: `${o.item.merchant} · ${o.anatomy.cleanName}`,
+              }))
+          }
           onSelectImage={(imgUrl) => {
-            onUpdateFavoriteProduct(photoPickerFav.id, { referenceImageUrl: imgUrl });
+            onUpdateFavoriteProduct(photoPickerFav.id, {
+              referenceImageUrl: imgUrl,
+              referenceImageLocked: Boolean(imgUrl),
+              ...(imgUrl === null ? { autoImageUrl: null } : {}),
+              photoUpdatedAt: new Date().toISOString(),
+            });
           }}
           onClose={() => setPhotoPickerFav(null)}
         />

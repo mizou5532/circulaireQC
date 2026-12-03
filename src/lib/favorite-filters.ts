@@ -1,6 +1,7 @@
 import { normalizeSearchText } from "./pricing";
 import type { OfferTimingInfo } from "./offer-timing";
 import type { ProductAnatomy, ProductFormatBucket } from "./product-anatomy";
+import { buildComparisonSearchQueries, classifyProductIdentity } from "./product-matcher";
 import type {
   FavoriteOfferSort,
   FavoriteProduct,
@@ -441,4 +442,125 @@ export function summarizeFavoriteFilters(
     pills.push(`🚫 ${f.excludeTerms.slice(0, 3).join(", ")}`);
   }
   return pills;
+}
+
+export interface FavoriteComparisonPlan {
+  /** Queries sent to Flipp /api/search?broad=1 to gather all comparable offers across banners */
+  searchQueries: string[];
+  /** Query used by selectAlertMatches to filter family relevance in General vs Brand-only mode */
+  intentQuery: string;
+  /** Detected canonical family label (e.g. "Beurre laitier", "Lait frais") */
+  familyLabel: string | null;
+  /** True when the user typed ONLY a brand name (e.g. "Red Bull", "Monster") without a generic food noun */
+  isPureBrandOnly: boolean;
+  /** Suggested broad category query if the user wants to widen a pure-brand favorite to all brands */
+  broadFamilyQuery: string | null;
+}
+
+/**
+ * Resolves the optimal multi-store search & matching plan for any watched FavoriteProduct:
+ * - Fixes the "1 single offer" / "0 offer" bug when a user adds a specific flyer item like
+ *   "BEURRE LACTANTIA, 454 G" or "LAIT PURFILTRE OU SANS LACTOSE LACTANTIA, 1,52/2 L":
+ *   in General mode (`🌐 Général`), automatically searches & matches the whole compatible family
+ *   ("beurre", "lait", "pepites poulet") across ALL circulars!
+ * - Preserves pure brand queries typed intentionally by the user (e.g. "Red Bull", "monster")
+ *   unless they explicitly widen `fav.query` to the category.
+ */
+export function resolveFavoriteComparisonPlan(
+  fav: Pick<FavoriteProduct, "query" | "label" | "filters">
+): FavoriteComparisonPlan {
+  const rawLabel = (fav.label || fav.query || "").trim();
+  const rawQuery = (fav.query || fav.label || "").trim();
+  const combinedSource = rawLabel.length >= rawQuery.length ? rawLabel : rawQuery;
+
+  const identity = classifyProductIdentity({
+    name: combinedSource,
+    price: null,
+  });
+
+  const smartQueries = buildComparisonSearchQueries(combinedSource);
+
+  // Determine whether the user's input is ONLY a brand name (e.g. "Red Bull", "Monster", "Pepsi", "Nutella")
+  const normInput = normalizeSearchText(`${rawQuery} ${rawLabel}`);
+  let nonBrandWords: string[] = [];
+  if (identity.brand) {
+    const brandTokens = new Set(
+      normalizeSearchText(`${identity.brand.label} ${identity.brand.key}`)
+        .split(/[^a-z0-9]+/)
+        .filter((w) => w.length >= 2)
+    );
+    nonBrandWords = normInput
+      .replace(/\b\d+(?:[.,/-]\d+)*\s*(?:ml|l|g|kg|lb|lbs|oz|un|pk|pack|%)\b/g, " ")
+      .split(/[^a-z0-9]+/)
+      .filter((w) => w.length >= 3 && !brandTokens.has(w));
+  }
+
+  const isPureBrandOnly = Boolean(identity.brand && nonBrandWords.length === 0);
+
+  // Canonical intent query aligned with QUERY_INTENTS in query-relevance.ts
+  const FAMILY_INTENT_QUERY: Partial<Record<typeof identity.family, string>> = {
+    dairy_butter: "beurre",
+    peanut_butter: "beurre d'arachide",
+    margarine: "margarine",
+    milk_dairy: "lait",
+    bread_sliced: "pain",
+    coffee_ground_beans: "cafe",
+    coffee_pods: "cafe",
+    coffee_instant: "cafe",
+    chicken_breaded_frozen: "pepites poulet",
+    chicken_breast_raw: "poitrines de poulet",
+    chicken_wings: "ailes de poulet",
+    chicken_dark_raw: "poulet",
+    chicken_whole_raw: "poulet",
+    eggs: "oeufs",
+    block_cheese: "fromage",
+    shredded_cheese: "fromage",
+    cream_cheese: "fromage",
+    sliced_cheese: "fromage",
+    ground_beef: "boeuf hache",
+    bacon: "bacon",
+    salmon_fresh: "saumon",
+    salmon_smoked: "saumon",
+    yogurt: "yogourt",
+    orange_juice: "jus d'orange",
+    olive_oil: "huile d'olive",
+    dry_pasta: "pates",
+    strawberries_fresh: "fraises",
+    toilet_paper: "papier hygienique",
+    energy_drink: "boissons energisantes",
+    sparkling_water: "eau petillante",
+    soft_drink: "boissons gazeuses",
+  };
+
+  const broadFamilyQuery =
+    identity.family !== "other" && identity.family !== "non_food"
+      ? (FAMILY_INTENT_QUERY[identity.family] ?? smartQueries[0] ?? null)
+      : null;
+
+  const searchQueries = Array.from(
+    new Set(
+      [
+        ...(broadFamilyQuery ? [broadFamilyQuery] : []),
+        ...smartQueries,
+        ...(rawQuery.split(/\s+/).length <= 3 ? [rawQuery] : []),
+      ]
+        .map((q) => q.trim())
+        .filter((q) => q.length >= 2)
+    )
+  ).slice(0, 4);
+
+  // If the user explicitly edited `fav.query` to something short & distinct from the noisy flyer title,
+  // check if it's a pure brand (keep brand) vs general staple (use broad family intent so all brands match!)
+  let intentQuery = rawQuery;
+  if (!isPureBrandOnly && broadFamilyQuery) {
+    intentQuery = broadFamilyQuery;
+  }
+
+  return {
+    searchQueries: searchQueries.length > 0 ? searchQueries : [rawQuery],
+    intentQuery,
+    familyLabel: identity.familyLabel,
+    isPureBrandOnly,
+    broadFamilyQuery,
+  };
 }

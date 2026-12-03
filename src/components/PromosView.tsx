@@ -3,8 +3,10 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
+  ArrowRight,
   ArrowUpDown,
   Award,
+  BookOpen,
   Check,
   ChevronDown,
   ChevronUp,
@@ -25,21 +27,35 @@ import {
   Utensils,
   X,
 } from "lucide-react";
+import { selectAlertMatches } from "@/lib/alert-matching";
 import type { DefaultPromosSortId } from "@/lib/appearance";
 import { getClientCache, setClientCache } from "@/lib/client-cache";
-import { matchesOfferTimingFilter, resolveOfferTiming } from "@/lib/offer-timing";
-import { analyzeProductAnatomy } from "@/lib/product-anatomy";
+import { resolveFavoriteComparisonPlan } from "@/lib/favorite-filters";
+import {
+  classifyFlyerSchedule,
+  matchesOfferTimingFilter,
+  resolveOfferTiming,
+} from "@/lib/offer-timing";
+import { analyzeProductAnatomy, cleanProductTitle } from "@/lib/product-anatomy";
+import { merchantCanonicalKey } from "@/lib/product-matcher";
 import type {
   BannerPromoRank,
   PromoDealItem,
   WeeklyPromosResponse,
 } from "@/lib/promos-engine";
-import { getFoodEmoji } from "@/lib/search-taxonomy";
+import { getFoodEmoji, resolveHighResBannerLogo } from "@/lib/search-taxonomy";
 import { formatCAD, searchTextMatches } from "@/lib/pricing";
-import type { FavoriteMerchant, FlyerItem, OfferTimingFilter } from "@/lib/types";
+import type {
+  FavoriteMerchant,
+  FavoriteProduct,
+  FlyerItem,
+  FlyerSummary,
+  OfferTimingFilter,
+} from "@/lib/types";
 
 type AspectTab =
   | "surprises"
+  | "page1"
   | "proteines"
   | "fruits_legumes"
   | "essentiels"
@@ -53,21 +69,38 @@ interface PromosViewProps {
   defaultTimingFilter?: OfferTimingFilter;
   defaultSort?: DefaultPromosSortId;
   favoriteMerchants: FavoriteMerchant[];
+  favoriteProducts?: FavoriteProduct[];
+  flyers?: FlyerSummary[];
   isInList: (flyerItemId: number) => boolean;
   isWatched?: (name: string) => boolean;
   onSelectItem: (item: FlyerItem) => void;
   onAddToList: (item: FlyerItem) => void;
   onToggleWatch?: (item: FlyerItem, targetPrice: number | null) => void;
+  onOpenFlyer?: (flyer: FlyerSummary) => void;
+  onNavigateToFavorites?: () => void;
 }
 
 const ASPECT_TABS: Array<{ id: AspectTab; label: string; emoji: string }> = [
-  { id: "surprises", label: "Top surprises", emoji: "🔥" },
+  { id: "surprises", label: "Vue d'ensemble", emoji: "🔥" },
+  { id: "page1", label: "Vedettes Page 1", emoji: "⭐" },
   { id: "proteines", label: "Viandes & protéines", emoji: "🥩" },
   { id: "fruits_legumes", label: "Fruits & légumes", emoji: "🥬" },
   { id: "essentiels", label: "Essentiels & laitiers", emoji: "🧈" },
   { id: "boissons_collations", label: "Boissons & collations", emoji: "🥤" },
   { id: "fidelite_eclair", label: "Points & éclair", emoji: "🎁" },
   { id: "duel", label: "Duel bannières", emoji: "🏆" },
+];
+
+const CORE_SPOTLIGHT_ORDER = [
+  "maxi",
+  "super c",
+  "iga",
+  "metro",
+  "provigo",
+  "walmart",
+  "adonis",
+  "costco",
+  "tigre géant",
 ];
 
 function PodiumDealCard({
@@ -142,6 +175,11 @@ function PodiumDealCard({
               <span className="text-[11px] font-bold text-[#535C57] truncate">
                 {item.merchant}
               </span>
+              {item.isFrontPage && (
+                <span className="rounded bg-[#FEF3C7] px-1.5 py-0.2 text-[9px] font-extrabold text-[#92400E] shrink-0">
+                  Page 1
+                </span>
+              )}
             </div>
             <span className="rounded-md bg-[#114B3C] px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-white shrink-0">
               {item.quickScore10.toFixed(1).replace(".", ",")}/10
@@ -149,7 +187,7 @@ function PodiumDealCard({
           </div>
 
           <h3 className="font-extrabold text-sm text-[#181C1A] line-clamp-2 leading-snug mt-1">
-            {item.name}
+            {cleanProductTitle(item.name)}
           </h3>
           <div className="mt-0.5 flex flex-wrap items-center gap-1">
             {showTiming && (
@@ -289,7 +327,9 @@ function PromoDealCard({
               ? "bg-[#114B3C] text-white"
               : item.discountPercent && item.discountPercent >= 40
                 ? "bg-[#D94E28] text-white"
-                : "bg-[#B87A14] text-white"
+                : item.isFrontPage
+                  ? "bg-[#92400E] text-white"
+                  : "bg-[#B87A14] text-white"
           }`}
         >
           {item.surpriseTag}
@@ -311,10 +351,17 @@ function PromoDealCard({
           )}
         </div>
 
-        {/* Bottom-left Score /10 */}
-        <span className="absolute bottom-2 left-2 rounded-md bg-black/75 px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-white">
-          {item.quickScore10.toFixed(1).replace(".", ",")}/10
-        </span>
+        {/* Bottom-left Score /10 + Page indicator */}
+        <div className="absolute bottom-2 left-2 flex items-center gap-1">
+          <span className="rounded-md bg-black/75 px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-white">
+            {item.quickScore10.toFixed(1).replace(".", ",")}/10
+          </span>
+          {item.pageNumber && (
+            <span className="rounded-md bg-white/95 border border-[#E5DFD3] px-1.5 py-0.5 font-mono text-[9px] font-bold text-[#535C57]">
+              P.{item.pageNumber}
+            </span>
+          )}
+        </div>
 
         {item.seasonBadge && (
           <span className="absolute bottom-2 right-2 rounded-full bg-white/95 border border-[#E5DFD3] px-2 py-0.5 text-[9px] font-bold text-[#114B3C]">
@@ -337,7 +384,7 @@ function PromoDealCard({
             )}
           </div>
           <h4 className="font-extrabold text-xs sm:text-sm text-[#181C1A] line-clamp-2 leading-snug mt-0.5">
-            {item.name}
+            {anatomy.cleanName}
           </h4>
         </div>
 
@@ -444,11 +491,15 @@ export function PromosView({
   defaultTimingFilter = "active",
   defaultSort = "score",
   favoriteMerchants,
+  favoriteProducts = [],
+  flyers = [],
   isInList,
   isWatched,
   onSelectItem,
   onAddToList,
   onToggleWatch,
+  onOpenFlyer,
+  onNavigateToFavorites,
 }: PromosViewProps) {
   const [aspect, setAspect] = useState<AspectTab>("surprises");
   const [halalOnly, setHalalOnly] = useState(defaultHalal);
@@ -471,7 +522,7 @@ export function PromosView({
     [favoritesOnly, favoriteMerchants]
   );
 
-  const cacheKey = `promos:v41:${postalCode}:${halalOnly ? "1" : "0"}:${noTrapsOnly ? "1" : "0"}:${favNamesParam}`;
+  const cacheKey = `promos:v42:${postalCode}:${halalOnly ? "1" : "0"}:${noTrapsOnly ? "1" : "0"}:${favNamesParam}`;
   void cacheTick;
   const data = getClientCache<WeeklyPromosResponse>(cacheKey) ?? null;
   const loading = !data && !errorMsg;
@@ -509,6 +560,143 @@ export function PromosView({
     };
   }, [cacheKey, postalCode, halalOnly, noTrapsOnly, favNamesParam, refreshNonce]);
 
+  const catalogPool = useMemo(
+    () =>
+      (data?.allGreatDeals?.length ?? 0) > 0
+        ? (data?.allGreatDeals ?? [])
+        : (data?.biggestSurprises ?? []),
+    [data?.allGreatDeals, data?.biggestSurprises]
+  );
+
+  // Live timing counts so user immediately sees when Semaine prochaine has hundreds of new deals!
+  const timingCounts = useMemo(() => {
+    let active = 0;
+    let upcoming = 0;
+    for (const i of catalogPool) {
+      const t = resolveOfferTiming({
+        validFrom: i.validFrom,
+        validTo: i.validTo,
+        saleStory: i.saleStory,
+        description: i.description,
+        name: i.name,
+      });
+      if (matchesOfferTimingFilter(t, "active", false)) active += 1;
+      if (matchesOfferTimingFilter(t, "upcoming", false)) upcoming += 1;
+    }
+    return { active, upcoming, all: catalogPool.length };
+  }, [catalogPool]);
+
+  // Live per-banner deal counts for the currently selected timing period!
+  const bannerPillsWithCounts = useMemo(() => {
+    const counts = new Map<string, { merchant: string; logo: string | null; count: number }>();
+    for (const i of catalogPool) {
+      const t = resolveOfferTiming({
+        validFrom: i.validFrom,
+        validTo: i.validTo,
+        saleStory: i.saleStory,
+        description: i.description,
+        name: i.name,
+      });
+      if (!matchesOfferTimingFilter(t, timingFilter, false)) continue;
+      const key = i.merchant.toLowerCase();
+      const curr = counts.get(key);
+      if (curr) curr.count += 1;
+      else {
+        counts.set(key, {
+          merchant: i.merchant,
+          logo: i.merchantLogo ?? resolveHighResBannerLogo(i.merchant, null),
+          count: 1,
+        });
+      }
+    }
+    return Array.from(counts.values())
+      .sort((a, b) => {
+        const ia = CORE_SPOTLIGHT_ORDER.findIndex((s) => a.merchant.toLowerCase().includes(s));
+        const ib = CORE_SPOTLIGHT_ORDER.findIndex((s) => b.merchant.toLowerCase().includes(s));
+        const ra = ia === -1 ? 99 : ia;
+        const rb = ib === -1 ? 99 : ib;
+        if (ra !== rb && a.count >= 5 && b.count >= 5) return ra - rb;
+        return b.count - a.count || a.merchant.localeCompare(b.merchant, "fr-CA");
+      })
+      .slice(0, 12);
+  }, [catalogPool, timingFilter]);
+
+  // Section 1: User's watched FavoriteProducts that have great deals right now!
+  const favoriteHits = useMemo(() => {
+    if (!favoriteProducts.length || !catalogPool.length) return [];
+    const hits: Array<{ fav: FavoriteProduct; deal: PromoDealItem; moreCount: number }> = [];
+    for (const fav of favoriteProducts) {
+      const plan = resolveFavoriteComparisonPlan(fav);
+      const matches = selectAlertMatches(catalogPool, plan.intentQuery, 8, {
+        timingFilter,
+        includeExpired: false,
+      }) as PromoDealItem[];
+      if (matches.length > 0) {
+        hits.push({
+          fav,
+          deal: matches[0],
+          moreCount: Math.max(0, matches.length - 1),
+        });
+      }
+    }
+    return hits.slice(0, 6);
+  }, [favoriteProducts, catalogPool, timingFilter]);
+
+  // Section 2: Front-Page Store Spotlights dynamically filtered by active timing period!
+  const liveBannerSpotlights = useMemo(() => {
+    const groups = new Map<
+      string,
+      { merchant: string; logo: string | null; deals: PromoDealItem[] }
+    >();
+    for (const i of catalogPool) {
+      const t = resolveOfferTiming({
+        validFrom: i.validFrom,
+        validTo: i.validTo,
+        saleStory: i.saleStory,
+        description: i.description,
+        name: i.name,
+      });
+      if (!matchesOfferTimingFilter(t, timingFilter, false)) continue;
+      const key = i.merchant.toLowerCase();
+      const g = groups.get(key);
+      if (g) g.deals.push(i);
+      else {
+        groups.set(key, {
+          merchant: i.merchant,
+          logo: i.merchantLogo ?? resolveHighResBannerLogo(i.merchant, null),
+          deals: [i],
+        });
+      }
+    }
+
+    return Array.from(groups.values())
+      .filter((g) => g.deals.length >= 3)
+      .sort((a, b) => {
+        const ia = CORE_SPOTLIGHT_ORDER.findIndex((s) => a.merchant.toLowerCase().includes(s));
+        const ib = CORE_SPOTLIGHT_ORDER.findIndex((s) => b.merchant.toLowerCase().includes(s));
+        const ra = ia === -1 ? 99 : ia;
+        const rb = ib === -1 ? 99 : ib;
+        if (ra !== rb) return ra - rb;
+        return b.deals.length - a.deals.length;
+      })
+      .slice(0, 8)
+      .map((g) => {
+        const p1 = g.deals.filter((d) => d.isFrontPage);
+        const top4 = [...p1, ...g.deals.filter((d) => !d.isFrontPage)].slice(0, 4);
+        const matchingFlyer = flyers
+          .filter((f) => merchantCanonicalKey(f.merchant) === merchantCanonicalKey(g.merchant))
+          .sort((a, b) => classifyFlyerSchedule(a).sortRank - classifyFlyerSchedule(b).sortRank)[0] ?? null;
+        return {
+          merchant: g.merchant,
+          logo: g.logo,
+          totalCount: g.deals.length,
+          frontPageCount: p1.length,
+          topDeals: top4,
+          flyer: matchingFlyer,
+        };
+      });
+  }, [catalogPool, timingFilter, flyers]);
+
   const filterAndSortDeals = (list: PromoDealItem[]) => {
     const q = searchQuery.trim();
     const filtered = list.filter((i) => {
@@ -545,7 +733,6 @@ export function PromosView({
         if (pa !== pb) return pa - pb;
         return b.quickScore10 - a.quickScore10;
       }
-      // sortBy === "unit"
       const unitMetric = (it: PromoDealItem): number | null => {
         const u = it.unitInfo;
         if (u?.per100g !== null && u?.per100g !== undefined) return u.per100g;
@@ -562,17 +749,25 @@ export function PromosView({
     });
   };
 
-  // V3.5/V4.1 : « Voir tout » affiche TOUTES les aubaines vérifiées (jusqu'à 120)
   const [showAllGreat, setShowAllGreat] = useState(false);
+
+  // CRITICAL V4.2 FIX: When a specific store (e.g. Super C) or search is selected, ALWAYS pull from
+  // the full 480-deal `catalogPool` instead of the 4-per-store `biggestSurprises`!
   const surprises = useMemo(
     () =>
       filterAndSortDeals(
-        showAllGreat && (data?.allGreatDeals?.length ?? 0) > 0
-          ? (data?.allGreatDeals ?? [])
+        selectedBanner || showAllGreat || searchQuery.trim().length >= 2
+          ? catalogPool
           : (data?.biggestSurprises ?? [])
       ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data?.biggestSurprises, data?.allGreatDeals, selectedBanner, showAllGreat, timingFilter, sortBy, searchQuery]
+    [catalogPool, data?.biggestSurprises, selectedBanner, showAllGreat, timingFilter, sortBy, searchQuery]
+  );
+
+  const page1Deals = useMemo(
+    () => filterAndSortDeals(catalogPool.filter((i) => i.isFrontPage)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [catalogPool, selectedBanner, timingFilter, sortBy, searchQuery]
   );
   const proteins = useMemo(
     () => filterAndSortDeals(data?.proteinShocks ?? []),
@@ -603,17 +798,19 @@ export function PromosView({
   const activeItems =
     aspect === "surprises"
       ? surprises
-      : aspect === "proteines"
-        ? proteins
-        : aspect === "fruits_legumes"
-          ? produce
-          : aspect === "essentiels"
-            ? essentials
-            : aspect === "boissons_collations"
-              ? beveragesSnacks
-              : aspect === "fidelite_eclair"
-                ? loyaltyFlash
-                : [];
+      : aspect === "page1"
+        ? page1Deals
+        : aspect === "proteines"
+          ? proteins
+          : aspect === "fruits_legumes"
+            ? produce
+            : aspect === "essentiels"
+              ? essentials
+              : aspect === "boissons_collations"
+                ? beveragesSnacks
+                : aspect === "fidelite_eclair"
+                  ? loyaltyFlash
+                  : [];
 
   const showPodium =
     aspect === "surprises" &&
@@ -623,15 +820,35 @@ export function PromosView({
     surprises.length >= 3;
   const gridItems = showPodium ? surprises.slice(3) : activeItems;
 
+  const selectedBannerFlyer = useMemo(() => {
+    if (!selectedBanner || !flyers.length) return null;
+    const key = merchantCanonicalKey(selectedBanner);
+    return (
+      flyers
+        .filter((f) => merchantCanonicalKey(f.merchant) === key)
+        .sort((a, b) => classifyFlyerSchedule(a).sortRank - classifyFlyerSchedule(b).sortRank)[0] ??
+      null
+    );
+  }, [selectedBanner, flyers]);
+
   const activeCategoryMeta: Record<
     Exclude<AspectTab, "duel">,
     { title: string; subtitle: string; icon: React.ReactNode }
   > = {
     surprises: {
-      title: "Sélection vérifiée de la semaine",
-      subtitle:
-        "Classé par note /10 (prix au 100 g, rabais confirmés et repères québécois), records historiques en départage.",
+      title: selectedBanner
+        ? `Toutes les aubaines vérifiées · ${selectedBanner}`
+        : "Sélection vérifiée de la semaine",
+      subtitle: selectedBanner
+        ? `Tous les spéciaux qualifiés (Page 1, viandes, fruits & légumes, laitiers, garde-manger) repérés chez ${selectedBanner}.`
+        : "Classé par note /10 (prix au 100 g, spéciaux Page 1 et repères québécois), records historiques en départage.",
       icon: <Sparkles className="h-4 w-4" />,
+    },
+    page1: {
+      title: "Spéciaux de Page 1 (Couverture des circulaires)",
+      subtitle:
+        "Les offres d'appel mises en première page par les épiceries du Québec pour attirer les clients cette semaine.",
+      icon: <Star className="h-4 w-4" />,
     },
     proteines: {
       title: "Viandes, volailles & protéines",
@@ -676,10 +893,7 @@ export function PromosView({
                   {data.stats.greatDealsCount} aubaines vérifiées sur {data.stats.totalAnalyzed} offres ·{" "}
                   {data.stats.bannersCount} bannières alimentaires analysées ({postalCode})
                   {data.generatedAt && !Number.isNaN(Date.parse(data.generatedAt)) && (
-                    <span
-                      className="text-[#7F8782]"
-                      title="Les circulaires sont relus toutes les 15 minutes : le nombre d'offres peut varier légèrement quand un circulaire expire ou qu'une avant-première est publiée."
-                    >
+                    <span className="text-[#7F8782]">
                       {" "}· calculé à{" "}
                       {new Date(data.generatedAt).toLocaleTimeString("fr-CA", {
                         hour: "2-digit",
@@ -695,7 +909,7 @@ export function PromosView({
             </h1>
             <p className="text-xs sm:text-sm text-[#535C57]">
               {data?.headline ??
-                "Analyse stable des circulaires du Québec pour repérer les vrais rabais vérifiés…"}
+                "Analyse en direct des circulaires complets du Québec (Page 1, prix au 100g/lb et favoris)…"}
             </p>
           </div>
 
@@ -726,30 +940,45 @@ export function PromosView({
           </div>
         </div>
 
+        {/* Smart Wednesday Night / Preview Callout when next week's circulars are already live! */}
+        {data && timingFilter === "active" && timingCounts.upcoming > 25 && timingCounts.active < timingCounts.upcoming && (
+          <div className="rounded-xl border border-[#D7C4FF] bg-[#FAF7FF] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-bold text-[#6D28D9]">
+              🟣 Les nouvelles circulaires de jeudi sont déjà publiées ({timingCounts.upcoming} aubaines prêtes pour la semaine prochaine) !
+            </span>
+            <button
+              type="button"
+              onClick={() => setTimingFilter("all")}
+              className="inline-flex items-center gap-1 rounded-lg bg-[#6D28D9] px-3 py-1 font-extrabold text-white hover:bg-[#5B21B6] cursor-pointer"
+            >
+              Afficher En cours + Sem. prochaine ({timingCounts.all}) →
+            </button>
+          </div>
+        )}
+
         {/* Collapsible Transparent Methodology Explainer */}
         {showHowItWorks && (
           <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 rounded-2xl bg-[#FAF8F4] border border-[#E5DFD3] p-3.5 text-xs">
             <div className="rounded-xl bg-white border border-[#EFEAE0] p-3 space-y-1">
-              <div className="font-extrabold text-[#114B3C]">1. Vrai prix unitaire (/100g &amp; /lb)</div>
+              <div className="font-extrabold text-[#114B3C]">1. Circulaires complets + Page 1</div>
               <p className="text-[#535C57] leading-relaxed">
-                Les grandes épiceries du Québec (Maxi, Super C, IGA, Metro, Provigo, Walmart, Adonis)
-                et les autres bannières alimentaires détectées dans ton secteur (ex. Tigre Géant)
-                sont comparées selon le vrai prix au poids et les repères québécois.
+                Les circulaires hebdomadaires complets de Maxi, Super C, IGA, Metro, Provigo, Walmart,
+                Adonis et Tigre Géant sont lus intégralement — y compris les spéciaux Page 1 sans
+                prix barré.
               </p>
             </div>
             <div className="rounded-xl bg-white border border-[#EFEAE0] p-3 space-y-1">
-              <div className="font-extrabold text-[#D94E28]">2. Rabais filtrés et vérifiables</div>
+              <div className="font-extrabold text-[#D94E28]">2. Note /10 québécoise unifiée</div>
               <p className="text-[#535C57] leading-relaxed">
-                La note /10 est la même que dans la grille du circulaire et le comparateur. Les
-                rabais « par paquet » au poids sans prix fixe sont exclus ; une erreur de circulaire
-                reste possible : vérifie toujours le prix en magasin.
+                Chaque article est évalué au vrai prix (/100 g, /lb, /canette) face aux repères
+                alimentaires québécois et à l&apos;historique des prix.
               </p>
             </div>
             <div className="rounded-xl bg-white border border-[#EFEAE0] p-3 space-y-1">
-              <div className="font-extrabold text-[#B87A14]">3. Sélection stable toute la semaine</div>
+              <div className="font-extrabold text-[#B87A14]">3. Zéro limite artificielle par magasin</div>
               <p className="text-[#535C57] leading-relaxed">
-                Le tri est 100 % déterministe (au plus 3 offres par bannière dans le Top) : tu
-                retrouves les mêmes aubaines vedettes à chaque visite jusqu&apos;au jeudi suivant.
+                Clique sur n&apos;importe quelle enseigne (ex. Super C ou Maxi) pour voir ses 30 à
+                60+ vraies aubaines de la semaine classées par note ou par rayon.
               </p>
             </div>
           </div>
@@ -779,16 +1008,16 @@ export function PromosView({
             <div className="inline-flex items-center rounded-full border border-[#E5DFD3] bg-[#FAF8F4] p-0.5">
               {(
                 [
-                  { id: "active", label: "🟢 En cours" },
-                  { id: "upcoming", label: "🟣 Sem. proc." },
-                  { id: "all", label: "📋 Tous" },
+                  { id: "active", label: `🟢 En cours${data ? ` (${timingCounts.active})` : ""}` },
+                  { id: "upcoming", label: `🟣 Sem. proc.${data ? ` (${timingCounts.upcoming})` : ""}` },
+                  { id: "all", label: `📋 Tous${data ? ` (${timingCounts.all})` : ""}` },
                 ] as Array<{ id: OfferTimingFilter; label: string }>
               ).map((pill) => (
                 <button
                   key={pill.id}
                   type="button"
                   onClick={() => setTimingFilter(pill.id)}
-                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold transition cursor-pointer ${
+                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold transition cursor-pointer whitespace-nowrap ${
                     timingFilter === pill.id
                       ? pill.id === "upcoming"
                         ? "bg-[#6D28D9] text-white"
@@ -848,7 +1077,7 @@ export function PromosView({
           </div>
         </div>
 
-        {/* V4.1 Inline Search + Sort Bar inside Aubaines */}
+        {/* Inline Search + Sort Bar inside Aubaines */}
         {aspect !== "duel" && (
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
             <div className="relative flex-1 min-w-[200px] max-w-sm">
@@ -857,7 +1086,7 @@ export function PromosView({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Filtrer les aubaines (ex. poulet, fromage, Red Bull…)"
+                placeholder="Filtrer les aubaines (ex. poulet, bleuets, beurre, Red Bull…)"
                 className="w-full rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] py-1.5 pl-8.5 pr-7 text-xs font-medium text-[#181C1A] focus:border-[#114B3C] focus:bg-white focus:outline-none"
               />
               {searchQuery && (
@@ -903,57 +1132,57 @@ export function PromosView({
           </div>
         )}
 
-        {/* Compact Quick Banner Filter Chips */}
-        {data && data.bannerLeaderboard.length > 0 && aspect !== "duel" && (
+        {/* Quick Banner Filter Chips with LIVE Deal Counts per Store */}
+        {data && bannerPillsWithCounts.length > 0 && aspect !== "duel" && (
           <div className="relative">
-          {/* V3.5 (A6) : dégradé à droite = rangée défilante */}
-          <div className="pointer-events-none absolute inset-y-0 right-0 z-10 w-8 bg-gradient-to-l from-white to-transparent sm:hidden" />
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 pr-8 sm:pr-0">
-            <span className="text-[11px] font-semibold text-[#7F8782] shrink-0 mr-0.5">
-              Bannière
-              <span className="sm:hidden"> (glisse →)</span> :
-            </span>
-            <button
-              type="button"
-              onClick={() => setSelectedBanner(null)}
-              className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
-                selectedBanner === null
-                  ? "bg-[#181C1A] text-white"
-                  : "bg-[#F4F1EA] text-[#535C57] hover:bg-[#EAE5DA]"
-              }`}
-            >
-              Toutes ({data.stats.bannersCount})
-            </button>
-            {data.bannerLeaderboard.slice(0, 8).map((b) => {
-              const active = selectedBanner?.toLowerCase() === b.merchant.toLowerCase();
-              return (
-                <button
-                  key={b.merchant}
-                  type="button"
-                  onClick={() =>
-                    setSelectedBanner((curr) =>
-                      curr?.toLowerCase() === b.merchant.toLowerCase() ? null : b.merchant
-                    )
-                  }
-                  className={`shrink-0 inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
-                    active
-                      ? "border-[#114B3C] bg-[#E6F2EE] text-[#114B3C]"
-                      : "border-[#E5DFD3] bg-white text-[#535C57] hover:border-[#CFC6B5]"
-                  }`}
-                >
-                  {b.merchantLogo && (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={b.merchantLogo}
-                      alt={b.merchant}
-                      className="h-3.5 max-w-[36px] object-contain"
-                    />
-                  )}
-                  <span>{b.merchant}</span>
-                </button>
-              );
-            })}
-          </div>
+            <div className="pointer-events-none absolute inset-y-0 right-0 z-10 w-8 bg-gradient-to-l from-white to-transparent sm:hidden" />
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 pr-8 sm:pr-0">
+              <span className="text-[11px] font-semibold text-[#7F8782] shrink-0 mr-0.5">
+                Enseigne
+                <span className="sm:hidden"> (glisse →)</span> :
+              </span>
+              <button
+                type="button"
+                onClick={() => setSelectedBanner(null)}
+                className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
+                  selectedBanner === null
+                    ? "bg-[#181C1A] text-white"
+                    : "bg-[#F4F1EA] text-[#535C57] hover:bg-[#EAE5DA]"
+                }`}
+              >
+                Toutes ({bannerPillsWithCounts.length})
+              </button>
+              {bannerPillsWithCounts.map((b) => {
+                const active = selectedBanner?.toLowerCase() === b.merchant.toLowerCase();
+                return (
+                  <button
+                    key={b.merchant}
+                    type="button"
+                    onClick={() =>
+                      setSelectedBanner((curr) =>
+                        curr?.toLowerCase() === b.merchant.toLowerCase() ? null : b.merchant
+                      )
+                    }
+                    className={`shrink-0 inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
+                      active
+                        ? "border-[#114B3C] bg-[#E6F2EE] text-[#114B3C] ring-1 ring-[#114B3C]/25"
+                        : "border-[#E5DFD3] bg-white text-[#535C57] hover:border-[#CFC6B5]"
+                    }`}
+                  >
+                    {b.logo && (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={b.logo}
+                        alt={b.merchant}
+                        className="h-3.5 max-w-[36px] object-contain"
+                      />
+                    )}
+                    <span>{b.merchant}</span>
+                    <span className="font-mono text-[10px] opacity-75">({b.count})</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         )}
       </div>
@@ -981,6 +1210,243 @@ export function PromosView({
         </div>
       )}
 
+      {/* ==================== SECTION 1 (GLOUTON-STYLE): TES FAVORIS EN AUBAINE ==================== */}
+      {data &&
+        aspect === "surprises" &&
+        !selectedBanner &&
+        searchQuery.trim().length < 2 &&
+        favoriteHits.length > 0 && (
+          <section className="qc-card bg-gradient-to-r from-[#F3FAF7] via-white to-[#FFFBF2] p-4 space-y-3 border border-[#B6DDD0]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Star className="h-4 w-4 text-[#B87A14] fill-current" />
+                <h2 className="font-extrabold text-sm sm:text-base text-[#181C1A]">
+                  Tes produits favoris en aubaine ({favoriteHits.length})
+                </h2>
+              </div>
+              {onNavigateToFavorites && (
+                <button
+                  type="button"
+                  onClick={onNavigateToFavorites}
+                  className="inline-flex items-center gap-1 text-xs font-extrabold text-[#114B3C] hover:underline cursor-pointer"
+                >
+                  Ouvrir mon Radar Favoris
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {favoriteHits.map(({ fav, deal, moreCount }) => {
+                const added = isInList(deal.id);
+                return (
+                  <div
+                    key={fav.id}
+                    onClick={() => onSelectItem(deal)}
+                    className="rounded-xl border border-[#E5DFD3] bg-white p-2.5 flex items-center justify-between gap-2.5 cursor-pointer hover:border-[#114B3C] transition"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="qc-keep-light h-11 w-11 rounded-lg border border-[#EFEAE0] bg-[#FAF8F4] p-1 flex items-center justify-center shrink-0">
+                        {deal.cutoutImageUrl ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={deal.cutoutImageUrl}
+                            alt={deal.name}
+                            className="max-h-full max-w-full object-contain"
+                          />
+                        ) : (
+                          <span className="text-lg">{getFoodEmoji(fav.label)}</span>
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-xs font-extrabold text-[#181C1A] truncate">
+                          {fav.label}
+                        </div>
+                        <div className="text-[11px] text-[#535C57] truncate">
+                          chez <strong className="text-[#114B3C]">{deal.merchant}</strong>
+                          {moreCount > 0 ? ` (+${moreCount} autre${moreCount > 1 ? "s" : ""})` : ""}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <div className="text-right">
+                        <div className="font-mono text-sm font-black text-[#D94E28] tabular-nums">
+                          {deal.priceDisplay}
+                        </div>
+                        <div className="font-mono text-[10px] font-bold text-[#114B3C]">
+                          {deal.quickScore10.toFixed(1).replace(".", ",")}/10
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onAddToList(deal);
+                        }}
+                        className={`flex h-8 w-8 items-center justify-center rounded-lg font-bold cursor-pointer ${
+                          added
+                            ? "bg-[#E6F2EE] text-[#114B3C]"
+                            : "bg-[#114B3C] text-white hover:bg-[#0C392D]"
+                        }`}
+                        aria-label={`Ajouter ${deal.name} à ma liste`}
+                      >
+                        {added ? <Check className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+      {/* ==================== SECTION 2 (SOSCUISINE + GLOUTON): VEDETTES PAGE 1 PAR ÉPICERIE ==================== */}
+      {data &&
+        aspect === "surprises" &&
+        !selectedBanner &&
+        searchQuery.trim().length < 2 &&
+        liveBannerSpotlights.length > 0 && (
+          <section className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Flame className="h-4 w-4 text-[#D94E28]" />
+                <div>
+                  <h2 className="font-extrabold text-sm sm:text-base text-[#181C1A]">
+                    Vedettes Page 1 par épicerie
+                  </h2>
+                  <p className="text-xs text-[#535C57]">
+                    Compare en un coup d&apos;œil les spéciaux d&apos;appel de chaque enseigne — clique pour afficher ses 30 à 60+ aubaines !
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3.5">
+              {liveBannerSpotlights.map((spot) => (
+                <div
+                  key={spot.merchant}
+                  className="qc-card bg-white p-3.5 flex flex-col justify-between gap-3 border border-[#E5DFD3]"
+                >
+                  <div className="space-y-2.5">
+                    {/* Store Header */}
+                    <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#EFEAE0]">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <div className="qc-keep-light h-8 w-16 rounded-lg border border-[#EFEAE0] bg-white px-1.5 py-0.5 flex items-center justify-center shrink-0">
+                          {spot.logo ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={spot.logo}
+                              alt={spot.merchant}
+                              className="max-h-full max-w-full object-contain"
+                            />
+                          ) : (
+                            <span className="text-xs font-extrabold text-[#181C1A] truncate">
+                              {spot.merchant}
+                            </span>
+                          )}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="font-extrabold text-xs text-[#181C1A] truncate">
+                            {spot.merchant}
+                          </div>
+                          <div className="text-[10px] font-bold text-[#114B3C]">
+                            {spot.totalCount} aubaines
+                            {spot.frontPageCount > 0 ? ` · ${spot.frontPageCount} Page 1` : ""}
+                          </div>
+                        </div>
+                      </div>
+
+                      {spot.flyer && onOpenFlyer && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenFlyer(spot.flyer!)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-[#E5DFD3] bg-[#FAF8F4] px-2 py-1 text-[10px] font-bold text-[#535C57] hover:border-[#114B3C] hover:text-[#114B3C] cursor-pointer shrink-0"
+                          title={`Ouvrir le circulaire complet ${spot.merchant}`}
+                        >
+                          <BookOpen className="h-3 w-3" />
+                          Circulaire
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Top 4 Front-Page Deals inside this Grocery Store */}
+                    <div className="divide-y divide-[#F4F1EA]">
+                      {spot.topDeals.map((d) => {
+                        const added = isInList(d.id);
+                        return (
+                          <div
+                            key={d.id}
+                            onClick={() => onSelectItem(d)}
+                            className="py-1.5 first:pt-0 last:pb-0 flex items-center justify-between gap-2 cursor-pointer group"
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <div className="qc-keep-light h-8 w-8 rounded-md bg-[#FAF8F4] border border-[#EFEAE0] p-0.5 flex items-center justify-center shrink-0">
+                                {d.cutoutImageUrl ? (
+                                  // eslint-disable-next-line @next/next/no-img-element
+                                  <img
+                                    src={d.cutoutImageUrl}
+                                    alt={d.name}
+                                    loading="lazy"
+                                    className="max-h-full max-w-full object-contain"
+                                  />
+                                ) : (
+                                  <span className="text-sm">{getFoodEmoji(d.name, d.aisle)}</span>
+                                )}
+                              </div>
+                              <div className="min-w-0">
+                                <div className="text-[11px] font-bold text-[#181C1A] truncate group-hover:text-[#114B3C]">
+                                  {cleanProductTitle(d.name)}
+                                </div>
+                                <div className="flex items-center gap-1 text-[9px] text-[#7F8782]">
+                                  {d.isFrontPage && (
+                                    <span className="font-extrabold text-[#92400E]">⭐ P.1</span>
+                                  )}
+                                  <span>{d.quickScore10.toFixed(1).replace(".", ",")}/10</span>
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <span className="font-mono text-xs font-black text-[#D94E28] tabular-nums">
+                                {d.priceDisplay}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onAddToList(d);
+                                }}
+                                className={`flex h-6 w-6 items-center justify-center rounded-md cursor-pointer ${
+                                  added
+                                    ? "bg-[#E6F2EE] text-[#114B3C]"
+                                    : "bg-[#F4F1EA] text-[#181C1A] hover:bg-[#114B3C] hover:text-white"
+                                }`}
+                                aria-label={`Ajouter ${d.name} à ma liste`}
+                              >
+                                {added ? <Check className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setSelectedBanner(spot.merchant)}
+                    className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#F3FAF7] border border-[#B6DDD0] py-1.5 text-xs font-extrabold text-[#114B3C] hover:bg-[#114B3C] hover:text-white transition cursor-pointer"
+                  >
+                    Voir les {spot.totalCount} aubaines {spot.merchant}
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
       {/* TAB: DUEL DES BANNIÈRES */}
       {data && aspect === "duel" && (
         <div className="qc-card p-4 sm:p-5 bg-white space-y-4">
@@ -992,8 +1458,8 @@ export function PromosView({
                   Duel des bannières cette semaine
                 </h2>
                 <p className="text-xs text-[#535C57]">
-                  Classement selon le nombre de vraies aubaines 8/10+, puis la note moyenne de ces
-                  aubaines. Clique sur une bannière pour voir ses meilleures offres.
+                  Classement selon le nombre de vraies aubaines vérifiées, puis la note moyenne /10.
+                  Clique sur une enseigne pour explorer toutes ses offres.
                 </p>
               </div>
             </div>
@@ -1026,12 +1492,9 @@ export function PromosView({
                   </span>
                   <div className="text-right">
                     <div className="font-mono text-xs font-extrabold text-[#114B3C]">
-                      {b.greatDealCount} aubaine{b.greatDealCount > 1 ? "s" : ""} 8/10+
+                      {b.greatDealCount} aubaine{b.greatDealCount > 1 ? "s" : ""} vérifiée{b.greatDealCount > 1 ? "s" : ""}
                     </div>
-                    <div
-                      className="text-[10px] text-[#7F8782]"
-                      title="Offres alimentaires retenues pour le classement de la semaine (doublons et non-alimentaire exclus) : ce nombre peut différer du total d'articles du circulaire."
-                    >
+                    <div className="text-[10px] text-[#7F8782]">
                       Moy. des aubaines {b.avgScore10.toFixed(1).replace(".", ",")}/10 ·{" "}
                       {b.totalAnalyzed} offres alimentaires classées
                     </div>
@@ -1055,7 +1518,7 @@ export function PromosView({
 
                 <div className="text-xs text-[#535C57] truncate">
                   Vedette : <strong className="text-[#D94E28] font-mono">{b.topDealPriceDisplay}</strong>{" "}
-                  <span className="text-[#181C1A] font-semibold">{b.topDealName}</span>
+                  <span className="text-[#181C1A] font-semibold">{cleanProductTitle(b.topDealName)}</span>
                 </div>
               </button>
             ))}
@@ -1063,9 +1526,58 @@ export function PromosView({
         </div>
       )}
 
-      {/* FOCUSED SINGLE-CATEGORY VIEW */}
+      {/* FOCUSED CATEGORY / STORE CATALOG VIEW */}
       {data && aspect !== "duel" && (
         <div className="space-y-5">
+          {/* Store Focus Banner when a single grocery store (e.g. Super C) is active */}
+          {selectedBanner && (
+            <div className="qc-card bg-gradient-to-r from-[#F3FAF7] via-white to-[#FAF8F4] p-4 flex flex-wrap items-center justify-between gap-3 border border-[#B6DDD0]">
+              <div className="flex items-center gap-3">
+                <div className="qc-keep-light h-11 w-20 rounded-xl border border-[#E5DFD3] bg-white p-1.5 flex items-center justify-center shrink-0">
+                  {resolveHighResBannerLogo(selectedBanner, null) ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={resolveHighResBannerLogo(selectedBanner, null)!}
+                      alt={selectedBanner}
+                      className="max-h-full max-w-full object-contain"
+                    />
+                  ) : (
+                    <span className="text-xs font-extrabold text-[#181C1A]">{selectedBanner}</span>
+                  )}
+                </div>
+                <div>
+                  <h2 className="font-extrabold text-sm sm:text-base text-[#181C1A]">
+                    {selectedBanner} · {activeItems.length} aubaine{activeItems.length > 1 ? "s" : ""} affichée{activeItems.length > 1 ? "s" : ""}
+                  </h2>
+                  <p className="text-xs text-[#535C57]">
+                    Utilise les onglets ci-dessus (Page 1, Viandes, Fruits &amp; légumes, Laitiers…) pour filtrer cette enseigne par rayon.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {selectedBannerFlyer && onOpenFlyer && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenFlyer(selectedBannerFlyer)}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#114B3C] px-3.5 py-2 text-xs font-extrabold text-white hover:bg-[#0C392D] cursor-pointer"
+                  >
+                    <BookOpen className="h-3.5 w-3.5" />
+                    Ouvrir le circulaire {selectedBanner}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setSelectedBanner(null)}
+                  className="inline-flex items-center gap-1 rounded-xl border border-[#E5DFD3] bg-white px-3 py-2 text-xs font-bold text-[#535C57] hover:border-[#D94E28] hover:text-[#D94E28] cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  Toutes les enseignes
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Podium Top 3 (on default Top surprises view) */}
           {showPodium && (
             <section className="space-y-3">
@@ -1073,11 +1585,11 @@ export function PromosView({
                 <div className="flex items-center gap-2">
                   <Trophy className="h-4 w-4 text-[#B87A14]" />
                   <h2 className="font-extrabold text-sm sm:text-base text-[#181C1A]">
-                    Podium de la semaine
+                    Podium toutes épiceries confondues
                   </h2>
                 </div>
                 <span className="text-[11px] text-[#7F8782]">
-                  Top 3 toutes bannières confondues
+                  Top 3 de la semaine au Québec
                 </span>
               </div>
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-3.5">
@@ -1117,25 +1629,15 @@ export function PromosView({
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
-                  {selectedBanner && (
-                    <button
-                      type="button"
-                      onClick={() => setSelectedBanner(null)}
-                      aria-label={`Retirer le filtre bannière ${selectedBanner}`}
-                      className="inline-flex items-center gap-1 rounded-full bg-[#FCECE7] px-2.5 py-1 text-[11px] font-bold text-[#D94E28] cursor-pointer"
-                    >
-                      <X className="h-3 w-3" />
-                      {selectedBanner}
-                    </button>
-                  )}
                   <span className="rounded-full bg-[#EFEAE0] px-2.5 py-0.5 text-[11px] font-bold text-[#535C57]">
-                    {aspect === "surprises" && data && !selectedBanner
-                      ? `${activeItems.length} affichée${activeItems.length > 1 ? "s" : ""} sur ${data.stats.greatDealsCount} aubaines vérifiées`
+                    {aspect === "surprises" && data && !selectedBanner && !showAllGreat
+                      ? `${activeItems.length} affichée${activeItems.length > 1 ? "s" : ""} sur ${timingCounts[timingFilter]} aubaines`
                       : `${activeItems.length} offre${activeItems.length > 1 ? "s" : ""}`}
                   </span>
                   {aspect === "surprises" &&
+                    !selectedBanner &&
                     data &&
-                    (data.allGreatDeals?.length ?? 0) > (data.biggestSurprises?.length ?? 0) && (
+                    catalogPool.length > (data.biggestSurprises?.length ?? 0) && (
                       <button
                         type="button"
                         onClick={() => setShowAllGreat((v) => !v)}
@@ -1143,10 +1645,8 @@ export function PromosView({
                         className="rounded-full border border-[#114B3C]/30 bg-white px-2.5 py-0.5 text-[11px] font-bold text-[#114B3C] hover:bg-[#F3FAF7] cursor-pointer"
                       >
                         {showAllGreat
-                          ? "Revenir au Top"
-                          : (data.allGreatDeals?.length ?? 0) < data.stats.greatDealsCount
-                            ? `Voir les ${data.allGreatDeals?.length ?? 0} meilleures`
-                            : `Voir tout (${data.allGreatDeals?.length ?? 0})`}
+                          ? "Revenir au condensé"
+                          : `Afficher tout le catalogue (${timingCounts[timingFilter]})`}
                       </button>
                     )}
                 </div>
@@ -1175,12 +1675,15 @@ export function PromosView({
                 Aucune promotion dans cette catégorie avec ces filtres
               </p>
               <p className="text-xs text-[#535C57]">
-                Essaie de passer sur « 📋 Tous » ou de retirer le filtre bannière / « Sans pièges ».
+                {timingFilter === "active" && timingCounts.upcoming > 0
+                  ? `Les nouvelles circulaires sont dans « 🟣 Sem. proc. (${timingCounts.upcoming}) » ou « 📋 Tous » !`
+                  : "Essaie de passer sur « 📋 Tous » ou de retirer un filtre actif."}
               </p>
               <button
                 type="button"
                 onClick={() => {
                   setSelectedBanner(null);
+                  setSearchQuery("");
                   setHalalOnly(false);
                   setFavoritesOnly(false);
                   setNoTrapsOnly(false);
@@ -1189,7 +1692,7 @@ export function PromosView({
                 }}
                 className="mt-2 rounded-xl bg-[#114B3C] px-4 py-2 text-xs font-bold text-white cursor-pointer"
               >
-                Réinitialiser les filtres
+                Afficher toutes les promotions ({timingCounts.all})
               </button>
             </div>
           )}

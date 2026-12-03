@@ -673,9 +673,13 @@ export function LoyaltyWalletModal({
                   </label>
                   <input
                     type="text"
+                    autoComplete="off"
+                    data-lpignore="true"
+                    data-1p-ignore="true"
+                    data-form-type="other"
                     value={label}
                     onChange={(e) => setLabel(e.target.value)}
-                    placeholder="ex. PC Optimum (Moi)"
+                    placeholder="ex. Ma carte points épicerie"
                     className="w-full rounded-xl border border-[#D5CEC0] bg-[#FAF8F4] px-3 py-2 text-xs sm:text-sm font-semibold focus:border-[#114B3C] focus:bg-white focus:outline-none"
                     required
                   />
@@ -692,26 +696,33 @@ export function LoyaltyWalletModal({
                     }
                     className="w-full rounded-xl border border-[#D5CEC0] bg-[#FAF8F4] px-3 py-2 text-xs sm:text-sm font-semibold focus:border-[#114B3C] focus:bg-white focus:outline-none"
                   >
-                    <option value="CODE128">Code 128 (Recommandé · PC / Moi / Scène+)</option>
+                    <option value="CODE128">Code 128 (Standard fidélité)</option>
                     <option value="EAN13">EAN-13 (13 chiffres)</option>
-                    <option value="QR">Code QR (ex. Costco / Appli)</option>
+                    <option value="QR">Code QR</option>
                   </select>
                 </div>
               </div>
 
               <div>
                 <label className="block text-[11px] font-bold text-[#535C57] mb-1">
-                  Numéro de carte
+                  Code-barres fidélité (affichage visuel uniquement — jamais de NIP ni carte bancaire)
                 </label>
                 <input
                   type="text"
                   inputMode="numeric"
+                  autoComplete="off"
+                  data-lpignore="true"
+                  data-1p-ignore="true"
+                  data-form-type="other"
                   value={cardNumber}
                   onChange={(e) => setCardNumber(e.target.value)}
-                  placeholder="ex. 6032 2000 1234 5678"
+                  placeholder="ex. 4006381333931 (chiffres sous le code-barres)"
                   className="w-full rounded-xl border border-[#D5CEC0] bg-[#FAF8F4] px-3 py-2.5 font-mono text-sm font-bold tracking-wider focus:border-[#114B3C] focus:bg-white focus:outline-none"
                   required
                 />
+                <p className="mt-1 text-[10px] text-[#7F8782]">
+                  Outil local d&apos;affichage de code-barres à la caisse · Non affilié aux programmes de fidélité · Aucun mot de passe ni donnée de paiement.
+                </p>
               </div>
 
               <div className="flex items-center justify-end gap-2 pt-1">
@@ -721,7 +732,7 @@ export function LoyaltyWalletModal({
                   className="inline-flex items-center gap-1.5 rounded-xl bg-[#114B3C] px-5 py-2.5 text-xs sm:text-sm font-extrabold text-white hover:bg-[#0C392D] disabled:opacity-45 cursor-pointer"
                 >
                   <Plus className="h-4 w-4" />
-                  Enregistrer et afficher le code-barres
+                  Enregistrer et générer le code-barres
                 </button>
               </div>
             </form>

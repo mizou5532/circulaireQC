@@ -17,6 +17,7 @@ import {
   getWeeklyRecordCandidatesStore,
   recordPriceSnapshotsStore,
 } from "@/lib/storage";
+import type { FlyerItem, FlyerSummary } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -28,13 +29,9 @@ const CORE_QC_BANNERS = [
   "provigo",
   "walmart",
   "adonis",
+  "costco",
+  "tigre",
 ];
-/** Minimum active items per core banner before triggering live flyer seeding */
-const MIN_ITEMS_PER_CORE_BANNER = 20;
-
-const inflightSeedByPostal = new Map<string, Promise<void>>();
-const seededUntilByPostal = new Map<string, number>();
-const SEED_TTL_MS = 30 * 60 * 1000;
 
 interface CachedPromosEntry {
   expiresAt: number;
@@ -44,90 +41,89 @@ interface CachedPromosEntry {
 const promosReportCache = new Map<string, CachedPromosEntry>();
 const REPORT_CACHE_TTL_MS = 15 * 60 * 1000;
 
-async function ensureCoreBannersSeeded(
+/**
+ * Loads live circular items directly for all major Quebec grocery banners (active AND upcoming weeks,
+ * up to 2 circulars per period per banner so secondary booklets like Super C Christmas never block
+ * the main 280-item weekly circular!). Cached 15 min inside `fetchFlyerDetail`.
+ */
+async function collectLiveCoreGroceryItems(
   postalCode: string,
-  countsByMerchant: Map<string, number>,
-  forceRefresh = false
-): Promise<boolean> {
-  const underSeededCore = CORE_QC_BANNERS.filter((b) => {
-    let total = 0;
-    for (const [m, count] of countsByMerchant.entries()) {
-      if (m.includes(b)) total += count;
-    }
-    return total < MIN_ITEMS_PER_CORE_BANNER;
-  });
+  allowedMerchants?: string[]
+): Promise<FlyerItem[]> {
+  try {
+    const { flyers } = await fetchFlyersByPostalCode(postalCode);
+    const allowedSet =
+      allowedMerchants && allowedMerchants.length > 0
+        ? new Set(allowedMerchants.map((m) => m.toLowerCase().trim()))
+        : null;
 
-  if (underSeededCore.length === 0) {
-    seededUntilByPostal.set(postalCode, Date.now() + SEED_TTL_MS);
-    return false;
-  }
+    const rankedFlyers = [...flyers].sort(
+      (a, b) => classifyFlyerSchedule(a).sortRank - classifyFlyerSchedule(b).sortRank
+    );
 
-  const seededUntil = seededUntilByPostal.get(postalCode) ?? 0;
-  if (!forceRefresh && Date.now() < seededUntil) return false;
+    // Pick up to 2 active + 2 upcoming flyers per core banner (covers multi-flyer chains like Super C / Metro / IGA!)
+    const slotCounts = new Map<string, number>();
+    const targetFlyers: FlyerSummary[] = [];
 
-  const existing = inflightSeedByPostal.get(postalCode);
-  if (existing) {
-    await existing;
-    return true;
-  }
-
-  let seededAny = false;
-  const job = (async () => {
-    try {
-      const { flyers } = await fetchFlyersByPostalCode(postalCode);
-      // Rank each banner's flyers so we pick its PRIMARY active weekly grocery circular (not a tiny 3-item promo!)
-      const rankedFlyers = [...flyers].sort((a, b) => {
-        const sa = classifyFlyerSchedule(a);
-        const sb = classifyFlyerSchedule(b);
-        return sa.sortRank - sb.sortRank;
-      });
-
-      const pickedCore = new Set<string>();
-      const targets = rankedFlyers
-        .filter((f) => {
-          const low = f.merchant.toLowerCase();
-          const matchedCore = underSeededCore.find((b) => low.includes(b));
-          if (!matchedCore || pickedCore.has(matchedCore)) return false;
-          pickedCore.add(matchedCore);
-          return true;
-        })
-        .slice(0, 8);
-
-      if (targets.length > 0) {
-        const results = await Promise.allSettled(
-          targets.map((f) => fetchFlyerDetail(f.id, postalCode))
+    for (const f of rankedFlyers) {
+      const low = f.merchant.toLowerCase().trim();
+      if (allowedSet) {
+        const matchAllowed = Array.from(allowedSet).some(
+          (am) => low.includes(am) || am.includes(low)
         );
-        for (const r of results) {
-          if (r.status === "fulfilled" && r.value.items.length > 0) {
-            await recordPriceSnapshotsStore(r.value.items, postalCode);
-            seededAny = true;
-          }
-        }
+        if (!matchAllowed) continue;
+      } else {
+        const matchedCore = CORE_QC_BANNERS.find((b) => low.includes(b));
+        if (!matchedCore && !f.isMajorQuebecGrocery) continue;
       }
-      seededUntilByPostal.set(postalCode, Date.now() + SEED_TTL_MS);
-    } finally {
-      inflightSeedByPostal.delete(postalCode);
-    }
-  })();
 
-  inflightSeedByPostal.set(postalCode, job);
-  await job;
-  return seededAny;
+      const sched = classifyFlyerSchedule(f);
+      const slotKey = `${low}::${sched.isUpcoming ? "up" : "act"}`;
+      const count = slotCounts.get(slotKey) ?? 0;
+      const isTopCore = CORE_QC_BANNERS.some((b) => low.includes(b));
+      const maxPerSlot = isTopCore ? 2 : 1;
+      if (count >= maxPerSlot) continue;
+
+      slotCounts.set(slotKey, count + 1);
+      targetFlyers.push(f);
+      if (targetFlyers.length >= 24) break;
+    }
+
+    if (targetFlyers.length === 0) return [];
+
+    const settled = await Promise.allSettled(
+      targetFlyers.map((f) => fetchFlyerDetail(f.id, postalCode))
+    );
+
+    const allLiveItems: FlyerItem[] = [];
+    for (const r of settled) {
+      if (r.status === "fulfilled" && r.value.items.length > 0) {
+        allLiveItems.push(...r.value.items);
+      }
+    }
+
+    // Background snapshot recording (non-blocking for user response speed)
+    if (allLiveItems.length > 0) {
+      void recordPriceSnapshotsStore(allLiveItems.slice(0, 900), postalCode).catch(() => {});
+    }
+
+    return allLiveItems;
+  } catch {
+    return [];
+  }
 }
 
 async function enrichPromosReportUnits(
   report: WeeklyPromosResponse,
   postalCode: string
 ): Promise<WeeklyPromosResponse> {
-  // Collect top visible promo items missing unitInfo (up to 24) and enrich in parallel (cached 30 min)
   const pool: PromoDealItem[] = [];
   const seen = new Set<number>();
   for (const list of [
     report.biggestSurprises,
+    (report.frontPageSpotlights ?? []).flatMap((s) => s.items.slice(0, 3)),
     report.proteinShocks.slice(0, 8),
     report.pantryDairyHits.slice(0, 8),
-    report.produceSurprises.slice(0, 6),
-    (report.beveragesSnacksHits ?? []).slice(0, 6),
   ]) {
     for (const it of list) {
       if (seen.has(it.id)) continue;
@@ -159,6 +155,10 @@ async function enrichPromosReportUnits(
   return {
     ...report,
     biggestSurprises: applyEnrichment(report.biggestSurprises),
+    frontPageSpotlights: report.frontPageSpotlights?.map((s) => ({
+      ...s,
+      items: applyEnrichment(s.items),
+    })),
     proteinShocks: applyEnrichment(report.proteinShocks),
     produceSurprises: applyEnrichment(report.produceSurprises),
     pantryDairyHits: applyEnrichment(report.pantryDairyHits),
@@ -184,7 +184,7 @@ export async function GET(request: NextRequest) {
       .filter(Boolean)
       .sort();
 
-    const cacheKey = `promos:v41:${postalCode}:${halalOnly ? "1" : "0"}:${noTrapsOnly ? "1" : "0"}:${merchants.join(",")}`;
+    const cacheKey = `promos:v42:${postalCode}:${halalOnly ? "1" : "0"}:${noTrapsOnly ? "1" : "0"}:${merchants.join(",")}`;
     if (!forceRefresh) {
       const cached = promosReportCache.get(cacheKey);
       if (cached && Date.now() < cached.expiresAt) {
@@ -194,29 +194,15 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    let { activeRows, historyByKey } = await getWeeklyRecordCandidatesStore({
-      postalCode,
-      merchants: merchants.length > 0 ? merchants : undefined,
-      limit: 1800,
-    });
-
-    // Guarantee all 7 core Quebec grocery banners are thoroughly seeded (>= 20 items each)
-    if (merchants.length === 0) {
-      const countsByMerchant = new Map<string, number>();
-      for (const r of activeRows) {
-        const key = r.merchant_name.toLowerCase();
-        countsByMerchant.set(key, (countsByMerchant.get(key) ?? 0) + 1);
-      }
-      const didSeed = await ensureCoreBannersSeeded(postalCode, countsByMerchant, forceRefresh);
-      if (didSeed) {
-        const reloaded = await getWeeklyRecordCandidatesStore({
-          postalCode,
-          limit: 1800,
-        });
-        activeRows = reloaded.activeRows;
-        historyByKey = reloaded.historyByKey;
-      }
-    }
+    // Fetch BOTH live circulars of major grocery chains (with exact Page 1 items!) AND DB historical snapshots in parallel!
+    const [liveItems, { activeRows, historyByKey }] = await Promise.all([
+      collectLiveCoreGroceryItems(postalCode, merchants.length > 0 ? merchants : undefined),
+      getWeeklyRecordCandidatesStore({
+        postalCode,
+        merchants: merchants.length > 0 ? merchants : undefined,
+        limit: 1800,
+      }),
+    ]);
 
     const baseReport = buildWeeklyPromosReport({
       postalCode,
@@ -224,6 +210,7 @@ export async function GET(request: NextRequest) {
       noTrapsOnly,
       backend: getStorageBackend(),
       activeRows,
+      liveItems,
       historyByKey,
     });
 

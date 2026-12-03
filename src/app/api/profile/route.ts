@@ -36,32 +36,47 @@ export async function GET(request: NextRequest) {
 
 export async function PUT(request: NextRequest) {
   try {
-    const body = (await request.json()) as Partial<UserProfileState>;
-    const saved = await upsertUserProfileStore({
-      syncCode: body.syncCode || generateSyncCode(),
-      postalCode: body.postalCode || "H2X1Y4",
-      priceMatchStore: body.priceMatchStore || "Maxi",
-      loyaltyCards: body.loyaltyCards ?? [],
-      loyaltyWallet: body.loyaltyWallet ?? [],
-      customAisleOrder: body.customAisleOrder,
-      aisleOrderByStore: body.aisleOrderByStore,
-      halalPreference: Boolean(body.halalPreference),
-      weeklyBudgetTarget: Number(body.weeklyBudgetTarget ?? 150),
-      familySyncEnabled: body.familySyncEnabled ?? true,
-      analyticsViewStyle: body.analyticsViewStyle ?? "courbe",
-      appearance: body.appearance,
-      aiAccess: body.aiAccess,
-      syncLinkedAt: typeof body.syncLinkedAt === "string" ? body.syncLinkedAt : null,
-      customStoreFilters: body.customStoreFilters ?? [],
-      favoriteMerchants: body.favoriteMerchants ?? [],
-      favoriteProducts: body.favoriteProducts ?? [],
-      shoppingList: body.shoppingList ?? [],
-      shoppingLists: body.shoppingLists,
-      activeListId: body.activeListId,
-      staples: body.staples ?? [],
-      budgetHistory: body.budgetHistory ?? [],
-      updatedAt: new Date().toISOString(),
-    });
+    const body = (await request.json()) as Partial<UserProfileState> & {
+      clientUpdatedAt?: string | null;
+      forceOverwrite?: boolean;
+    };
+    const clientUpdatedAt =
+      typeof body.clientUpdatedAt === "string"
+        ? body.clientUpdatedAt
+        : typeof body.updatedAt === "string"
+          ? body.updatedAt
+          : null;
+    const forceOverwrite =
+      Boolean(body.forceOverwrite) || request.nextUrl.searchParams.get("force") === "1";
+
+    const saved = await upsertUserProfileStore(
+      {
+        syncCode: body.syncCode || generateSyncCode(),
+        postalCode: body.postalCode || "H2X1Y4",
+        priceMatchStore: body.priceMatchStore || "Maxi",
+        loyaltyCards: body.loyaltyCards ?? [],
+        loyaltyWallet: body.loyaltyWallet ?? [],
+        customAisleOrder: body.customAisleOrder,
+        aisleOrderByStore: body.aisleOrderByStore,
+        halalPreference: Boolean(body.halalPreference),
+        weeklyBudgetTarget: Number(body.weeklyBudgetTarget ?? 150),
+        familySyncEnabled: body.familySyncEnabled ?? true,
+        analyticsViewStyle: body.analyticsViewStyle ?? "courbe",
+        appearance: body.appearance,
+        aiAccess: body.aiAccess,
+        syncLinkedAt: typeof body.syncLinkedAt === "string" ? body.syncLinkedAt : null,
+        customStoreFilters: body.customStoreFilters ?? [],
+        favoriteMerchants: body.favoriteMerchants ?? [],
+        favoriteProducts: body.favoriteProducts ?? [],
+        shoppingList: body.shoppingList ?? [],
+        shoppingLists: body.shoppingLists,
+        activeListId: body.activeListId,
+        staples: body.staples ?? [],
+        budgetHistory: body.budgetHistory ?? [],
+        updatedAt: new Date().toISOString(),
+      },
+      { clientUpdatedAt, forceOverwrite }
+    );
 
     return NextResponse.json({ ok: true, profile: saved, backend: getStorageBackend() });
   } catch (error) {

@@ -7,7 +7,7 @@
 //  - /_next/static/* : fichiers à empreinte (immuables) → cache d'abord, sans risque.
 //  - /api/* : réseau d'abord, cache seulement hors ligne (en magasin sans réseau).
 //  - Changer CACHE_VERSION à chaque changement de stratégie purge tous les anciens caches.
-const CACHE_VERSION = "circulaireqc-v4.1.0";
+const CACHE_VERSION = "circulaireqc-v4.2.0";
 const STATIC_ASSETS = ["/manifest.json", "/icons/icon-192.png", "/icons/icon-512.png"];
 
 self.addEventListener("install", (event) => {

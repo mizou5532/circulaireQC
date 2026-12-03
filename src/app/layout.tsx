@@ -16,10 +16,18 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "CirculaireQC — Circulaires, Comparateur & Aubaines du Québec",
+  title: "CirculaireQC — Lecteur & Comparateur indépendant de circulaires d'épicerie au Québec",
+  applicationName: "CirculaireQC",
   description:
-    "Consultez les circulaires d'épicerie du Québec dès leur sortie en plein écran, comparez les prix au 100 g / lb, analysez l'historique des rabais et synchronisez votre liste d'achats entre ordinateur et téléphone.",
+    "Outil québécois gratuit et indépendant de consultation de circulaires publiques et de comparaison de prix d'épicerie au 100 g / lb (non affilié aux détaillants). Aucun compte, mot de passe ni paiement requis.",
   manifest: "/manifest.json",
+  ...(process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION
+    ? {
+        verification: {
+          google: process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION,
+        },
+      }
+    : {}),
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",

@@ -1,0 +1,5 @@
+Contact: https://github.com/mizou5532/circulaireQC/issues
+Preferred-Languages: fr, en
+Policy: https://github.com/mizou5532/circulaireQC/blob/main/README.md
+# CirculaireQC is a free, open-source independent Quebec grocery flyer reader and price comparator.
+# No passwords, credit cards, banking credentials, or payments are ever requested or collected.

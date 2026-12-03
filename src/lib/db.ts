@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { reconcileProfileWrite } from "./profile-sync";
 import type {
   FavoriteMerchant,
   FavoriteProduct,
@@ -110,6 +111,8 @@ export function recordPriceSnapshots(items: FlyerItem[], postalCode: string): nu
   try {
     for (const item of items) {
       if (item.price === null || item.price <= 0) continue;
+      const mNorm = (item.merchant ?? "").trim().toLowerCase();
+      if (!mNorm || mNorm === "circulaire") continue;
       const weekKey = getIsoWeekKey(item.validFrom);
       const res = stmt.run(
         item.flyerId,
@@ -492,9 +495,14 @@ export function getUserProfile(syncCode: string): UserProfileState | null {
   };
 }
 
-export function upsertUserProfile(profile: UserProfileState): UserProfileState {
+export function upsertUserProfile(
+  rawProfile: UserProfileState,
+  options?: { clientUpdatedAt?: string | null; forceOverwrite?: boolean }
+): UserProfileState {
   const db = getDb();
-  const code = (profile.syncCode || generateSyncCode()).trim().toUpperCase();
+  const code = (rawProfile.syncCode || generateSyncCode()).trim().toUpperCase();
+  const existing = getUserProfile(code);
+  const profile = reconcileProfileWrite(existing, { ...rawProfile, syncCode: code }, options);
   const updatedAt = new Date().toISOString();
 
   const extras: ProfileExtras = {

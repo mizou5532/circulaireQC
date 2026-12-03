@@ -1,19 +1,24 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Camera } from "lucide-react";
 import { getClientCache, setClientCache } from "@/lib/client-cache";
 import { normalizeSearchText } from "@/lib/pricing";
 import { getFoodEmoji } from "@/lib/search-taxonomy";
+import { findBuiltInStaplePhoto } from "@/lib/staple-images";
 
 interface ProductReferenceImageProps {
   query: string;
   label: string;
-  /** User-chosen or persisted reference photo URL (highest priority unless it's a legacy flyer cutout) */
+  /** User-chosen or persisted reference photo URL */
   customImageUrl?: string | null;
-  /** Best Flipp cutout URL fallback if Open Food Facts has no photo */
+  /** True when the user explicitly chose/pasted/locked their own photo */
+  isLocked?: boolean;
+  /** Persisted auto-resolved studio photo (prevents F5 refresh flickering!) */
+  autoImageUrl?: string | null;
+  /** Best Flipp cutout URL fallback if neither studio nor built-in photo applies */
   fallbackOfferImageUrl?: string | null;
-  /** Called once when an Open Food Facts photo is discovered */
+  /** Called once when an Open Food Facts photo is discovered so the parent can persist `autoImageUrl` */
   onResolvedImage?: (url: string) => void;
   /** Optional click handler (e.g. open Photo Picker modal) */
   onEditClick?: () => void;
@@ -22,8 +27,8 @@ interface ProductReferenceImageProps {
 }
 
 /**
- * Detects legacy Wishabi/Flipp circular cutout URLs so real studio product photos
- * (Open Food Facts) take priority over messy circular clippings!
+ * Detects legacy Wishabi/Flipp circular cutout URLs ONLY for unlocked legacy fields.
+ * If `isLocked === true`, the user's explicit choice ALWAYS wins unconditionally!
  */
 export function isFlyerCutoutUrl(url?: string | null): boolean {
   if (!url) return false;
@@ -31,45 +36,63 @@ export function isFlyerCutoutUrl(url?: string | null): boolean {
 }
 
 /**
- * Displays a crisp studio/front-facing reference image for any watched product:
- * 1. User-chosen custom photo (uploaded data URL, pasted URL, or chosen studio packshot)
- * 2. Open Food Facts Canada/World real product photo (cached 24h via /api/product-image)
- * 3. Best Flipp HD cutout image (fallback only if no real product photo exists)
- * 4. Clean tinted vector/emoji studio badge (never an empty white square)
+ * Deterministic, flicker-free product image cascade:
+ * 1. User-locked photo (`isLocked && customImageUrl`, or self-contained `data:image/`, or non-cutout `customImageUrl`) -> NEVER replaced!
+ * 2. Persisted `autoImageUrl` cached on the FavoriteProduct -> 0 ms on refresh & identical across synced PCs!
+ * 3. Live Open Food Facts studio photo (cached 24h + persisted into `autoImageUrl` once resolved)
+ * 4. Built-in studio vector packshot (`BUILTIN_STAPLE_PHOTOS` — Lait, Beurre, Pepsi, Red Bull, Poulet, Lave-glace...)
+ * 5. Flyer cutout / clean emoji fallback
  */
 export function ProductReferenceImage({
   query,
   label,
   customImageUrl,
+  isLocked = false,
+  autoImageUrl,
   fallbackOfferImageUrl,
   onResolvedImage,
   onEditClick,
   sizeClass = "h-12 w-12",
   showRefBadge = false,
 }: ProductReferenceImageProps) {
-  // Treat legacy Wishabi circular cutouts as fallback rather than overriding real studio photos
-  const explicitStudioCustom =
-    customImageUrl && !isFlyerCutoutUrl(customImageUrl) ? customImageUrl : null;
-  const legacyCutoutFallback =
-    customImageUrl && isFlyerCutoutUrl(customImageUrl) ? customImageUrl : null;
+  const lockedUserPhoto = useMemo(() => {
+    if (!customImageUrl) return null;
+    if (isLocked || customImageUrl.startsWith("data:image/")) return customImageUrl;
+    if (!isFlyerCutoutUrl(customImageUrl)) return customImageUrl;
+    return null;
+  }, [customImageUrl, isLocked]);
 
-  const cacheKey = `ref_img:v41:${normalizeSearchText(query || label)}`;
+  const legacyCutoutFallback =
+    !lockedUserPhoto && customImageUrl && isFlyerCutoutUrl(customImageUrl)
+      ? customImageUrl
+      : null;
+
+  const builtInPhoto = useMemo(
+    () => findBuiltInStaplePhoto(`${label} ${query}`)?.dataUrl ?? null,
+    [label, query]
+  );
+
+  const cacheKey = `ref_img:v42:${normalizeSearchText(`${label} ${query}`)}`;
   const [resolvedOffUrl, setResolvedOffUrl] = useState<string | null>(() => {
+    if (autoImageUrl) return autoImageUrl;
     const cached = getClientCache<string | null>(cacheKey);
     return cached ?? null;
   });
   const [failedUrls, setFailedUrls] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
-    if (explicitStudioCustom) return;
+    // Never fetch auto suggestions if the user locked their own photo or we already have a persisted autoImageUrl!
+    if (lockedUserPhoto) return;
+    if (autoImageUrl && !failedUrls[autoImageUrl]) return;
+
     const cached = getClientCache<string | null>(cacheKey);
     if (cached !== undefined) {
       Promise.resolve().then(() => setResolvedOffUrl(cached));
       return;
     }
-    let cancelled = false;
 
-    fetch(`/api/product-image?q=${encodeURIComponent(query || label)}&limit=6`)
+    let cancelled = false;
+    fetch(`/api/product-image?q=${encodeURIComponent(label || query)}&limit=6`)
       .then((r) => r.json())
       .then((data: { imageUrl?: string | null }) => {
         const url = data.imageUrl ?? null;
@@ -86,17 +109,32 @@ export function ProductReferenceImage({
     return () => {
       cancelled = true;
     };
-  }, [cacheKey, explicitStudioCustom, query, label, onResolvedImage]);
+  }, [cacheKey, lockedUserPhoto, autoImageUrl, failedUrls, query, label, onResolvedImage]);
+
+  // If a remote http(s) URL fails due to external hotlink protection, try our SSRF-safe /api/image-proxy before giving up!
+  const withProxyFallback = (url: string | null | undefined): string[] => {
+    if (!url) return [];
+    if (url.startsWith("https://") && !url.includes("/api/image-proxy")) {
+      return [url, `/api/image-proxy?url=${encodeURIComponent(url)}`];
+    }
+    return [url];
+  };
 
   const candidates = [
-    explicitStudioCustom,
-    resolvedOffUrl,
+    ...withProxyFallback(lockedUserPhoto),
+    ...withProxyFallback(autoImageUrl),
+    ...withProxyFallback(resolvedOffUrl),
+    builtInPhoto,
     fallbackOfferImageUrl,
     legacyCutoutFallback,
   ].filter((u): u is string => Boolean(u && !failedUrls[u]));
+
   const activeUrl = candidates[0] ?? null;
-  const isOfficialRef = Boolean(
-    activeUrl && (activeUrl === explicitStudioCustom || activeUrl === resolvedOffUrl)
+  const isUserLockedActive = Boolean(
+    lockedUserPhoto &&
+      activeUrl &&
+      (activeUrl === lockedUserPhoto ||
+        activeUrl === `/api/image-proxy?url=${encodeURIComponent(lockedUserPhoto)}`)
   );
 
   const editOverlay = onEditClick ? (
@@ -128,12 +166,20 @@ export function ProductReferenceImage({
         }
         className="max-h-full max-w-full object-contain"
       />
-      {showRefBadge && isOfficialRef && (
+      {showRefBadge && (
         <span
-          className="absolute bottom-0.5 right-0.5 rounded bg-white/95 border border-[#E5DFD3] px-1 py-0.2 text-[9px] font-extrabold text-[#114B3C] shadow-2xs"
-          title="Photo réelle du produit"
+          className={`absolute bottom-0.5 right-0.5 rounded border px-1 py-0.2 text-[9px] font-extrabold shadow-2xs ${
+            isUserLockedActive
+              ? "bg-[#114B3C] border-[#114B3C] text-white"
+              : "bg-white/95 border-[#E5DFD3] text-[#114B3C]"
+          }`}
+          title={
+            isUserLockedActive
+              ? "Photo verrouillée par toi (ne changera jamais automatiquement)"
+              : "Photo de référence du produit"
+          }
         >
-          Produit
+          {isUserLockedActive ? "Ma photo ✓" : "Auto"}
         </span>
       )}
       {editOverlay}

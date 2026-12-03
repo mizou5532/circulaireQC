@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { normalizeHttpsUrl, normalizeSearchText } from "@/lib/pricing";
+import { extractBrand } from "@/lib/product-matcher";
 
 export const dynamic = "force-dynamic";
 
@@ -31,6 +32,50 @@ interface OffSearchProduct {
   completeness?: number;
 }
 
+/**
+ * Cleans noisy flyer titles like "LAIT PURFILTRE OU SANS LACTOSE LACTANTIA, 1,52/2 L"
+ * or "BOISSONS GAZEUSES PEPSI, 24x355 mL" into crisp Open Food Facts search queries
+ * (e.g. ["lactantia lait purfiltre", "lait lactantia"]).
+ */
+export function buildCleanProductPhotoQueries(rawQuery: string): string[] {
+  const withoutBilingual = rawQuery.split("|")[0]?.trim() || rawQuery.trim();
+  const brand = extractBrand(withoutBilingual);
+
+  const stripped = normalizeSearchText(withoutBilingual)
+    .replace(/\b\d+\s*[x×]\s*\d+(?:[.,]\d+)?\s*(?:ml|l|g|kg|oz|un)?\b/gi, " ")
+    .replace(/\b\d+(?:[.,/-]\d+)*\s*(?:ml|l|g|kg|lb|lbs|oz|un|pk|pack|%)\b/gi, " ")
+    .replace(/\b(?:ou|or|et|avec|format|familial|varietes|selectionnees|choisis|chacun)\b/gi, " ")
+    .replace(/[^a-z0-9\s'-]/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  const queries: string[] = [];
+
+  if (stripped.split(/\s+/).length <= 3 && stripped.length >= 2) {
+    queries.push(stripped);
+  } else if (stripped.length >= 2) {
+    const words = stripped.split(/\s+/).filter((w) => w.length >= 2);
+    if (brand) {
+      const brandNorm = normalizeSearchText(brand.label);
+      const nonBrand = words.filter((w) => !brandNorm.includes(w));
+      if (nonBrand.length > 0) {
+        queries.push(`${brand.label} ${nonBrand.slice(0, 2).join(" ")}`.trim());
+      }
+      queries.push(brand.label);
+    }
+    queries.push(words.slice(0, 3).join(" "));
+    if (words.length >= 2) {
+      queries.push(words.slice(0, 2).join(" "));
+    }
+  }
+
+  if (queries.length === 0 && rawQuery.trim().length >= 2) {
+    queries.push(rawQuery.trim());
+  }
+
+  return Array.from(new Set(queries.map((q) => q.trim()).filter((q) => q.length >= 2))).slice(0, 3);
+}
+
 async function queryOffHost(
   host: "ca.openfoodfacts.org" | "world.openfoodfacts.org",
   rawQuery: string,
@@ -42,7 +87,7 @@ async function queryOffHost(
 
   const res = await fetch(url, {
     headers: {
-      "User-Agent": "CirculaireQC/4.1 (+https://circulaire-qc.vercel.app)",
+      "User-Agent": "CirculaireQC/4.2",
       Accept: "application/json",
     },
     signal: AbortSignal.timeout(4000),
@@ -54,14 +99,16 @@ async function queryOffHost(
 
 /**
  * Resolves clean front-facing reference product photos from Open Food Facts Canada
- * (with World fallback when fewer than 6 candidates are returned).
- * Returns both the single best `imageUrl` (backward compat) AND `candidates[]` for the photo picker.
+ * (with smart flyer-title cleaning + World fallback when fewer than 6 candidates are returned).
  */
 export async function GET(request: NextRequest) {
   const rawQuery = (request.nextUrl.searchParams.get("q") ?? "").trim();
   const limitParam = Number.parseInt(request.nextUrl.searchParams.get("limit") ?? "12", 10);
   const limit = Number.isFinite(limitParam) ? Math.max(1, Math.min(20, limitParam)) : 12;
-  const key = normalizeSearchText(rawQuery);
+  const cleanQueries = buildCleanProductPhotoQueries(rawQuery);
+  const primaryClean = cleanQueries[0] ?? normalizeSearchText(rawQuery);
+  const key = normalizeSearchText(primaryClean);
+
   if (!key || key.length < 2) {
     return NextResponse.json({
       imageUrl: null,
@@ -83,7 +130,11 @@ export async function GET(request: NextRequest) {
 
   try {
     const tokens = key.split(/\s+/).filter((t) => t.length >= 2);
-    const caProducts = await queryOffHost("ca.openfoodfacts.org", rawQuery, 18);
+    let caProducts = await queryOffHost("ca.openfoodfacts.org", primaryClean, 18);
+    if (caProducts.length < 4 && cleanQueries[1]) {
+      const secondary = await queryOffHost("ca.openfoodfacts.org", cleanQueries[1], 14);
+      caProducts = [...caProducts, ...secondary];
+    }
 
     const scoreList = (
       products: OffSearchProduct[],
@@ -110,7 +161,7 @@ export async function GET(request: NextRequest) {
           (p.completeness ?? 0) * 3;
         out.push({
           imageUrl: img,
-          label: titleRaw || brandRaw || rawQuery,
+          label: titleRaw || brandRaw || primaryClean,
           brand: brandRaw,
           source,
           score,
@@ -124,7 +175,7 @@ export async function GET(request: NextRequest) {
     // Supplement with Open Food Facts World if Canada returned fewer than 6 unique photos
     if (scored.length < 6) {
       try {
-        const worldProducts = await queryOffHost("world.openfoodfacts.org", rawQuery, 14);
+        const worldProducts = await queryOffHost("world.openfoodfacts.org", primaryClean, 14);
         scored.push(...scoreList(worldProducts, "openfoodfacts_world"));
       } catch {
         // optional fallback

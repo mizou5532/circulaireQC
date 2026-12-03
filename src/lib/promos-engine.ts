@@ -21,6 +21,7 @@ import type { FlyerItem } from "./types";
 
 export type PromoCategoryKey =
   | "surprises"
+  | "page1"
   | "proteines"
   | "fruits_legumes"
   | "essentiels"
@@ -39,6 +40,8 @@ export interface PromoDealItem extends FlyerItem {
   historicalWeeksCount: number;
   seasonBadge: string | null;
   isFlashOffer: boolean;
+  /** V4.2 : True when item is featured on Page 1 (front cover) of the grocer's circular */
+  isFrontPage?: boolean;
 }
 
 export interface BannerPromoRank {
@@ -51,6 +54,15 @@ export interface BannerPromoRank {
   bestDiscountPercent: number | null;
   topDealName: string;
   topDealPriceDisplay: string;
+}
+
+export interface BannerFrontPageSpotlight {
+  merchant: string;
+  merchantLogo: string | null;
+  flyerId: number | null;
+  greatDealsCount: number;
+  frontPageCount: number;
+  items: PromoDealItem[];
 }
 
 export interface WeeklyPromosResponse {
@@ -67,15 +79,18 @@ export interface WeeklyPromosResponse {
     historicalLowsCount: number;
     maxDiscountPercent: number | null;
     bannersCount: number;
+    frontPageDealsCount?: number;
   };
   biggestSurprises: PromoDealItem[];
+  /** V4.2 : Vedettes Page 1 groupées par grande épicerie du Québec (style SOSCuisine + Glouton) */
+  frontPageSpotlights?: BannerFrontPageSpotlight[];
   proteinShocks: PromoDealItem[];
   produceSurprises: PromoDealItem[];
   pantryDairyHits: PromoDealItem[];
   beveragesSnacksHits?: PromoDealItem[];
   loyaltyAndFlash: PromoDealItem[];
   bannerLeaderboard: BannerPromoRank[];
-  /** V3.5/V4.1 : toutes les aubaines vérifiées (7.5/10+, records, ≥ 25 %) pour le bouton « Voir tout ». */
+  /** V4.2 : Catalogue complet équilibré (jusqu'à 480 aubaines vérifiées, 35–65 par épicerie) */
   allGreatDeals?: PromoDealItem[];
 }
 
@@ -88,7 +103,21 @@ const CORE_QUEBEC_SUPERMARKETS = new Set([
   "walmart",
   "adonis",
   "costco",
+  "tigre géant",
+  "tigre geant",
 ]);
+
+const SPOTLIGHT_BANNER_ORDER = [
+  "maxi",
+  "super c",
+  "iga",
+  "metro",
+  "provigo",
+  "walmart",
+  "adonis",
+  "costco",
+  "tigre géant",
+];
 
 /**
  * Guards against legacy corrupted Costco variable-weight rebate-only rows already stored in Supabase
@@ -136,14 +165,14 @@ function getDurationDays(validFrom: string | null, validTo: string | null): numb
 function isProteinProduct(item: FlyerItem): boolean {
   if (item.aisle === "Viandes & poissons") return true;
   const norm = item.name.toLowerCase();
-  return /\b(oeufs?|œufs?|tofu|saumon|crevette|thon|poulet|boeuf|bœuf|dinde|agneau|veau|tilapia|morue|truites?)\b/i.test(
+  return /\b(oeufs?|œufs?|tofu|saumon|crevettes?|thon|poulet|boeuf|bœuf|porc|dinde|agneau|veau|tilapia|morue|truites?|saucisses?|bacon)\b/i.test(
     norm
   );
 }
 
 function isBeverageOrSnack(item: FlyerItem): boolean {
   if (item.aisle === "Boissons") return true;
-  return /\b(red\s*bull|monster|caf[eé]|jus|coca|pepsi|eau p[eé]tillante|bubly|perrier|croustilles|chips|doritos|biscuits?|chocolat|cr[eè]me glac[eé]e|gelato|sorbet|collation|barres? tendres?|noix|arachides?)\b/i.test(
+  return /\b(red\s*bull|monster|caf[eé]|jus|coca|pepsi|eau p[eé]tillante|bubly|perrier|croustilles|chips|doritos|biscuits?|craquelins?|chocolat|cr[eè]me glac[eé]e|gelato|sorbet|collation|barres? tendres?|noix|arachides?)\b/i.test(
     item.name
   );
 }
@@ -153,12 +182,11 @@ function isPantryDairyEssential(item: FlyerItem): boolean {
     item.aisle === "Produits laitiers & œufs" ||
     item.aisle === "Garde-manger" ||
     item.aisle === "Boulangerie" ||
-    item.aisle === "Surgelés" ||
-    item.aisle === "Boissons"
+    item.aisle === "Surgelés"
   ) {
     return true;
   }
-  return /\b(beurre|fromage|cheddar|lait|yogourt|cafe|café|huile|pates|pâtes|riz|papier|detergent|détergent|lessive|pizza)\b/i.test(
+  return /\b(beurre|margarine|fromage|cheddar|lait|yogourt|cafe|café|huile|pates|pâtes|riz|papier|detergent|détergent|lessive|pizza)\b/i.test(
     item.name
   );
 }
@@ -169,24 +197,83 @@ function hasStrictTrap(item: FlyerItem): boolean {
   );
 }
 
+interface UnifiedCandidateRow extends SnapshotDealRow {
+  page_number?: number;
+  post_price_text?: string | null;
+  description?: string | null;
+}
+
+function liveItemToCandidateRow(it: FlyerItem): UnifiedCandidateRow {
+  return {
+    flyer_id: it.flyerId,
+    flyer_item_id: it.id,
+    merchant_id: it.merchantId ?? null,
+    merchant_name: it.merchant,
+    product_name: it.name,
+    normalized_key: it.normalizedKey,
+    brand: it.brand ?? null,
+    aisle: it.aisle,
+    price: it.price ?? 0,
+    original_price: it.originalPrice ?? null,
+    per_100g: it.unitInfo?.per100g ?? null,
+    per_lb: it.unitInfo?.perLb ?? null,
+    per_100ml: it.unitInfo?.per100ml ?? null,
+    unit_badge: it.unitInfo?.displayBadge ?? null,
+    sale_story: it.saleStory ?? null,
+    cutout_image_url: it.cutoutImageUrl ?? null,
+    valid_from: it.validFrom ?? null,
+    valid_to: it.validTo ?? null,
+    page_number: it.pageNumber,
+    post_price_text: it.postPriceText ?? null,
+    description: it.description ?? null,
+  };
+}
+
 export function buildWeeklyPromosReport(params: {
   postalCode: string;
   halalOnly: boolean;
   noTrapsOnly?: boolean;
   backend: "supabase" | "sqlite";
   activeRows: SnapshotDealRow[];
+  /** V4.2 : Articles directs des circulaires complets en cours & semaine prochaine (avec pageNumber = 1 !) */
+  liveItems?: FlyerItem[];
   historyByKey: Map<string, RecordHistoryPoint[]>;
   nowDate?: Date;
 }): WeeklyPromosResponse {
-  const { postalCode, halalOnly, noTrapsOnly = false, backend, activeRows, historyByKey } = params;
+  const {
+    postalCode,
+    halalOnly,
+    noTrapsOnly = false,
+    backend,
+    activeRows,
+    liveItems = [],
+    historyByKey,
+  } = params;
   const now = params.nowDate ?? new Date();
   const currentMonth = now.getMonth() + 1;
+
+  // Merge live circular items FIRST (rich metadata: pageNumber, postPriceText, description) + DB snapshot rows
+  const byItemId = new Map<number, UnifiedCandidateRow>();
+  for (const it of liveItems) {
+    if (it.price !== null && it.price > 0 && !it.isRebateOnly) {
+      byItemId.set(it.id, liveItemToCandidateRow(it));
+    }
+  }
+  for (const r of activeRows) {
+    const existing = byItemId.get(r.flyer_item_id);
+    if (!existing) {
+      byItemId.set(r.flyer_item_id, r);
+    }
+  }
 
   const deduped: PromoDealItem[] = [];
   const seenKeys = new Set<string>();
 
-  // Strictly deterministic input order (independent of DB row arrival order!)
-  const sortedInput = [...activeRows].sort((a, b) => {
+  // Strictly deterministic input order (live Page 1 items win ties so pageNumber === 1 is preserved!)
+  const sortedInput = Array.from(byItemId.values()).sort((a, b) => {
+    const p1a = a.page_number === 1 ? 0 : 1;
+    const p1b = b.page_number === 1 ? 0 : 1;
+    if (p1a !== p1b) return p1a - p1b;
     if ((a.price ?? 999) !== (b.price ?? 999)) return (a.price ?? 999) - (b.price ?? 999);
     const nk = a.normalized_key.localeCompare(b.normalized_key);
     if (nk !== 0) return nk;
@@ -197,19 +284,38 @@ export function buildWeeklyPromosReport(params: {
 
   for (const row of sortedInput) {
     if (!row.price || row.price <= 0) continue;
+    // Never include phantom fallback "Circulaire" rows!
+    if (row.merchant_name.trim().toLowerCase() === "circulaire") continue;
     if (isSuspiciousCostcoRebateRow(row)) continue;
     if (isNonFoodMerchant(row.merchant_name)) continue;
     if (isNonFoodProductText(row.product_name, row.sale_story)) continue;
     if (halalOnly && containsPorkOrAlcohol(row.product_name)) continue;
 
     const canonicalMerchant = canonicalizeQuebecMerchant(row.merchant_name);
-    const dedupKey = `${canonicalMerchant.toLowerCase()}|${row.normalized_key}`;
+    if (canonicalMerchant.toLowerCase() === "circulaire") continue;
+
+    // Separate active vs upcoming circular weeks in dedup key so Wednesday has BOTH weeks intact!
+    const vfMs = row.valid_from ? Date.parse(row.valid_from) : NaN;
+    const weekSlot = !Number.isNaN(vfMs) && vfMs > now.getTime() + 6 * 3600 * 1000 ? "up" : "act";
+    const dedupKey = `${canonicalMerchant.toLowerCase()}|${weekSlot}|${row.normalized_key}`;
     if (seenKeys.has(dedupKey)) continue;
     seenKeys.add(dedupKey);
 
     const parsedUnit =
-      parseNormalizedUnit(row.price, row.product_name, row.sale_story) ??
-      inferStandardQuebecUnitInfo(row.price, row.product_name, row.sale_story);
+      parseNormalizedUnit(
+        row.price,
+        row.product_name,
+        row.description,
+        row.post_price_text,
+        row.sale_story
+      ) ??
+      inferStandardQuebecUnitInfo(
+        row.price,
+        row.product_name,
+        row.description,
+        row.post_price_text,
+        row.sale_story
+      );
 
     const unitInfo =
       parsedUnit ??
@@ -227,10 +333,20 @@ export function buildWeeklyPromosReport(params: {
         : null);
 
     const priceDisplay = formatCAD(row.price);
-    const classified = classifyAisle(row.product_name);
+    const classified = classifyAisle(row.product_name, row.description);
     const aisle = (
       row.aisle && row.aisle !== "Autres" ? row.aisle : classified
     ) as FlyerItem["aisle"];
+    // Exclude non-food household items unless exceptional paper/laundry staple
+    if (
+      aisle === "Pharmacie & maison" &&
+      !/\b(papier hygienique|essuie[\s-]?tout|lessive|detergent)\b/i.test(
+        row.product_name.normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+      )
+    ) {
+      continue;
+    }
+
     const dietaryTags = detectDietaryTags(
       row.product_name,
       row.merchant_name,
@@ -247,13 +363,17 @@ export function buildWeeklyPromosReport(params: {
     const trapWarnings = detectFlyerTraps({
       name: row.product_name,
       saleStory: row.sale_story,
+      description: row.description,
       price: row.price,
       validFrom: row.valid_from,
       validTo: row.valid_to,
-      postPriceText: null,
+      postPriceText: row.post_price_text ?? null,
     });
 
-    if (noTrapsOnly && trapWarnings.some((w) => w.type === "multi_buy_required" || w.type === "member_only")) {
+    if (
+      noTrapsOnly &&
+      trapWarnings.some((w) => w.type === "multi_buy_required" || w.type === "member_only")
+    ) {
       continue;
     }
 
@@ -284,6 +404,7 @@ export function buildWeeklyPromosReport(params: {
       cleanPrices.length >= 2 ? cleanPrices[Math.floor(cleanPrices.length / 2)] : null;
     const isHistoricalLow =
       distinctWeeks >= 2 && historicalMin !== null && row.price <= historicalMin + 0.01;
+    const isFrontPage = row.page_number === 1;
 
     const baseItem: FlyerItem = {
       id: row.flyer_item_id,
@@ -293,13 +414,13 @@ export function buildWeeklyPromosReport(params: {
       merchantLogo: resolveHighResBannerLogo(canonicalMerchant, null),
       name: row.product_name,
       brand: row.brand,
-      description: null,
+      description: row.description ?? null,
       saleStory: row.sale_story,
       price: row.price,
       originalPrice: row.original_price,
       priceDisplay,
       prePriceText: null,
-      postPriceText: null,
+      postPriceText: row.post_price_text ?? null,
       cutoutImageUrl: row.cutout_image_url,
       validFrom: row.valid_from,
       validTo: row.valid_to,
@@ -307,6 +428,7 @@ export function buildWeeklyPromosReport(params: {
       right: 100,
       top: 100,
       bottom: 0,
+      pageNumber: row.page_number,
       aisle,
       normalizedKey: row.normalized_key,
       unitInfo,
@@ -327,6 +449,7 @@ export function buildWeeklyPromosReport(params: {
     // Compute composite Surprise Score (0..100)
     let surpriseScore = quickScore10 * 8.2;
     if (isHistoricalLow) surpriseScore += 18;
+    if (isFrontPage) surpriseScore += 9;
     if (discountPercent !== null && discountPercent >= 45) surpriseScore += 16;
     else if (discountPercent !== null && discountPercent >= 35) surpriseScore += 11;
     else if (discountPercent !== null && discountPercent >= 25) surpriseScore += 5;
@@ -335,14 +458,12 @@ export function buildWeeklyPromosReport(params: {
     if (isFlashOffer) surpriseScore += 5;
     if (seasonality?.status === "peak_season") surpriseScore += 4;
     if (seasonality?.status === "off_season" && quickScore10 >= 7.8) surpriseScore += 9;
-    // Slight preference for core Quebec supermarkets & everyday grocery aisles so major deals stay front & center
-    if (CORE_QUEBEC_SUPERMARKETS.has(canonicalMerchant.toLowerCase())) surpriseScore += 3;
+    if (CORE_QUEBEC_SUPERMARKETS.has(canonicalMerchant.toLowerCase())) surpriseScore += 4;
     if (hasStrictTrap(baseItem)) surpriseScore -= 7;
     if (aisle === "Autres") surpriseScore -= 12;
 
     surpriseScore = Math.max(0, Math.min(100, Math.round(surpriseScore)));
 
-    // Build transparent, understandable Quebec French explanation
     let surpriseTag = `Note ${quickScore10.toFixed(1).replace(".", ",")}/10`;
     let surpriseReason = "Bon rabais repéré cette semaine";
 
@@ -359,6 +480,11 @@ export function buildWeeklyPromosReport(params: {
         row.original_price && row.original_price > row.price
           ? `Économie de ${formatCAD(row.original_price - row.price)} sur le prix régulier (${formatCAD(row.original_price)})`
           : `Chute rare de ${discountPercent} % annoncée au circulaire`;
+    } else if (isFrontPage && quickScore10 >= 7.8) {
+      surpriseTag = "⭐ Vedette Page 1";
+      surpriseReason = unitInfo?.displayBadge
+        ? `Spécial de couverture (${unitInfo.displayBadge})`
+        : `Spécial vedette en couverture chez ${canonicalMerchant}`;
     } else if (seasonality?.status === "off_season" && quickScore10 >= 7.8) {
       surpriseTag = "❄️ Surprise hors-saison";
       surpriseReason = "Habituellement plus cher ce mois-ci au Québec";
@@ -398,12 +524,11 @@ export function buildWeeklyPromosReport(params: {
       historicalWeeksCount: distinctWeeks,
       seasonBadge,
       isFlashOffer,
+      isFrontPage,
     });
   }
 
-  // Strictly deterministic total-order sort (identical output regardless of input row order!)
-  // V3.5 (P0-6) : la note /10 AFFICHÉE est la clé primaire (le Podium #1 ≥ #2 ≥ #3 toujours),
-  // `surpriseScore` (records, saison, fidélité) ne sert plus qu'à départager les égalités.
+  // Strictly deterministic total-order sort (quickScore10 primary!)
   const ranked = [...deduped].sort((a, b) => {
     if (b.quickScore10 !== a.quickScore10) return b.quickScore10 - a.quickScore10;
     if (b.surpriseScore !== a.surpriseScore) return b.surpriseScore - a.surpriseScore;
@@ -418,11 +543,11 @@ export function buildWeeklyPromosReport(params: {
     return a.id - b.id;
   });
 
-  // Ensure fair banner diversity in Top Surprises (max 4 per banner so 6–7 Quebec banners shine, up to 28 deals!)
+  // Top Surprises global digest (max 4 per banner so 7+ banners shine in the global podium/grid, up to 32)
   const biggestSurprises: PromoDealItem[] = [];
   const surpriseMerchantCounts = new Map<string, number>();
   for (const item of ranked) {
-    if (biggestSurprises.length >= 28) break;
+    if (biggestSurprises.length >= 32) break;
     if (item.quickScore10 < 6.8 && !item.isHistoricalLow && (item.discountPercent ?? 0) < 25) {
       continue;
     }
@@ -433,7 +558,6 @@ export function buildWeeklyPromosReport(params: {
     biggestSurprises.push(item);
   }
 
-  // Fallback if dataset is small (fill up to 20 deals so Aubaines never looks empty!)
   if (biggestSurprises.length < 16) {
     for (const item of ranked) {
       if (biggestSurprises.length >= 20) break;
@@ -443,17 +567,29 @@ export function buildWeeklyPromosReport(params: {
     }
   }
 
-  const proteinShocks = ranked.filter((i) => isProteinProduct(i)).slice(0, 24);
-  const produceSurprises = ranked.filter((i) => i.aisle === "Fruits & légumes").slice(0, 24);
-  const pantryDairyHits = ranked
+  // Qualified great deals pool across all banners
+  const qualifiedPool = ranked.filter(
+    (i) =>
+      i.quickScore10 >= 7.5 ||
+      i.isHistoricalLow ||
+      Boolean(i.isFrontPage && i.quickScore10 >= 7.2) ||
+      (i.discountPercent ?? 0) >= 25
+  );
+
+  // Rich per-aisle pools (up to 90 each so store + aisle combinations always have rich results!)
+  const proteinShocks = qualifiedPool.filter((i) => isProteinProduct(i)).slice(0, 90);
+  const produceSurprises = qualifiedPool
+    .filter((i) => i.aisle === "Fruits & légumes")
+    .slice(0, 90);
+  const pantryDairyHits = qualifiedPool
     .filter((i) => isPantryDairyEssential(i) && !isProteinProduct(i))
-    .slice(0, 24);
-  const beveragesSnacksHits = ranked.filter((i) => isBeverageOrSnack(i)).slice(0, 24);
+    .slice(0, 90);
+  const beveragesSnacksHits = qualifiedPool.filter((i) => isBeverageOrSnack(i)).slice(0, 90);
   const loyaltyAndFlash = ranked
     .filter((i) => Boolean(i.loyaltyInfo && i.loyaltyInfo.dollarValue >= 0.5) || i.isFlashOffer)
-    .slice(0, 24);
+    .slice(0, 90);
 
-  // Banner Leaderboard (Duel des bannières cette semaine)
+  // Group items by merchant for Leaderboard + Page 1 Spotlights + Balanced 480-item catalog
   const byMerchant = new Map<
     string,
     {
@@ -461,11 +597,18 @@ export function buildWeeklyPromosReport(params: {
       merchantId: number;
       merchantLogo: string | null;
       items: PromoDealItem[];
+      greatItems: PromoDealItem[];
     }
   >();
 
   for (const item of ranked) {
     const key = item.merchant.toLowerCase().trim();
+    const isGreat =
+      item.quickScore10 >= 7.5 ||
+      item.isHistoricalLow ||
+      Boolean(item.isFrontPage && item.quickScore10 >= 7.2) ||
+      (item.discountPercent ?? 0) >= 25;
+
     const existing = byMerchant.get(key);
     if (!existing) {
       byMerchant.set(key, {
@@ -473,20 +616,60 @@ export function buildWeeklyPromosReport(params: {
         merchantId: item.merchantId ?? 0,
         merchantLogo: item.merchantLogo ?? resolveHighResBannerLogo(item.merchant, null),
         items: [item],
+        greatItems: isGreat ? [item] : [],
       });
     } else {
       existing.items.push(item);
+      if (isGreat) existing.greatItems.push(item);
     }
   }
 
+  // Build balanced full catalog (up to 65 verified deals per banner, max 480 total) so clicking ANY store
+  // like Super C, Maxi, IGA, Metro, Walmart, or Adonis shows 30–65+ deals instead of 2!
+  const balancedGreatDeals: PromoDealItem[] = [];
+  const perBannerCounts = new Map<string, number>();
+  for (const item of qualifiedPool) {
+    if (balancedGreatDeals.length >= 480) break;
+    const mk = item.merchant.toLowerCase();
+    const c = perBannerCounts.get(mk) ?? 0;
+    if (c >= 65) continue;
+    perBannerCounts.set(mk, c + 1);
+    balancedGreatDeals.push(item);
+  }
+
+  // Build "Vedettes Page 1 par épicerie" showcase (ordered by Quebec's top supermarkets)
+  const frontPageSpotlights: BannerFrontPageSpotlight[] = Array.from(byMerchant.values())
+    .filter((g) => g.greatItems.length >= 3)
+    .sort((a, b) => {
+      const ia = SPOTLIGHT_BANNER_ORDER.findIndex((s) => a.merchant.toLowerCase().includes(s));
+      const ib = SPOTLIGHT_BANNER_ORDER.findIndex((s) => b.merchant.toLowerCase().includes(s));
+      const ra = ia === -1 ? 99 : ia;
+      const rb = ib === -1 ? 99 : ib;
+      if (ra !== rb) return ra - rb;
+      return b.greatItems.length - a.greatItems.length;
+    })
+    .slice(0, 8)
+    .map((g) => {
+      const frontPageItems = g.greatItems.filter((i) => i.isFrontPage);
+      const showcasePool = [
+        ...frontPageItems,
+        ...g.greatItems.filter((i) => !i.isFrontPage),
+      ].slice(0, 6);
+      return {
+        merchant: g.merchant,
+        merchantLogo: g.merchantLogo,
+        flyerId: showcasePool[0]?.flyerId ?? g.items[0]?.flyerId ?? null,
+        greatDealsCount: g.greatItems.length,
+        frontPageCount: frontPageItems.length,
+        items: showcasePool,
+      };
+    });
+
   const bannerLeaderboard: BannerPromoRank[] = Array.from(byMerchant.values())
     .map((group) => {
-      const greatDeals = group.items.filter(
-        (i) => i.quickScore10 >= 7.8 || i.isHistoricalLow || (i.discountPercent ?? 0) >= 30
-      );
+      const greatDeals = group.greatItems;
+      // If a supermarket has < 6 items scoring >= 7.5 (e.g. small flyer), still expose its top deals when clicked
       const top = group.items[0];
-      // V3.5 (P0-6) : moyenne calculée sur les AUBAINES QUALIFIÉES (ou, à défaut, sur les 5 meilleures
-      // offres) au lieu d'une moyenne plate tirée vers 5,4/10 par les articles sans prix barré.
       const scorePool = (greatDeals.length > 0 ? greatDeals : group.items.slice(0, 5)).map(
         (i) => i.quickScore10
       );
@@ -511,18 +694,19 @@ export function buildWeeklyPromosReport(params: {
     })
     .filter((b) => b.totalAnalyzed >= 2)
     .sort((a, b) => {
+      const aCore = CORE_QUEBEC_SUPERMARKETS.has(a.merchant.toLowerCase()) ? 1 : 0;
+      const bCore = CORE_QUEBEC_SUPERMARKETS.has(b.merchant.toLowerCase()) ? 1 : 0;
       if (b.greatDealCount !== a.greatDealCount) return b.greatDealCount - a.greatDealCount;
+      if (bCore !== aCore) return bCore - aCore;
       if (b.avgScore10 !== a.avgScore10) return b.avgScore10 - a.avgScore10;
       if (b.totalAnalyzed !== a.totalAnalyzed) return b.totalAnalyzed - a.totalAnalyzed;
       return a.merchant.localeCompare(b.merchant, "fr-CA");
     })
-    .slice(0, 10);
+    .slice(0, 14);
 
-  const allGreatDeals = ranked.filter(
-    (i) => i.quickScore10 >= 7.5 || i.isHistoricalLow || (i.discountPercent ?? 0) >= 25
-  );
-  const greatDealsCount = allGreatDeals.length;
+  const greatDealsCount = qualifiedPool.length;
   const historicalLowsCount = ranked.filter((i) => i.isHistoricalLow).length;
+  const frontPageDealsCount = qualifiedPool.filter((i) => i.isFrontPage).length;
   const allDiscounts = ranked
     .map((i) => i.discountPercent)
     .filter((d): d is number => d !== null);
@@ -534,7 +718,7 @@ export function buildWeeklyPromosReport(params: {
     .join(" et ");
 
   // Compute human-readable circular week label (Quebec circular cycle runs Thu -> Wed)
-  const day = now.getDay(); // 0=Sun..4=Thu
+  const day = now.getDay();
   const diffToThu = (day + 3) % 7;
   const thu = new Date(now.getTime() - diffToThu * 86400000);
   const wed = new Date(thu.getTime() + 6 * 86400000);
@@ -564,14 +748,16 @@ export function buildWeeklyPromosReport(params: {
       historicalLowsCount,
       maxDiscountPercent,
       bannersCount: byMerchant.size,
+      frontPageDealsCount,
     },
     biggestSurprises,
+    frontPageSpotlights,
     proteinShocks,
     produceSurprises,
     pantryDairyHits,
     beveragesSnacksHits,
     loyaltyAndFlash,
     bannerLeaderboard,
-    allGreatDeals: allGreatDeals.slice(0, 120),
+    allGreatDeals: balancedGreatDeals,
   };
 }
