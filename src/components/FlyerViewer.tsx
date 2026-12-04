@@ -8,10 +8,12 @@ import {
   ChevronLeft,
   ChevronRight,
   Columns2,
+  CornerUpLeft,
   Eye,
   Heart,
   LayoutGrid,
   Loader2,
+  MapPin,
   Maximize2,
   Minimize2,
   Mouse,
@@ -55,6 +57,12 @@ import type {
   GroceryAisle,
 } from "@/lib/types";
 import { FlyerInspectorPanel } from "./FlyerInspectorPanel";
+import { isOfferQuickLookOpen } from "./OfferQuickLook";
+import {
+  offerPeekFromFlyerItem,
+  resolveFlyerPageIndex,
+  type OfferPeek,
+} from "@/lib/offer-navigation";
 import {
   FlyerPageCanvas,
   type FlyerPageCanvasHandle,
@@ -91,6 +99,30 @@ interface FlyerViewerProps {
   onRemoveFromListByFlyerItemId: (flyerItemId: number) => void;
   onOpenSplitView?: (flyer: FlyerSummary) => void;
   onOpenShoppingList?: () => void;
+  /** V4.3 : saut précis vers un article (bonne page, centrage zoomé, surbrillance pulsante). */
+  initialFocus?: FlyerFocusRequest | null;
+  /** V4.3 : barre « ↩ Retour » vers l'écran d'origine (Favoris, fiche, autre circulaire…). */
+  returnLabel?: string | null;
+  onReturn?: () => void;
+  onDismissReturn?: () => void;
+  /** V4.3 : ouvre l'Aperçu d'offre (carrousel des concurrents) depuis l'Inspecteur. */
+  onPeekOffers?: (
+    offers: OfferPeek[],
+    index: number,
+    reference: OfferPeek | null,
+    origin: { pageIdx: number; inspectItemId: number | null }
+  ) => void;
+  /** V4.3 : position courante (page + article inspecté) pour pouvoir y revenir exactement. */
+  onViewStateChange?: (state: { flyerId: number; pageIdx: number; inspectItemId: number | null }) => void;
+}
+
+export interface FlyerFocusRequest {
+  itemId: number | null;
+  pageIdx: number | null;
+  /** Ouvre l'Inspecteur sur l'article ciblé */
+  inspect: boolean;
+  /** Surbrillance pulsante + centrage zoomé sur l'article */
+  spotlight: boolean;
 }
 
 type FullscreenBackdrop = "matched" | "black" | "white";
@@ -125,6 +157,12 @@ export function FlyerViewer({
   onRemoveFromListByFlyerItemId,
   onOpenSplitView,
   onOpenShoppingList,
+  initialFocus = null,
+  returnLabel = null,
+  onReturn,
+  onDismissReturn,
+  onPeekOffers,
+  onViewStateChange,
 }: FlyerViewerProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasWrapRef = useRef<HTMLDivElement | null>(null);
@@ -134,11 +172,39 @@ export function FlyerViewer({
   const [backdrop, setBackdrop] = useState<FullscreenBackdrop>(defaultFullscreenBackdrop);
   const [pagePopoverOpen, setPagePopoverOpen] = useState(false);
 
+  // V4.3 : résolution du saut précis (article → page) quand le circulaire est déjà en cache
+  const [resolvedFocus] = useState<{ item: FlyerItem | null; pageIdx: number | null } | null>(() => {
+    if (!initialFocus) return null;
+    const cached =
+      getClientCache<FlyerDetailResponse>(`flyer_detail:${flyer.id}:${postalCode}`) ?? null;
+    const it =
+      initialFocus.itemId && cached
+        ? (cached.items.find((i) => i.id === initialFocus.itemId) ?? null)
+        : null;
+    return {
+      item: it,
+      // Une page explicite (retour exact) prime sur la page de l'article (saut vers l'article)
+      pageIdx:
+        initialFocus.pageIdx ?? (it && cached ? resolveFlyerPageIndex(cached.pages, it) : null),
+    };
+  });
+  const focusInspectItem = initialFocus?.inspect ? (resolvedFocus?.item ?? null) : null;
+
   // V4 Combo B + D UI states
   const [railCollapsed, setRailCollapsed] = useState(defaultRailCollapsed);
-  const [rightDockOpen, setRightDockOpen] = useState(defaultRightDockOpen);
-  const [rightDockTab, setRightDockTab] = useState<"list" | "inspector">("list");
-  const [inspectedItem, setInspectedItem] = useState<FlyerItem | null>(null);
+  const [rightDockOpen, setRightDockOpen] = useState(
+    focusInspectItem ? true : defaultRightDockOpen
+  );
+  const [rightDockTab, setRightDockTab] = useState<"list" | "inspector">(
+    focusInspectItem ? "inspector" : "list"
+  );
+  const [inspectedItem, setInspectedItem] = useState<FlyerItem | null>(focusInspectItem);
+  const [spotlightItemId, setSpotlightItemId] = useState<number | null>(
+    initialFocus?.spotlight ? (initialFocus.itemId ?? null) : null
+  );
+  const [pendingCenterItemId, setPendingCenterItemId] = useState<number | null>(
+    initialFocus?.spotlight ? (initialFocus.itemId ?? null) : null
+  );
   const [mobileSheetTab, setMobileSheetTab] = useState<"list" | "inspector" | null>(null);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [showExpiredGrid, setShowExpiredGrid] = useState(false);
@@ -180,7 +246,7 @@ export function FlyerViewer({
   const loading = !detail && !error;
 
   const [viewMode, setViewMode] = useState<"visual" | "grid">(() => {
-    if (defaultViewMode === "grid") return "grid";
+    if (defaultViewMode === "grid" && !initialFocus?.spotlight) return "grid";
     return cachedDetail &&
       (!cachedDetail.flyer.path ||
         !cachedDetail.pages.length ||
@@ -189,7 +255,7 @@ export function FlyerViewer({
       : "visual";
   });
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [currentPageIdx, setCurrentPageIdx] = useState(0);
+  const [currentPageIdx, setCurrentPageIdx] = useState(() => resolvedFocus?.pageIdx ?? 0);
   const [zoom, setZoom] = useState(() => defaultStartZoom);
   const [panOffset, setPanOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [showHotspots, setShowHotspots] = useState(defaultShowHotspots);
@@ -236,6 +302,28 @@ export function FlyerViewer({
           if (!data.flyer.path || !data.pages.length || !data.flyer.resolutions.length) {
             setViewMode("grid");
           }
+          // V4.3 : saut précis quand le circulaire n'était pas encore en cache
+          if (initialFocus) {
+            const target = initialFocus.itemId
+              ? (data.items.find((i) => i.id === initialFocus.itemId) ?? null)
+              : null;
+            if (target) {
+              setCurrentPageIdx(
+                initialFocus.pageIdx !== null
+                  ? Math.max(0, Math.min(data.pages.length - 1, initialFocus.pageIdx))
+                  : resolveFlyerPageIndex(data.pages, target)
+              );
+              if (initialFocus.inspect) {
+                setInspectedItem(target);
+                setRightDockTab("inspector");
+                setRightDockOpen(true);
+              }
+            } else if (initialFocus.pageIdx !== null) {
+              setCurrentPageIdx(
+                Math.max(0, Math.min(data.pages.length - 1, initialFocus.pageIdx))
+              );
+            }
+          }
         }
       })
       .catch(() => {
@@ -250,7 +338,24 @@ export function FlyerViewer({
     return () => {
       cancelled = true;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [flyer.id, postalCode, fetchKey]);
+
+  // V4.3 : la surbrillance pulsante du saut s'efface d'elle-même après quelques secondes
+  useEffect(() => {
+    if (spotlightItemId === null) return;
+    const timer = window.setTimeout(() => setSpotlightItemId(null), 9000);
+    return () => window.clearTimeout(timer);
+  }, [spotlightItemId]);
+
+  // V4.3 : position courante transmise à l'application (pour « ↩ Retour » exact)
+  useEffect(() => {
+    onViewStateChange?.({
+      flyerId: flyer.id,
+      pageIdx: currentPageIdx,
+      inspectItemId: inspectedItem?.id ?? null,
+    });
+  }, [onViewStateChange, flyer.id, currentPageIdx, inspectedItem]);
 
   // Measure actual canvas container via ResizeObserver (adapts immediately when rail or dock opens/closes!)
   const [fitBox, setFitBox] = useState<{ w: number; h: number } | null>(null);
@@ -396,6 +501,7 @@ export function FlyerViewer({
       setCurrentPageIdx(clamped);
       setPagePopoverOpen(false);
       setPanOffset({ x: 0, y: 0 });
+      setPendingCenterItemId(null);
     },
     [pages.length]
   );
@@ -472,9 +578,32 @@ export function FlyerViewer({
     [autoOpenInspector, onSelectItem]
   );
 
+  const clearPendingCenter = useCallback(() => setPendingCenterItemId(null), []);
+
+  const spotlightItem = useMemo(
+    () =>
+      spotlightItemId !== null && detail
+        ? (detail.items.find((i) => i.id === spotlightItemId) ?? null)
+        : null,
+    [spotlightItemId, detail]
+  );
+
+  const peekFromInspector = useCallback(
+    (offers: OfferPeek[], index: number) => {
+      if (!onPeekOffers || !inspectedItem) return;
+      onPeekOffers(offers, index, offerPeekFromFlyerItem(inspectedItem), {
+        pageIdx: currentPageIdx,
+        inspectItemId: inspectedItem.id,
+      });
+    },
+    [onPeekOffers, inspectedItem, currentPageIdx]
+  );
+
   // Keyboard shortcuts
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // V4.3 : l'Aperçu d'offre ouvert garde la main sur ← → Échap
+      if (isOfferQuickLookOpen()) return;
       const inInput =
         e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
 
@@ -643,11 +772,11 @@ export function FlyerViewer({
                   type="button"
                   onClick={onClose}
                   className="inline-flex items-center gap-1 rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] px-2 py-1.5 text-xs font-bold text-[#181C1A] hover:bg-[#EFEAE0] cursor-pointer"
-                  title="Retour aux bannières"
-                  aria-label="Retour aux bannières"
+                  title={returnLabel ? `Retour : ${returnLabel}` : "Retour aux bannières"}
+                  aria-label={returnLabel ? `Retour : ${returnLabel}` : "Retour aux bannières"}
                 >
                   <ArrowLeft className="h-3.5 w-3.5 shrink-0" />
-                  {!railCollapsed && <span>Bannières</span>}
+                  {!railCollapsed && <span>{returnLabel ? "Retour" : "Bannières"}</span>}
                 </button>
                 <button
                   type="button"
@@ -896,7 +1025,13 @@ export function FlyerViewer({
                 type="button"
                 onClick={isFullscreen ? toggleFullscreen : onClose}
                 className="inline-flex items-center gap-1 rounded-xl bg-white/10 hover:bg-white/20 px-2 py-1.5 text-xs font-bold text-white cursor-pointer shrink-0"
-                aria-label={isFullscreen ? "Quitter le plein écran" : "Retour aux bannières"}
+                aria-label={
+                  isFullscreen
+                    ? "Quitter le plein écran"
+                    : returnLabel
+                      ? `Retour : ${returnLabel}`
+                      : "Retour aux bannières"
+                }
               >
                 <ArrowLeft className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">{isFullscreen ? "Quitter" : "Retour"}</span>
@@ -1158,6 +1293,72 @@ export function FlyerViewer({
             </div>
           </div>
 
+          {/* V4.3 : barre de contexte — « ↩ Retour » vers l'écran d'origine + article trouvé */}
+          {((returnLabel && onReturn) || spotlightItem) && (
+            <div
+              className={`flex flex-wrap items-center gap-2 px-2.5 py-1.5 border-b text-xs ${
+                isFullscreen
+                  ? "bg-[#0C392D] border-white/10 text-white"
+                  : "bg-[#E6F2EE] border-[#B6DDD0] text-[#114B3C]"
+              }`}
+              data-testid="flyer-context-bar"
+            >
+              {returnLabel && onReturn && (
+                <div className="flex items-center gap-1 min-w-0">
+                  <button
+                    type="button"
+                    onClick={onReturn}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-[#114B3C] px-3 py-1 font-extrabold text-white shadow-sm hover:bg-[#0C392D] cursor-pointer max-w-[70vw] sm:max-w-md"
+                    title={`Revenir exactement à : ${returnLabel}`}
+                    data-testid="flyer-return-button"
+                  >
+                    <CornerUpLeft className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">Retour · {returnLabel}</span>
+                  </button>
+                  {onDismissReturn && (
+                    <button
+                      type="button"
+                      onClick={onDismissReturn}
+                      className="rounded-full p-1 opacity-70 hover:opacity-100 cursor-pointer"
+                      aria-label="Masquer le bouton Retour"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+              )}
+              {spotlightItem && (
+                <div className="flex items-center gap-1.5 min-w-0 ml-auto">
+                  <MapPin className="h-3.5 w-3.5 shrink-0 text-[#D94E28]" />
+                  <span className="truncate max-w-[46vw] sm:max-w-xs font-bold">
+                    {spotlightItem.name}
+                  </span>
+                  <span className="font-mono font-black text-[#D94E28] shrink-0">
+                    {spotlightItem.priceDisplay}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInspectedItem(spotlightItem);
+                      setRightDockTab("inspector");
+                      setRightDockOpen(true);
+                      if (typeof window !== "undefined" && window.innerWidth < 1024) {
+                        setMobileSheetTab("inspector");
+                      }
+                    }}
+                    className={`shrink-0 rounded-full border px-2 py-0.5 font-bold cursor-pointer ${
+                      isFullscreen
+                        ? "border-white/25 hover:bg-white/10"
+                        : "border-[#114B3C]/30 bg-white hover:bg-[#F3FAF7]"
+                    }`}
+                  >
+                    Détails
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* MAIN CONTENT BODY: CANVAS OR GRID */}
           {loading ? (
             <div className="flex flex-1 flex-col items-center justify-center py-24 gap-3 text-[#535C57] bg-[#F7F5F0]">
@@ -1221,7 +1422,10 @@ export function FlyerViewer({
                 visualFilter={visualFilter}
                 itemScores={itemScores}
                 matchedItemIds={matchedItemIds}
-                focusedMatchItemId={focusedMatchItem?.id ?? null}
+                focusedMatchItemId={focusedMatchItem?.id ?? spotlightItemId}
+                focusBadgeLabel={!focusedMatchItem && spotlightItemId !== null ? "📍 C'est ici" : null}
+                autoCenterItemId={pendingCenterItemId}
+                onAutoCenterDone={clearPendingCenter}
                 selectedItemId={inspectedItem?.id ?? null}
                 inputMode={activeNavPrefs.inputMode}
                 zoomSensitivity={activeNavPrefs.sensitivity}
@@ -1645,6 +1849,7 @@ export function FlyerViewer({
                   onRemoveFromListByFlyerItemId={onRemoveFromListByFlyerItemId}
                   onAddComparableToList={onAddComparableToList}
                   onToggleWatch={onToggleWatch ?? (() => {})}
+                  onPeekOffers={onPeekOffers ? peekFromInspector : undefined}
                   onOpenFullModal={onSelectItem}
                   onClearSelection={() => {
                     setInspectedItem(null);
@@ -1713,6 +1918,7 @@ export function FlyerViewer({
                   onRemoveFromListByFlyerItemId={onRemoveFromListByFlyerItemId}
                   onAddComparableToList={onAddComparableToList}
                   onToggleWatch={onToggleWatch ?? (() => {})}
+                  onPeekOffers={onPeekOffers ? peekFromInspector : undefined}
                   onOpenFullModal={(it) => {
                     setMobileSheetTab(null);
                     onSelectItem(it);

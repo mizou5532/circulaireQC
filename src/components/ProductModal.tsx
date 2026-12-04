@@ -18,6 +18,7 @@ import {
   Info,
   LineChart,
   Loader2,
+  MapPin,
   Plus,
   Scale,
   ShieldCheck,
@@ -43,6 +44,13 @@ import type {
   TimeRangeKey,
 } from "@/lib/types";
 import { PriceChart } from "./PriceChart";
+import { isOfferQuickLookOpen } from "./OfferQuickLook";
+import {
+  isNavigableOffer,
+  offerPeekFromComparable,
+  offerPeekFromFlyerItem,
+  type OfferPeek,
+} from "@/lib/offer-navigation";
 
 interface ProductModalProps {
   item: FlyerItem | null;
@@ -67,6 +75,10 @@ interface ProductModalProps {
     saleStory: string | null;
     unitBadge: string | null;
   }) => void;
+  /** V4.3 : Aperçu d'offre (photo, format, carrousel) sur une offre de la comparaison */
+  onPeekOffers?: (offers: OfferPeek[], index: number, reference: OfferPeek | null) => void;
+  /** V4.3 : ouvre le circulaire exactement à l'endroit où l'offre est affichée */
+  onOpenInFlyer?: (offer: OfferPeek) => void;
 }
 
 type StoreSortMode = "auto" | "cheapest" | "expensive" | "unit";
@@ -137,6 +149,8 @@ export function ProductModal({
   onAddComparableToList,
   onToggleWatch,
   onOpenPriceMatch,
+  onPeekOffers,
+  onOpenInFlyer,
 }: ProductModalProps) {
   const [range, setRange] = useState<TimeRangeKey>("90d");
   const [storeSort, setStoreSort] = useState<StoreSortMode>("auto");
@@ -239,7 +253,7 @@ export function ProductModal({
   useEffect(() => {
     if (!item) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape" && !isOfferQuickLookOpen()) onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -609,6 +623,26 @@ export function ProductModal({
                 </div>
               </div>
               <div className="flex items-center gap-2 shrink-0">
+                {onPeekOffers && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const peeks = storeOffers.map(offerPeekFromComparable);
+                      const idx = storeOffers.findIndex(
+                        (o) => o.id === cheapestOffer.id && o.flyerId === cheapestOffer.flyerId
+                      );
+                      onPeekOffers(
+                        idx >= 0 ? peeks : [offerPeekFromComparable(cheapestOffer)],
+                        Math.max(0, idx),
+                        offerPeekFromFlyerItem(item)
+                      );
+                    }}
+                    className="inline-flex items-center gap-1 rounded-xl bg-white border border-[#114B3C]/25 px-3 py-1.5 text-xs font-bold text-[#114B3C] hover:bg-[#F3FAF7] cursor-pointer"
+                  >
+                    <MapPin className="h-3.5 w-3.5" />
+                    Voir l&apos;offre
+                  </button>
+                )}
                 {isPriceMatchEligible(cheapestOffer, priceMatchStore) && (
                 <button
                   type="button"
@@ -816,6 +850,19 @@ export function ProductModal({
                     {added ? "Dans ma liste" : isUnpricedItem(item) ? "+ Rappel (prix à vérifier)" : "Ajouter à ma liste"}
                   </button>
 
+                  {onOpenInFlyer && isNavigableOffer(item) && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenInFlyer(offerPeekFromFlyerItem(item))}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-[#114B3C]/30 bg-white px-3.5 py-2.5 text-sm font-bold text-[#114B3C] hover:bg-[#F3FAF7] cursor-pointer"
+                      title={`Ouvrir le circulaire ${item.merchant} exactement à cet article`}
+                      data-testid="modal-open-in-flyer"
+                    >
+                      <MapPin className="h-4 w-4" />
+                      Voir dans le circulaire
+                    </button>
+                  )}
+
                   {/* V3.5 (P1-15) : jamais « Preuve Imbattable chez Maxi » pour un article déjà chez Maxi */}
                   {priceMatchUnavailableReason(item, priceMatchStore) ? (
                     <span
@@ -1002,6 +1049,9 @@ export function ProductModal({
             ) : storeOffers.length > 0 ? (
               <div className="divide-y divide-[#EFEAE0] border border-[#EFEAE0] rounded-xl overflow-hidden bg-white">
                 {storeOffers.map((offer, idx) => {
+                  const peeks = storeOffers.map(offerPeekFromComparable);
+                  const openPeek = () =>
+                    onPeekOffers?.(peeks, idx, offerPeekFromFlyerItem(item));
                   const offerInList = isInList(offer.id);
                   const isCurrentStore =
                     offer.merchant.toLowerCase() === item.merchant.toLowerCase();
@@ -1023,9 +1073,12 @@ export function ProductModal({
                   return (
                     <div
                       key={`${offer.merchant}-${offer.id}-${idx}`}
+                      onClick={onPeekOffers ? openPeek : undefined}
+                      data-testid="modal-store-offer"
+                      title={onPeekOffers ? `Voir l'offre ${offer.merchant} en détail` : undefined}
                       className={`flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 p-3.5 transition ${
-                        isCheapestRow ? "bg-[#F3FAF7]" : "hover:bg-[#FAF8F4]"
-                      }`}
+                        onPeekOffers ? "cursor-pointer" : ""
+                      } ${isCheapestRow ? "bg-[#F3FAF7] hover:bg-[#E9F5F0]" : "hover:bg-[#FAF8F4]"}`}
                     >
                       <div className="flex items-center gap-3 min-w-0 flex-1">
                         {/* Rank pill */}
@@ -1044,10 +1097,11 @@ export function ProductModal({
                           <img
                             src={offer.cutoutImageUrl}
                             alt={offer.name}
-                            className="h-12 w-12 rounded-lg object-contain bg-[#FAF8F4] p-1 border border-[#EFEAE0] shrink-0"
+                            loading="lazy"
+                            className="qc-keep-light h-16 w-16 sm:h-20 sm:w-20 rounded-xl object-contain bg-white p-1.5 border border-[#EFEAE0] shrink-0"
                           />
                         ) : (
-                          <div className="h-12 w-12 rounded-lg bg-[#F7F5F0] border border-[#EFEAE0] flex items-center justify-center shrink-0">
+                          <div className="h-16 w-16 sm:h-20 sm:w-20 rounded-xl bg-[#F7F5F0] border border-[#EFEAE0] flex items-center justify-center shrink-0">
                             <Store className="h-4 w-4 text-[#7F8782]" />
                           </div>
                         )}
@@ -1165,6 +1219,7 @@ export function ProductModal({
                               href={offerLink.url}
                               target="_blank"
                               rel="noopener noreferrer"
+                              onClick={(e) => e.stopPropagation()}
                               className="rounded-lg border border-[#E5DFD3] bg-white p-1.5 text-[#535C57] hover:bg-[#F3FAF7] hover:text-[#114B3C] transition"
                               title={`Ouvrir sur le site de ${offer.merchant}`}
                             >
@@ -1177,7 +1232,8 @@ export function ProductModal({
                         <button
                           aria-label={`Afficher la preuve Imbattable pour ${offer.merchant}`}
                           type="button"
-                          onClick={() =>
+                          onClick={(e) => {
+                            e.stopPropagation();
                             onOpenPriceMatch({
                               name: offer.name,
                               merchant: offer.merchant,
@@ -1188,8 +1244,8 @@ export function ProductModal({
                               validTo: offer.validTo,
                               saleStory: offer.saleStory,
                               unitBadge: offer.unitInfo?.displayBadge ?? null,
-                            })
-                          }
+                            });
+                          }}
                           className="rounded-lg border border-[#E5DFD3] bg-white p-1.5 text-[#114B3C] hover:bg-[#E6F2EE] transition cursor-pointer"
                           title={`Afficher la preuve Imbattable pour ${offer.merchant}`}
                         >
@@ -1197,14 +1253,30 @@ export function ProductModal({
                         </button>
                         )}
 
+                        {onOpenInFlyer && isNavigableOffer(offer) && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onOpenInFlyer(offerPeekFromComparable(offer));
+                            }}
+                            className="rounded-lg border border-[#E5DFD3] bg-white p-1.5 text-[#114B3C] hover:bg-[#E6F2EE] transition cursor-pointer"
+                            title={`Voir cette offre dans le circulaire ${offer.merchant}`}
+                            aria-label={`Voir cette offre dans le circulaire ${offer.merchant}`}
+                          >
+                            <MapPin className="h-4 w-4" />
+                          </button>
+                        )}
+
                         <button
                           type="button"
-                          onClick={() =>
+                          onClick={(e) => {
+                            e.stopPropagation();
                             onAddComparableToList(offer, {
                               isPriceMatch:
                                 offer.merchant.toLowerCase() !== priceMatchStore.toLowerCase(),
-                            })
-                          }
+                            });
+                          }}
                           className={`rounded-lg px-2.5 py-1.5 text-xs font-bold transition cursor-pointer ${
                             offerInList
                               ? "bg-[#E6F2EE] text-[#114B3C]"

@@ -51,6 +51,7 @@ import type {
   CustomStoreFilter,
   FavoriteMerchant,
   FavoriteProduct,
+  FlyerDetailResponse,
   FlyerItem,
   FlyerSummary,
   GroceryAisle,
@@ -74,7 +75,16 @@ import { BudgetView } from "./BudgetView";
 import { CompareView } from "./CompareView";
 import { FavoritesView } from "./FavoritesView";
 import { FlyerGrid } from "./FlyerGrid";
-import { FlyerViewer } from "./FlyerViewer";
+import { FlyerViewer, type FlyerFocusRequest } from "./FlyerViewer";
+import { OfferQuickLook } from "./OfferQuickLook";
+import {
+  describeFlyerForReturn,
+  describeTabForReturn,
+  isNavigableOffer,
+  type NavReturnPoint,
+  type OfferPeek,
+  type QuickLookSnapshot,
+} from "@/lib/offer-navigation";
 import { LoyaltyWalletModal } from "./LoyaltyWalletModal";
 import { PlannerView } from "./PlannerView";
 import { PriceMatchSheet, type PriceMatchProofData } from "./PriceMatchSheet";
@@ -242,6 +252,25 @@ export function AppShell() {
   const cloudSyncReadyRef = useRef(false);
   const isPopStateNavRef = useRef(false);
 
+  // V4.3 — Navigation universelle des offres : Aperçu d'offre, saut précis dans le circulaire, « ↩ Retour »
+  const [quickLook, setQuickLook] = useState<QuickLookSnapshot | null>(null);
+  const quickLookOriginRef = useRef<NavReturnPoint | null>(null);
+  const [returnPoint, setReturnPoint] = useState<NavReturnPoint | null>(null);
+  const returnPointRef = useRef<NavReturnPoint | null>(null);
+  const [flyerFocus, setFlyerFocus] = useState<
+    (FlyerFocusRequest & { flyerId: number; nonce: number }) | null
+  >(null);
+  const [favoritesFocusId, setFavoritesFocusId] = useState<string | null>(null);
+  const flyerViewStateRef = useRef<{
+    flyerId: number;
+    pageIdx: number;
+    inspectItemId: number | null;
+  } | null>(null);
+  const applyReturnPointRef = useRef<((rp: NavReturnPoint) => void) | null>(null);
+  useEffect(() => {
+    returnPointRef.current = returnPoint;
+  }, [returnPoint]);
+
   useEffect(() => {
     let cancelled = false;
     Promise.resolve().then(() => {
@@ -310,6 +339,9 @@ export function AppShell() {
   const navigateToTab = useCallback((tab: NavTab) => {
     setMoreMenuOpen(false);
     setMobileMoreOpen(false);
+    setReturnPoint(null);
+    setFlyerFocus(null);
+    setFavoritesFocusId(null);
     if (tab !== "circulaires") {
       setSelectedFlyer(null);
       setPendingFlyerId(null);
@@ -360,6 +392,10 @@ export function AppShell() {
     const nextSearch = buildNavUrlSearch({
       tab: activeTab,
       flyerId: flyerIdForUrl,
+      itemId:
+        flyerFocus && flyerFocus.spotlight && flyerFocus.flyerId === flyerIdForUrl
+          ? flyerFocus.itemId
+          : null,
       split: splitViewActive,
       query: compareQuery,
     });
@@ -383,6 +419,7 @@ export function AppShell() {
     pendingFlyerId,
     splitViewActive,
     compareQuery,
+    flyerFocus,
   ]);
 
   // Handle browser Back / Forward buttons seamlessly
@@ -391,6 +428,29 @@ export function AppShell() {
     const onPopState = () => {
       const nav = parseNavUrlParams(window.location.search);
       isPopStateNavRef.current = true;
+      // V4.3 : le bouton Précédent du navigateur revient EXACTEMENT au point de départ (page, fiche, favori)
+      const rp = returnPointRef.current;
+      if (
+        rp &&
+        ((rp.kind === "tab" && !nav.flyerId && nav.tab === rp.tab) ||
+          (rp.kind === "flyer" && nav.flyerId === rp.flyerId))
+      ) {
+        applyReturnPointRef.current?.(rp);
+        return;
+      }
+      setQuickLook(null);
+      setFlyerFocus(
+        nav.flyerId && nav.itemId
+          ? {
+              flyerId: nav.flyerId,
+              itemId: nav.itemId,
+              pageIdx: null,
+              inspect: true,
+              spotlight: true,
+              nonce: Date.now(),
+            }
+          : null
+      );
       setActiveTab(nav.tab);
       setSplitViewActive(nav.split);
       setSelectedFlyer(null);
@@ -411,6 +471,186 @@ export function AppShell() {
       setToast((curr) => (curr === msg ? null : curr));
     }, 2600);
   }, []);
+
+  // ==================== V4.3 — NAVIGATION UNIVERSELLE DES OFFRES ====================
+  const handleFlyerViewStateChange = useCallback(
+    (state: { flyerId: number; pageIdx: number; inspectItemId: number | null }) => {
+      flyerViewStateRef.current = state;
+    },
+    []
+  );
+
+  /** Photographie de l'endroit où l'on se trouve, pour y revenir exactement. */
+  const captureReturnPoint = useCallback(
+    (context?: { favoriteId?: string | null; detail?: string | null }): NavReturnPoint => {
+      const reopenItem = selectedItem ?? null;
+      const openFlyer =
+        activeTab === "circulaires" && !splitViewActive ? effectiveSelectedFlyer : null;
+      if (openFlyer) {
+        const vs = flyerViewStateRef.current;
+        const sameFlyer = Boolean(vs && vs.flyerId === openFlyer.id);
+        const pageIdx = sameFlyer && vs ? vs.pageIdx : 0;
+        return {
+          kind: "flyer",
+          flyerId: openFlyer.id,
+          pageIdx,
+          inspectItemId: sameFlyer && vs ? vs.inspectItemId : null,
+          label: reopenItem
+            ? `Fiche ${cleanProductTitle(reopenItem.name) || reopenItem.name}`
+            : describeFlyerForReturn(openFlyer.merchant, pageIdx),
+          flyer: openFlyer,
+          reopenItem,
+        };
+      }
+      const detail =
+        context?.detail ??
+        (reopenItem
+          ? `fiche ${cleanProductTitle(reopenItem.name) || reopenItem.name}`
+          : activeTab === "comparer"
+            ? compareQuery
+            : null);
+      return {
+        kind: "tab",
+        tab: activeTab,
+        label: describeTabForReturn(activeTab, detail),
+        favoriteId: context?.favoriteId ?? null,
+        reopenItem,
+      };
+    },
+    [selectedItem, activeTab, splitViewActive, effectiveSelectedFlyer, compareQuery]
+  );
+
+  const openQuickLook = useCallback(
+    (
+      offers: OfferPeek[],
+      index: number,
+      opts?: {
+        reference?: OfferPeek | null;
+        title?: string | null;
+        context?: { favoriteId?: string | null; detail?: string | null };
+        origin?: NavReturnPoint;
+      }
+    ) => {
+      if (!offers.length) return;
+      quickLookOriginRef.current = opts?.origin ?? captureReturnPoint(opts?.context);
+      setQuickLook({
+        offers,
+        index: Math.max(0, Math.min(offers.length - 1, index)),
+        reference: opts?.reference ?? null,
+        title: opts?.title ?? null,
+      });
+    },
+    [captureReturnPoint]
+  );
+
+  /** Ouvre le circulaire de l'offre à la bonne page, centré et surligné sur l'article, avec « ↩ Retour ». */
+  const openOfferInFlyer = useCallback(
+    async (
+      offer: OfferPeek,
+      opts?: {
+        context?: { favoriteId?: string | null; detail?: string | null };
+        origin?: NavReturnPoint | null;
+        withQuickLook?: QuickLookSnapshot | null;
+      }
+    ) => {
+      if (!isNavigableOffer(offer)) {
+        showToast("Cette offre n'est rattachée à aucun circulaire.");
+        return;
+      }
+      const origin = opts?.origin ?? captureReturnPoint(opts?.context);
+      const point: NavReturnPoint = { ...origin, quickLook: opts?.withQuickLook ?? null };
+
+      const cacheKey = `flyer_detail:${offer.flyerId}:${profile.postalCode}`;
+      let detail = getClientCache<FlyerDetailResponse>(cacheKey) ?? null;
+      if (!detail) {
+        showToast(`📍 Ouverture du circulaire ${offer.merchant}…`);
+        try {
+          const r = await fetch(
+            `/api/flyers/${offer.flyerId}?postalCode=${encodeURIComponent(profile.postalCode)}`
+          );
+          if (r.ok) {
+            detail = (await r.json()) as FlyerDetailResponse;
+            setClientCache(cacheKey, detail);
+          }
+        } catch {
+          detail = null;
+        }
+      }
+      const summary =
+        flyers.find((f) => f.id === offer.flyerId) ??
+        (effectiveSelectedFlyer?.id === offer.flyerId ? effectiveSelectedFlyer : null) ??
+        detail?.flyer ??
+        null;
+      if (!summary) {
+        showToast("Impossible d'ouvrir ce circulaire pour le moment. Réessaie dans un instant.");
+        return;
+      }
+      const stillThere = detail ? detail.items.some((i) => i.id === offer.id) : true;
+
+      setQuickLook(null);
+      quickLookOriginRef.current = null;
+      setSelectedItem(null);
+      setReturnPoint(point);
+      setFavoritesFocusId(null);
+      setSplitViewActive(false);
+      setSelectedFlyer(summary);
+      setPendingFlyerId(summary.id);
+      setFlyerFocus({
+        flyerId: summary.id,
+        itemId: stillThere ? offer.id : null,
+        pageIdx: null,
+        inspect: stillThere,
+        spotlight: stillThere,
+        nonce: Date.now(),
+      });
+      setActiveTab("circulaires");
+      if (!stillThere) {
+        showToast("Cet article n'apparaît plus dans ce circulaire : ouverture à la première page.");
+      }
+    },
+    [captureReturnPoint, profile.postalCode, flyers, effectiveSelectedFlyer, showToast]
+  );
+
+  const applyReturnPoint = useCallback(
+    (rp: NavReturnPoint) => {
+      setReturnPoint(null);
+      if (rp.quickLook) {
+        quickLookOriginRef.current = { ...rp, quickLook: null };
+        setQuickLook(rp.quickLook);
+      } else {
+        quickLookOriginRef.current = null;
+        setQuickLook(null);
+      }
+      setSelectedItem(rp.reopenItem ?? null);
+      if (rp.kind === "flyer") {
+        const summary = rp.flyer ?? flyers.find((f) => f.id === rp.flyerId) ?? null;
+        setSplitViewActive(false);
+        setSelectedFlyer(summary);
+        setPendingFlyerId(rp.flyerId);
+        setFavoritesFocusId(null);
+        setFlyerFocus({
+          flyerId: rp.flyerId,
+          itemId: rp.inspectItemId,
+          pageIdx: rp.pageIdx,
+          inspect: Boolean(rp.inspectItemId),
+          spotlight: false,
+          nonce: Date.now(),
+        });
+        setActiveTab("circulaires");
+      } else {
+        setSelectedFlyer(null);
+        setPendingFlyerId(null);
+        setSplitViewActive(false);
+        setFlyerFocus(null);
+        setFavoritesFocusId(rp.favoriteId ?? null);
+        setActiveTab(rp.tab);
+      }
+    },
+    [flyers]
+  );
+  useEffect(() => {
+    applyReturnPointRef.current = applyReturnPoint;
+  }, [applyReturnPoint]);
 
   // Derived multi-list state
   const shoppingLists = useMemo(
@@ -546,6 +786,16 @@ export function AppShell() {
         setActiveTab(initialUrlNav.tab);
         if (initialUrlNav.split) setSplitViewActive(true);
         if (initialUrlNav.flyerId) setPendingFlyerId(initialUrlNav.flyerId);
+        if (initialUrlNav.flyerId && initialUrlNav.itemId) {
+          setFlyerFocus({
+            flyerId: initialUrlNav.flyerId,
+            itemId: initialUrlNav.itemId,
+            pageIdx: null,
+            inspect: true,
+            spotlight: true,
+            nonce: 1,
+          });
+        }
         if (initialUrlNav.query) {
           setCompareQuery(initialUrlNav.query);
           setCompareResetNonce((n) => n + 1);
@@ -1261,6 +1511,7 @@ export function AppShell() {
     customAisleOrder: profile.customAisleOrder,
     aisleOrderByStore: profile.aisleOrderByStore,
     onOpenWallet: () => setWalletOpen(true),
+    onOpenInFlyer: (offer: OfferPeek) => void openOfferInFlyer(offer),
     onUpdateAisleOrder: (order: GroceryAisle[], storeKey?: string | null) => {
       updateProfile((prev) =>
         storeKey
@@ -1763,8 +2014,37 @@ export function AppShell() {
                 />
               ) : effectiveSelectedFlyer ? (
                 <FlyerViewer
-                  key={effectiveSelectedFlyer.id}
+                  key={`${effectiveSelectedFlyer.id}:${
+                    flyerFocus && flyerFocus.flyerId === effectiveSelectedFlyer.id
+                      ? flyerFocus.nonce
+                      : 0
+                  }`}
                   flyer={effectiveSelectedFlyer}
+                  initialFocus={
+                    flyerFocus && flyerFocus.flyerId === effectiveSelectedFlyer.id
+                      ? flyerFocus
+                      : null
+                  }
+                  returnLabel={returnPoint?.label ?? null}
+                  onReturn={returnPoint ? () => applyReturnPoint(returnPoint) : undefined}
+                  onDismissReturn={() => setReturnPoint(null)}
+                  onViewStateChange={handleFlyerViewStateChange}
+                  onPeekOffers={(offers, index, reference, origin) =>
+                    openQuickLook(offers, index, {
+                      reference,
+                      title: reference
+                        ? `Ailleurs cette semaine · ${cleanProductTitle(reference.name) || reference.name}`
+                        : "Ailleurs cette semaine",
+                      origin: {
+                        kind: "flyer",
+                        flyerId: effectiveSelectedFlyer.id,
+                        pageIdx: origin.pageIdx,
+                        inspectItemId: origin.inspectItemId,
+                        label: describeFlyerForReturn(effectiveSelectedFlyer.merchant, origin.pageIdx),
+                        flyer: effectiveSelectedFlyer,
+                      },
+                    })
+                  }
                   postalCode={profile.postalCode}
                   priceMatchStore={profile.priceMatchStore}
                   isFavoriteMerchant={profile.favoriteMerchants.some(
@@ -1796,8 +2076,13 @@ export function AppShell() {
                   onChangeDeviceNavPrefs={handleChangeDeviceNavPrefs}
                   onToggleFavoriteMerchant={handleToggleFavoriteMerchant}
                   onClose={() => {
+                    if (returnPoint) {
+                      applyReturnPoint(returnPoint);
+                      return;
+                    }
                     setSelectedFlyer(null);
                     setPendingFlyerId(null);
+                    setFlyerFocus(null);
                   }}
                   onSelectItem={(it) => setSelectedItem(it)}
                   onAddToList={handleAddToList}
@@ -1906,6 +2191,7 @@ export function AppShell() {
                 isInList={isInList}
                 isWatched={isWatchedProduct}
                 onSelectItem={(it) => setSelectedItem(it)}
+                onOpenInFlyer={(offer) => void openOfferInFlyer(offer)}
                 onAddToList={(it) => handleAddToList(it)}
                 onToggleWatch={handleToggleWatchProduct}
                 onOpenFlyer={(f) => {
@@ -1938,6 +2224,8 @@ export function AppShell() {
                 onSelectItem={(it) => setSelectedItem(it)}
                 onAddToList={handleAddToList}
                 onToggleWatch={handleToggleWatchProduct}
+                onPeekOffers={(offers, index, title) => openQuickLook(offers, index, { title })}
+                onOpenInFlyer={(offer) => void openOfferInFlyer(offer)}
               />
             )}
 
@@ -2012,6 +2300,18 @@ export function AppShell() {
                 favoriteMerchants={profile.favoriteMerchants}
                 favoriteProducts={profile.favoriteProducts}
                 isInList={isInList}
+                focusFavoriteId={favoritesFocusId}
+                onPeekOffers={(offers, index, ctx) =>
+                  openQuickLook(offers, index, {
+                    title: `⭐ ${ctx.label} · ${offers.length} offre${offers.length > 1 ? "s" : ""}`,
+                    context: { favoriteId: ctx.favoriteId, detail: ctx.label },
+                  })
+                }
+                onOpenInFlyer={(offer, ctx) =>
+                  void openOfferInFlyer(offer, {
+                    context: { favoriteId: ctx.favoriteId, detail: ctx.label },
+                  })
+                }
                 onOpenFlyer={(f) => {
                   setSplitViewActive(false);
                   setSelectedFlyer(f);
@@ -2418,7 +2718,50 @@ export function AppShell() {
         onAddComparableToList={handleAddComparableToList}
         onToggleWatch={handleToggleWatchProduct}
         onOpenPriceMatch={(proof) => setPriceMatchProof(proof)}
+        onPeekOffers={(offers, index, reference) =>
+          openQuickLook(offers, index, {
+            reference,
+            title: reference
+              ? `Comparaison · ${cleanProductTitle(reference.name) || reference.name}`
+              : "Comparaison",
+          })
+        }
+        onOpenInFlyer={(offer) => void openOfferInFlyer(offer)}
       />
+      </ErrorBoundary>
+
+      {/* V4.3 : Aperçu d'offre universel (photo, format, pourquoi cette suggestion, saut au circulaire) */}
+      <ErrorBoundary label="Aperçu de l'offre" onClose={() => setQuickLook(null)}>
+        <OfferQuickLook
+          state={quickLook}
+          postalCode={profile.postalCode}
+          isInList={isInList}
+          isWatched={isWatchedProduct}
+          currentFlyerId={
+            activeTab === "circulaires" && !splitViewActive
+              ? (effectiveSelectedFlyer?.id ?? null)
+              : null
+          }
+          onClose={() => {
+            setQuickLook(null);
+            quickLookOriginRef.current = null;
+          }}
+          onChangeIndex={(index) => setQuickLook((q) => (q ? { ...q, index } : q))}
+          onOpenInFlyer={(offer) =>
+            void openOfferInFlyer(offer, {
+              origin: quickLookOriginRef.current,
+              withQuickLook: quickLook,
+            })
+          }
+          onAddToList={(it) => handleAddToList(it)}
+          onRemoveFromListByFlyerItemId={handleRemoveFromListByFlyerItemId}
+          onToggleWatch={handleToggleWatchProduct}
+          onOpenFullAnalysis={(it) => {
+            setQuickLook(null);
+            quickLookOriginRef.current = null;
+            setSelectedItem(it);
+          }}
+        />
       </ErrorBoundary>
 
       {/* Fullscreen Cashier Proof (Imbattable) */}

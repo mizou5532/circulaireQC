@@ -57,6 +57,11 @@ interface FlyerPageCanvasProps {
   itemScores: Map<number, number>;
   matchedItemIds?: Set<number>;
   focusedMatchItemId?: number | null;
+  /** V4.3 : libellé de la pastille de l'article ciblé (saut depuis une autre offre). */
+  focusBadgeLabel?: string | null;
+  /** V4.3 : centrer (et zoomer) automatiquement sur cet article dès qu'il est sur la page affichée. */
+  autoCenterItemId?: number | null;
+  onAutoCenterDone?: () => void;
   /** V4 (Combo D) : article actuellement inspecté dans le panneau latéral droit */
   selectedItemId?: number | null;
   /** V4 : mode multi-accessoires (Auto = Souris B + Trackpad A + Tactile A) */
@@ -107,6 +112,9 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
       itemScores,
       matchedItemIds,
       focusedMatchItemId,
+      focusBadgeLabel,
+      autoCenterItemId = null,
+      onAutoCenterDone,
       selectedItemId = null,
       inputMode = "auto",
       zoomSensitivity = "normal",
@@ -615,6 +623,20 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
       },
       [visualCanvas, clampPan, startPhysicsLoop]
     );
+
+    // V4.3 : saut précis depuis l'Aperçu d'offre / Favoris / Fiche — on recentre tant que la mise en page
+    // se stabilise (ResizeObserver), puis on rend la main à l'utilisateur.
+    useEffect(() => {
+      if (!visualCanvas || autoCenterItemId === null) return;
+      const target = visualCanvas.pageItems.find((it) => it.id === autoCenterItemId);
+      if (!target) return;
+      const centerTimer = window.setTimeout(() => centerOnItem(target), 140);
+      const doneTimer = window.setTimeout(() => onAutoCenterDone?.(), 1400);
+      return () => {
+        window.clearTimeout(centerTimer);
+        window.clearTimeout(doneTimer);
+      };
+    }, [visualCanvas, autoCenterItemId, centerOnItem, onAutoCenterDone]);
 
     useImperativeHandle(
       ref,
@@ -1310,7 +1332,7 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
                         }`}
                       >
                         {isFocusedMatch
-                          ? "🔍 Résultat"
+                          ? focusBadgeLabel ?? "🔍 Résultat"
                           : matchesDealFilter
                             ? `🔥 ${score10.toFixed(1).replace(".", ",")}/10`
                             : matchesHalalFilter

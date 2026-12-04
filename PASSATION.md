@@ -54,7 +54,7 @@ circulaireQC/
 ├── .env.example                       # Modèle variables Supabase
 ├── supabase/schema.sql                # Schéma PostgreSQL Supabase
 ├── .github/workflows/sync-flyers.yml  # Cron collecte hebdo mardi/mercredi/jeudi QC
-├── public/                            # manifest.json, sw.js (v4.0.0), icons/ + icons/logos/* (20 vrais logos officiels HD)
+├── public/                            # manifest.json, sw.js (v4.3.0), icons/ + icons/logos/* (20 vrais logos officiels HD)
 └── src/
     ├── app/
     │   ├── layout.tsx / globals.css / page.tsx
@@ -108,13 +108,15 @@ circulaireQC/
     │   ├── promos-engine.ts           # Moteur Aubaines 100 % déterministe
     │   ├── url-nav.ts                 # Persistance URL (?tab=, ?flyer=, ?split=1, ?q=)
     │   ├── costco.ts / db.ts / storage.ts / flipp.ts / analytics.ts
-    │   └── __tests__/                 # 215 tests unitaires automatisés (`npm test` via tsx --test — 58 suites, incl. v4-overhaul.test.ts)
+    │   ├── offer-navigation.ts        # ★ NOUVEAU V4.3 : OfferPeek, format lisible, comparaison au 100 g/ml, explication de correspondance, page exacte, points de retour
+    │   └── __tests__/                 # 258 tests unitaires automatisés (`npm test` via tsx --test, incl. v4-overhaul, v42-overhaul, v43-offer-navigation)
     └── components/
         ├── AppShell.tsx               # Navigation V4 (Favoris promu Bureau & Mobile, prefs zoom par appareil, dock droit unique dans FlyerViewer, ★ Suivre global)
         ├── FlyerGrid.tsx              # Accueil V4 : filtres temporels (En cours / Semaine prochaine / Tous), badges classifyFlyerSchedule, picker groupé par validité
         ├── PromosView.tsx             # Onglet Aubaines V4 : filtres temporels, exclusion expirés, badges jours limités, $/can., ★ Suivre
         ├── RecordsStrip.tsx / TopDealsStrip.tsx
         ├── FlyerPageCanvas.tsx        # Moteur Ultra-HD V4 : GPU rAF 60/120fps, inertie, Auto Souris B / Trackpad A / Tactile A + zoom 1 main + zones expirées grisées
+        ├── OfferQuickLook.tsx         # ★ NOUVEAU V4.3 : Aperçu d'offre universel (grande photo, carrousel, Quantité & format, vs départ, « Pourquoi cette suggestion ? », Voir dans le circulaire · p. N)
         ├── FlyerInspectorPanel.tsx    # ★ NOUVEAU V4 (Combo D) : Inspecteur latéral droit (anatomie, timing, jauge 90 j, comparaison live, + Liste, Imbattable, ★ Suivre)
         ├── FlyerViewer.tsx            # Studio Circulaire V4 (Combo B + D) : rail gauche pliable auto-nommé, barre studio, dock droit Ma Liste/Inspecteur (même en plein écran)
         ├── ProductReferenceImage.tsx  # ★ NOUVEAU V4 : Image de référence 4 niveaux (URL perso -> Open Food Facts -> Flipp -> studio emoji)
@@ -277,10 +279,21 @@ Retest (`rapport-retest-circulaireqc-v35-v36-2026-11-30.md`) : 4/15 confirmés. 
   - Nouvelle UI 3 sections dans `PromosView.tsx` : (1) *« ⭐ Tes produits favoris en aubaine »*, (2) *« 🔥 Vedettes Page 1 par épicerie »* (8 grandes bannières avec bouton `Circulaire`), (3) catalogue complet par enseigne/rayon.
   - Résultats en direct `H1G2T4` : **449 aubaines vérifiées** sur 3 452 offres (**Super C passe de `2` à `51` aubaines**, Maxi `58`, Adonis `52`, IGA `45`, Metro `37`, Provigo `33`, Walmart `34`), **0** marchand fantôme `"Circulaire"`.
 
-### 📋 Pistes d'amélioration ultérieures (V4.3+)
+### ✅ V4.3 — Navigation « Aperçu d'offre » universelle, saut précis dans le circulaire & retour exact (4 déc. 2026)
+Demande utilisateur : pouvoir cliquer sur n'importe quelle offre suggérée/comparée (inspecteur, fiche produit, Favoris, Comparer, Aubaines, Ma liste), voir exactement l'offre (photo, quantité, format, détails), être amené **exactement à l'endroit** où elle est imprimée dans le circulaire, puis revenir facilement. Inspiré de Flipp / Google Shopping / Amazon (aperçu rapide en carrousel + fil de retour).
+- [x] **Moteur pur `src/lib/offer-navigation.ts`** : forme unique `OfferPeek` (depuis `FlyerItem`, `ComparableOffer`, `ShoppingListItem`), `describeOfferFormat()` (« 12 × 355 ml », « Vendu au poids », « Format non précisé dans le circulaire »), `compareOfferToReference()` (verdict honnête **au 100 g / 100 ml** quand les formats diffèrent, au prix total seulement si même format, sinon « Format différent »), `explainOfferMatch()` (« Pourquoi cette suggestion ? » : famille, marque, format, variantes → *Correspondance exacte* / *Produit équivalent — détails à vérifier* / *Produit apparenté*), `resolveFlyerPageIndex()`, points de retour `NavReturnPoint`, `stepCarouselIndex()`.
+- [x] **Nouvel overlay `src/components/OfferQuickLook.tsx` (Aperçu d'offre)** : portail plein écran `z-[80]` au-dessus de la fiche produit ; **grande photo** zoomable, rabais + note /10, carrousel ← → / balayage mobile + bande de vignettes de toutes les offres, prix + prix régulier + économie, encadré **Quantité & format**, encadré **vs produit de départ** + raisons d'identification, validité, description détaillée (`/api/item/{id}`, mise en cache), pièges ; barre d'actions : **Voir dans le circulaire · p. N** (page exacte pré-calculée), + Ma liste, Suivre, Historique & comparaison (ouvre `ProductModal`), site du magasin.
+- [x] **Saut précis dans le circulaire (`FlyerViewer.tsx`, `FlyerPageCanvas.tsx`)** : `initialFocus` (page résolue par la position de l'article), mode visuel forcé, **zoom auto centré sur l'article** (`autoCenterItemId` → `centerOnItem`), pastille « 📍 C'est ici » + halo 9 s, inspecteur ouvert sur l'article (bureau), barre de contexte `flyer-context-bar` (Retour · {origine}, puce de l'article ciblé + bouton Détails).
+- [x] **Retour exact** (`AppShell.tsx`) : point de retour (circulaire + page + article inspecté, ou onglet + favori sélectionné) restauré par le bouton « Retour · … », le bouton ← du lecteur ET le bouton Précédent du navigateur, avec **réouverture de l'Aperçu d'offre** et de la fiche produit d'origine.
+- [x] **Partout cliquable** : inspecteur (rangées concurrentes cliquables avec vignette 56 px + logo, delta au 100 g, « Autre format », « Voir les N offres »), `ProductModal` (rangées magasins cliquables, photos 64–80 px, bouton 📍 et « Voir dans le circulaire »), `FavoritesView` (« Prix partout » + semaine prochaine : photos 64–72 px, carrousel, bouton Circulaire), `CompareView` (cartes → carrousel de tous les résultats, bouton 📍), `PromosView` (bouton 📍 sur podium/cartes), `ShoppingListView` (bouton Circulaire).
+- [x] **Lien profond** `?flyer=ID&item=ID` (`url-nav.ts`, `itemId`) : partageable, ouvre directement l'article ciblé.
+- [x] **Tests** : `src/lib/__tests__/v43-offer-navigation.test.ts` (26 tests : conversions, formats, piège Tropicana 325 ml vs 1,36 L au 100 ml, explications, page exacte, carrousel, lien profond, garde-fous d'intégration). Audit Playwright (API simulées, Flipp injoignable depuis le bac à sable) Bureau 1440×900 + Mobile 390×844 : lien profond → inspecteur → Aperçu → saut Super C p. 3 → Retour Maxi p. 2 avec Aperçu rouvert → Précédent navigateur OK, 0 erreur JS, 0 débordement horizontal.
+
+### 📋 Pistes d'amélioration ultérieures (V4.4+)
 - [ ] **Nettoyage SQL ponctuel dans Supabase** : exécuter le `DELETE` mentionné en §3.4 pour purger définitivement les anciennes lignes Costco `$5` antérieures à V3.3 (et éventuellement `DELETE FROM price_snapshots WHERE lower(merchant_name) = 'circulaire';` déjà filtrées côté code).
 - [ ] **Mise à jour des poids enrichis dans Supabase** : dans `storage.ts` (`recordPriceSnapshotsStore`), envisager un `upsert` mettant à jour `per_100g` / `per_100ml` / `unit_badge` lorsqu'une ligne existante avait `unit_badge IS NULL` et vient d'être enrichie via `/flipp/items/{id}`.
-- [ ] **V4.3+** : Notifications Web Push VAPID (alertes prix cibles), Supabase Realtime WebSockets, optimisation progressive des images au changement de page.
+- [ ] **Aperçu d'offre** : ajouter un bouton « Partager » (lien profond `?flyer=&item=` déjà prêt) et un mode « Comparer côte à côte » 2 offres dans l'Aperçu.
+- [ ] **V4.4+** : Notifications Web Push VAPID (alertes prix cibles), Supabase Realtime WebSockets, optimisation progressive des images au changement de page.
 
 ---
 
@@ -333,7 +346,7 @@ Retest (`rapport-retest-circulaireqc-v35-v36-2026-11-30.md`) : 4/15 confirmés. 
 37. **Meilleur prix (V3.6)** : toujours `cheapestOfferSummary()` (`compare-sort.ts`) ; ne jamais faire `Math.min(...prices)` sur des offres qui mélangent `$/lb` et emballages.
 38. **Coquilles détaillants (V3.6)** : n'ajouter dans `RETAILER_TYPOS` que des fautes CERTAINES (mot inexistant en FR et EN) ; « Sale » n'est corrigé qu'après beurre / non / légèrement / demi / caramel / craquelins.
 39. **Heredoc + `$1` dans Bash (outillage)** : un heredoc contenant `$1`/`$2` peut être bloqué par la garde de sécurité de Claude Code ; écrire ce genre de code avec l'outil Edit/Write.
-40. **Service worker (V3.6.1 / V4.2)** : jamais de stale-while-revalidate sur les pages HTML. Toute modification majeure ou de stratégie de cache = nouveau `CACHE_VERSION` dans `public/sw.js` (actuellement **`circulaireqc-v4.2.0`**).
+40. **Service worker (V3.6.1 / V4.2)** : jamais de stale-while-revalidate sur les pages HTML. Toute modification majeure ou de stratégie de cache = nouveau `CACHE_VERSION` dans `public/sw.js` (actuellement **`circulaireqc-v4.3.0`**).
 41. **Alignement de page (V3.6.1)** : ne jamais demander « le plus haut possible » à `clampPanOffset` (marge de 42 %) ; utiliser `topAlignedPan()`.
 42. **Prix régulier ≠ unité (V3.6.1)** : l'endpoint détail Flipp `/flipp/items/{id}` n'a pas de `post_price_text` ; « Rég. X $/kg » ne doit jamais fixer l'unité du prix courant (`stripRegularPriceMentions`).
 43. **Préférences zoom par appareil (V4)** : `circulaireqc_flyer_device_nav_v1` (`flyer-gestures.ts`) ne doit JAMAIS être inclus dans `UserProfileState` / Supabase Sync afin que le PC bureau (Souris B), le MacBook (Trackpad A) et le téléphone (Tactile A) gardent chacun leur réglage sans s'écraser.
@@ -346,6 +359,12 @@ Retest (`rapport-retest-circulaireqc-v35-v36-2026-11-30.md`) : 4/15 confirmés. 
 50. **Marchand fantôme `"Circulaire"` (V4.2)** : `flipp.ts` peut replier sur `"Circulaire"` lorsqu'un circulaire expiré n'a plus de marchand résolu. Toujours ignorer `merchant.toLowerCase() === "circulaire"` dans `promos-engine.ts`, `db.ts` et `storage.ts`.
 51. **Heuristiques Google Safe Browsing sur `.vercel.app` (V4.2)** : Ne jamais réintroduire d'exemple de numéro à 16 chiffres type carte de crédit dans `LoyaltyWalletModal.tsx` ni retirer `autoComplete="off"` / `data-lpignore="true"` ou le pied de page indépendant de `AppShell.tsx`.
 
+52. **Aperçu d'offre au-dessus de tout (V4.3)** : `OfferQuickLook` pose `document.body.dataset.qcOverlay = "quicklook"`. Tout gestionnaire clavier global (lecteur ← →, Échap de `ProductModal`, futurs modaux) DOIT sortir tôt si `isOfferQuickLookOpen()` est vrai, sinon une flèche change à la fois l'offre ET la page du circulaire.
+53. **Clé du lecteur = circulaire + nonce de focus (V4.3)** : `AppShell` rend `<FlyerViewer key={`${id}:${nonce}`}>` ; le focus (`initialFocus`) n'est lu qu'à l'initialisation. Pour sauter vers un autre article du MÊME circulaire, incrémenter `flyerFocus.nonce` (jamais muter l'état du lecteur depuis l'extérieur).
+54. **Point de retour (V4.3)** : `returnPoint` est effacé par `navigateToTab()` (navigation volontaire) mais PAS par le saut. Le `popstate` compare l'URL dépilée au point de retour pour le restaurer (Aperçu rouvert inclus). Ne jamais capturer le point de retour après avoir changé `selectedFlyer` (utiliser `flyerViewStateRef`, mis à jour par `onViewStateChange`).
+55. **Page exacte d'un article (V4.3)** : utiliser `resolveFlyerPageIndex(pages, item)` (centre horizontal de l'article dans `[page.left, page.right]`, repli `pageNumber`). Ne jamais se fier uniquement à `pageNumber` Flipp, parfois absent ou décalé.
+56. **Comparaison d'offres (V4.3)** : ne jamais afficher « X $ de moins » entre deux formats différents ; passer par `compareOfferToReference()` (au 100 g / 100 ml, ou « Format différent »). Piège typique : Tropicana 325 ml à 2,00 $ semble moins cher que 1,36 L à 3,97 $ mais coûte 61 % de plus au 100 ml.
+57. **Deux instances d'inspecteur (V4.3, tests E2E)** : `FlyerViewer` rend l'inspecteur dans le dock bureau ET dans la feuille mobile ; en Playwright, cibler `[data-testid="inspector-comparable"]:visible`.
 ---
 
 ## 6. Journal des sessions
@@ -485,5 +504,7 @@ Retest (`rapport-retest-circulaireqc-v35-v36-2026-11-30.md`) : 4/15 confirmés. 
 - **Fichiers modifiés** : `next.config.ts`, `src/app/layout.tsx`, `src/components/LoyaltyWalletModal.tsx`, `src/components/AppShell.tsx` (garde `cloudSyncReadyRef`, `commitProfileImmediately` `keepalive: true`, `handleToggleWatchProduct` intelligent, props V4.2 `PromosView`, pied de page indépendant), `src/lib/types.ts`, `src/lib/db.ts`, `src/lib/storage.ts`, `src/app/api/profile/route.ts`, `src/app/api/product-image/route.ts`, `src/components/ProductReferenceImage.tsx`, `src/components/FavoritePhotoPickerModal.tsx`, `src/lib/product-matcher.ts`, `src/lib/query-relevance.ts`, `src/lib/favorite-filters.ts`, `src/app/api/search/route.ts`, `src/components/FavoritesView.tsx`, `src/lib/pricing.ts`, `src/lib/promos-engine.ts`, `src/app/api/promos/route.ts`, `src/components/PromosView.tsx`, `public/sw.js` (`circulaireqc-v4.2.0`).
 - **Validation complète** : **232/232 tests unitaires** (`npm test`, 60 suites top-level / 64 suites dont `v42-overhaul.test.ts`), `npm run lint` **0 erreur / 0 warning**, `npm run build` OK (Next.js 16.4.6), tests d'intégration HTTP live + **audit navigateur E2E complet** Bureau `1440×920` & Mobile `390×844` (0 erreur JS, 0 débordement horizontal, verrou photo `Ma photo ✓` survit au `F5`, Beurre `11–24 offres`, Lait `13–50 offres`, Super C Aubaines `51 offres` / `449` aubaines totales, 8 vitrines *Vedettes Page 1*, 0 marchand fantôme `"Circulaire"`, pied de page indépendant + `robots.txt` + `security.txt` + en-têtes sécurité vérifiés).
 
-
-
+### 2026-12-04 — Claude (Session 19 — V4.3 : Navigation « Aperçu d'offre », saut précis dans le circulaire & retour exact)
+- **Nouveaux fichiers** : `src/lib/offer-navigation.ts`, `src/components/OfferQuickLook.tsx`, `src/lib/__tests__/v43-offer-navigation.test.ts`.
+- **Fichiers modifiés** : `src/lib/url-nav.ts` (`item` → `itemId`), `src/components/AppShell.tsx` (état `quickLook`, `returnPoint`, `flyerFocus` + nonce, `openOfferInFlyer`, `applyReturnPoint`, popstate, lien profond), `src/components/FlyerViewer.tsx` (`initialFocus`, halo, barre de contexte Retour, `onPeekOffers`, `onViewStateChange`, garde clavier), `src/components/FlyerPageCanvas.tsx` (`autoCenterItemId`, `focusBadgeLabel`), `src/components/FlyerInspectorPanel.tsx`, `src/components/ProductModal.tsx`, `src/components/FavoritesView.tsx`, `src/components/CompareView.tsx`, `src/components/PromosView.tsx`, `src/components/ShoppingListView.tsx`, `public/sw.js` (`circulaireqc-v4.3.0`), `src/lib/__tests__/v42-overhaul.test.ts` (le test SW accepte désormais toute version ≥ v4.2 au lieu de figer `v4.2.0`).
+- **Validation** : `npm test` **258/258**, `npm run lint` 0 erreur / 0 warning, `npm run build` OK, audit Playwright Bureau + Mobile (API simulées) du parcours complet lien profond → Aperçu → saut → retour → Précédent navigateur : 0 erreur JS, 0 débordement à 390 px.
