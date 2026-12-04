@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import {
+  MapPin,
   ArrowDown,
   ArrowRightLeft,
   ArrowUp,
@@ -29,6 +30,7 @@ import {
   X,
 } from "lucide-react";
 import { resolveOfferTiming } from "@/lib/offer-timing";
+import { offerPeekFromListItem, type OfferPeek } from "@/lib/offer-navigation";
 import { classifyAisle, formatCAD, formatSavings } from "@/lib/pricing";
 import { getAisleEmoji } from "@/lib/search-taxonomy";
 import {
@@ -89,6 +91,8 @@ interface ShoppingListViewProps {
   onOpenWallet?: () => void;
   onOpenScanner?: () => void;
   onArchiveBasket?: () => void;
+  /** V4.3 : rouvre le circulaire exactement à l'endroit où l'article a été vu */
+  onOpenInFlyer?: (offer: OfferPeek) => void;
 }
 
 function parseDollarInput(raw: string): number | null {
@@ -124,6 +128,7 @@ export function ShoppingListView({
   onOpenWallet,
   onOpenScanner,
   onArchiveBasket,
+  onOpenInFlyer,
 }: ShoppingListViewProps) {
   const [groupBy, setGroupBy] = useState<"store" | "aisle" | "pricematch">("store");
   const [manualText, setManualText] = useState("");
@@ -1127,6 +1132,22 @@ export function ShoppingListView({
                                 </button>
                               </>
                             )}
+
+                            {onOpenInFlyer && it.flyerId && it.flyerItemId ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const peek = offerPeekFromListItem(it);
+                                  if (peek) onOpenInFlyer(peek);
+                                }}
+                                className="inline-flex items-center gap-1 rounded-lg border border-[#B6DDD0] bg-[#F3FAF7] px-2 py-1 text-[11px] font-semibold text-[#114B3C] hover:bg-[#E6F2EE] cursor-pointer"
+                                title={`Voir dans le circulaire ${it.merchant}`}
+                                aria-label={`Voir ${it.name} dans le circulaire ${it.merchant}`}
+                              >
+                                <MapPin className="h-3 w-3" />
+                                {compact ? "" : "Circulaire"}
+                              </button>
+                            ) : null}
 
                             {otherVisibleLists.length > 0 && (
                               <button

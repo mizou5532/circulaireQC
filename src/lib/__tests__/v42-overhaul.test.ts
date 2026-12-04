@@ -71,7 +71,7 @@ function makeItem(overrides: Partial<FlyerItem>): FlyerItem {
 
 describe("V4.2 Overhaul — Safe Browsing, Photos verrouillées, Comparaison large & Refonte Aubaines", () => {
   describe("1. Durcissement Safe Browsing & Transparence", () => {
-    it("expose robots.ts autorisant / et bloquant /api/, ainsi que security.txt et SW v4.2.0", () => {
+    it("expose robots.ts autorisant / et bloquant /api/, ainsi que security.txt et SW ≥ v4.2", () => {
       const cfg = robots();
       assert.ok(cfg.rules);
       const rule = Array.isArray(cfg.rules) ? cfg.rules[0] : cfg.rules;
@@ -90,7 +90,7 @@ describe("V4.2 Overhaul — Safe Browsing, Photos verrouillées, Comparaison lar
 
       const swPath = path.join(process.cwd(), "public", "sw.js");
       const swContent = fs.readFileSync(swPath, "utf8");
-      assert.match(swContent, /CACHE_VERSION\s*=\s*"circulaireqc-v4\.2\.0"/);
+      assert.match(swContent, /CACHE_VERSION\s*=\s*"circulaireqc-v4\.([2-9]|\d{2,})\.\d+"/);
     });
 
     it("LoyaltyWalletModal ne contient plus de faux numéro de carte 16 chiffres et bloque l'autocomplete", () => {

@@ -2,6 +2,7 @@
 
 import { Fragment, useEffect, useMemo, useState } from "react";
 import {
+  MapPin,
   Award,
   BarChart3,
   Check,
@@ -51,6 +52,7 @@ import {
   sortCompareItems,
   type CompareSortKey,
 } from "@/lib/compare-sort";
+import { offerPeekFromFlyerItem, type OfferPeek } from "@/lib/offer-navigation";
 import type {
   CustomStoreFilter,
   DietaryTag,
@@ -79,6 +81,10 @@ interface CompareViewProps {
   onSelectItem: (item: FlyerItem) => void;
   onAddToList: (item: FlyerItem, options?: { isPriceMatch?: boolean }) => void;
   onToggleWatch?: (item: FlyerItem, targetPrice: number | null) => void;
+  /** V4.3 : Aperçu d'offre (carrousel de tous les résultats, grande photo, format) */
+  onPeekOffers?: (offers: OfferPeek[], index: number, title: string) => void;
+  /** V4.3 : ouvre le circulaire exactement à l'endroit où l'offre est affichée */
+  onOpenInFlyer?: (offer: OfferPeek) => void;
 }
 
 const QUICK_CHIPS: Array<{ query: string; emoji: string }> = [
@@ -168,6 +174,8 @@ export function CompareView({
   onSelectItem,
   onAddToList,
   onToggleWatch,
+  onPeekOffers,
+  onOpenInFlyer,
 }: CompareViewProps) {
   const [input, setInput] = useState(initialQuery || "Poitrine de poulet");
   const [activeQuery, setActiveQuery] = useState(initialQuery || "Poitrine de poulet");
@@ -398,6 +406,21 @@ export function CompareView({
 
   // V3.5 (P0-2) : tri sans mélange d'unités ($/lb vs $/100 g vs emballage) + tri par note /10
   const sortedItems = useMemo(() => sortCompareItems(refinedItems, sortBy), [refinedItems, sortBy]);
+
+  // V4.3 : clic sur un résultat = Aperçu d'offre (← → pour comparer tous les magasins), fiche via 📊
+  const openItemPeek = (idx: number) => {
+    const target = sortedItems[idx];
+    if (!target) return;
+    if (onPeekOffers) {
+      onPeekOffers(
+        sortedItems.map(offerPeekFromFlyerItem),
+        idx,
+        `Comparer « ${activeQuery.trim()} » · ${sortedItems.length} offres`
+      );
+    } else {
+      onSelectItem(target);
+    }
+  };
 
   const mixedPricingBases = useMemo(() => hasMixedPricingBases(refinedItems), [refinedItems]);
 
@@ -1240,7 +1263,7 @@ export function CompareView({
               {unitGroupHeader(idx)}
               <article
                 key={`${it.flyerId}-${it.id}`}
-                onClick={() => onSelectItem(it)}
+                onClick={() => openItemPeek(idx)}
                 className={`qc-card qc-card-interactive group flex flex-col overflow-hidden cursor-pointer bg-white ${
                   timing.isExpired
                     ? "opacity-75"
@@ -1456,6 +1479,21 @@ export function CompareView({
                       </button>
                     )}
 
+                    {onOpenInFlyer && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenInFlyer(offerPeekFromFlyerItem(it));
+                        }}
+                        className="inline-flex items-center justify-center rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] p-2 text-[#114B3C] hover:border-[#114B3C] hover:bg-[#F3FAF7] cursor-pointer"
+                        title={`Voir dans le circulaire ${it.merchant}`}
+                        aria-label={`Voir ${it.name} dans le circulaire ${it.merchant}`}
+                      >
+                        <MapPin className="h-4 w-4" />
+                      </button>
+                    )}
+
                     {onToggleWatch && (
                       <button
                         aria-label={watched ? `Retirer ${it.name} des favoris` : `Suivre ${it.name} dans mes favoris`}
@@ -1525,7 +1563,7 @@ export function CompareView({
               {unitGroupHeader(idx)}
               <div
                 key={`${it.flyerId}-${it.id}`}
-                onClick={() => onSelectItem(it)}
+                onClick={() => openItemPeek(idx)}
                 className={`qc-card qc-card-interactive p-3.5 flex flex-col sm:flex-row sm:items-center gap-4 cursor-pointer bg-white ${
                   timing.isExpired
                     ? "opacity-75"
@@ -1650,6 +1688,20 @@ export function CompareView({
                     </div>
                   )}
                   <div className="flex items-center gap-1.5">
+                    {onOpenInFlyer && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenInFlyer(offerPeekFromFlyerItem(it));
+                        }}
+                        className="rounded-lg border border-[#E5DFD3] bg-[#FAF8F4] p-1.5 text-[#114B3C] hover:border-[#114B3C] cursor-pointer"
+                        title={`Voir dans le circulaire ${it.merchant}`}
+                        aria-label={`Voir ${it.name} dans le circulaire ${it.merchant}`}
+                      >
+                        <MapPin className="h-3.5 w-3.5" />
+                      </button>
+                    )}
                     {onToggleWatch && (
                       <button
                         type="button"

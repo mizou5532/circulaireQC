@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import {
+  MapPin,
   AlertTriangle,
   ArrowRight,
   ArrowUpDown,
@@ -29,6 +30,7 @@ import {
 } from "lucide-react";
 import { selectAlertMatches } from "@/lib/alert-matching";
 import type { DefaultPromosSortId } from "@/lib/appearance";
+import { offerPeekFromFlyerItem, type OfferPeek } from "@/lib/offer-navigation";
 import { getClientCache, setClientCache } from "@/lib/client-cache";
 import { resolveFavoriteComparisonPlan } from "@/lib/favorite-filters";
 import {
@@ -73,6 +75,8 @@ interface PromosViewProps {
   flyers?: FlyerSummary[];
   isInList: (flyerItemId: number) => boolean;
   isWatched?: (name: string) => boolean;
+  /** V4.3 : ouvre le circulaire exactement à l'endroit où l'aubaine est affichée */
+  onOpenInFlyer?: (offer: OfferPeek) => void;
   onSelectItem: (item: FlyerItem) => void;
   onAddToList: (item: FlyerItem) => void;
   onToggleWatch?: (item: FlyerItem, targetPrice: number | null) => void;
@@ -111,6 +115,7 @@ function PodiumDealCard({
   onSelect,
   onAdd,
   onToggleWatch,
+  onOpenFlyer,
 }: {
   item: PromoDealItem;
   rank: 1 | 2 | 3;
@@ -119,6 +124,7 @@ function PodiumDealCard({
   onSelect: () => void;
   onAdd: () => void;
   onToggleWatch?: () => void;
+  onOpenFlyer?: () => void;
 }) {
   const medalStyle =
     rank === 1
@@ -234,6 +240,20 @@ function PodiumDealCard({
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
+            {onOpenFlyer && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenFlyer();
+                }}
+                className="rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] p-1.5 text-[#114B3C] hover:border-[#114B3C] hover:bg-[#F3FAF7] transition cursor-pointer"
+                aria-label={`Voir ${item.name} dans le circulaire ${item.merchant}`}
+                title={`Voir dans le circulaire ${item.merchant}`}
+              >
+                <MapPin className="h-3.5 w-3.5" />
+              </button>
+            )}
             {onToggleWatch && (
               <button
                 type="button"
@@ -281,6 +301,7 @@ function PromoDealCard({
   onSelect,
   onAdd,
   onToggleWatch,
+  onOpenFlyer,
 }: {
   item: PromoDealItem;
   inList: boolean;
@@ -288,6 +309,7 @@ function PromoDealCard({
   onSelect: () => void;
   onAdd: () => void;
   onToggleWatch?: () => void;
+  onOpenFlyer?: () => void;
 }) {
   const topTrap = item.trapWarnings?.[0];
   const timing = resolveOfferTiming({
@@ -444,6 +466,20 @@ function PromoDealCard({
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
+            {onOpenFlyer && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenFlyer();
+                }}
+                className="rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] p-1.5 text-[#114B3C] hover:border-[#114B3C] hover:bg-[#F3FAF7] transition cursor-pointer"
+                aria-label={`Voir ${item.name} dans le circulaire ${item.merchant}`}
+                title={`Voir dans le circulaire ${item.merchant}`}
+              >
+                <MapPin className="h-3.5 w-3.5" />
+              </button>
+            )}
             {onToggleWatch && (
               <button
                 type="button"
@@ -496,6 +532,7 @@ export function PromosView({
   isInList,
   isWatched,
   onSelectItem,
+  onOpenInFlyer,
   onAddToList,
   onToggleWatch,
   onOpenFlyer,
@@ -1601,6 +1638,9 @@ export function PromosView({
                     inList={isInList(item.id)}
                     watched={isWatched?.(item.name) ?? false}
                     onSelect={() => onSelectItem(item)}
+                    onOpenFlyer={
+                      onOpenInFlyer ? () => onOpenInFlyer(offerPeekFromFlyerItem(item)) : undefined
+                    }
                     onAdd={() => onAddToList(item)}
                     onToggleWatch={
                       onToggleWatch ? () => onToggleWatch(item, item.price) : undefined
@@ -1660,6 +1700,9 @@ export function PromosView({
                     inList={isInList(item.id)}
                     watched={isWatched?.(item.name) ?? false}
                     onSelect={() => onSelectItem(item)}
+                    onOpenFlyer={
+                      onOpenInFlyer ? () => onOpenInFlyer(offerPeekFromFlyerItem(item)) : undefined
+                    }
                     onAdd={() => onAddToList(item)}
                     onToggleWatch={
                       onToggleWatch ? () => onToggleWatch(item, item.price) : undefined

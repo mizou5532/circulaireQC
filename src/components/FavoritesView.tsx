@@ -14,6 +14,7 @@ import {
   Flame,
   Heart,
   Layers,
+  MapPin,
   Loader2,
   Package,
   Pencil,
@@ -57,6 +58,7 @@ import {
   type ProductFormatBucket,
 } from "@/lib/product-anatomy";
 import { merchantCanonicalKey } from "@/lib/product-matcher";
+import { offerPeekFromFlyerItem, type OfferPeek } from "@/lib/offer-navigation";
 import { getBannerTheme, resolveHighResBannerLogo } from "@/lib/search-taxonomy";
 import type {
   CustomStoreFilter,
@@ -102,6 +104,16 @@ interface FavoritesViewProps {
   onSaveCustomStoreFilter?: (filter: CustomStoreFilter) => void;
   onDeleteCustomStoreFilter?: (id: string) => void;
   onAddToList: (item: FlyerItem, options?: { isPriceMatch?: boolean }) => void;
+  /** V4.3 : favori à rouvrir directement (retour depuis un circulaire) */
+  focusFavoriteId?: string | null;
+  /** V4.3 : Aperçu d'offre (grande photo, format, carrousel des magasins) */
+  onPeekOffers?: (
+    offers: OfferPeek[],
+    index: number,
+    context: { favoriteId: string; label: string }
+  ) => void;
+  /** V4.3 : ouvre le circulaire exactement à l'endroit où l'offre est affichée */
+  onOpenInFlyer?: (offer: OfferPeek, context: { favoriteId: string; label: string }) => void;
 }
 
 const QUICK_STARTERS: Array<{
@@ -382,15 +394,20 @@ export function FavoritesView({
   customStoreFilters = [],
   onSaveCustomStoreFilter,
   onDeleteCustomStoreFilter,
+  focusFavoriteId = null,
+  onPeekOffers,
+  onOpenInFlyer,
 }: FavoritesViewProps) {
   const [newQuery, setNewQuery] = useState("");
   const [newTarget, setNewTarget] = useState("");
   const [newCategory, setNewCategory] = useState<FavoriteProductCategory | "auto">("auto");
   const [timingFilter, setTimingFilter] = useState<OfferTimingFilter>(defaultTimingFilter);
   const [collectionFilter, setCollectionFilter] = useState<string>("all"); // "all" | "buy" | "low" | FavoriteProductCategory | "stores"
-  const [selectedFavId, setSelectedFavId] = useState<string | null>(null);
+  const [selectedFavId, setSelectedFavId] = useState<string | null>(focusFavoriteId);
   const [formatFilter, setFormatFilter] = useState<ProductFormatBucket | "all">("all");
-  const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
+  const [mobileDetailOpen, setMobileDetailOpen] = useState(
+    () => Boolean(focusFavoriteId) && typeof window !== "undefined" && window.innerWidth < 1024
+  );
 
   // V4.1 Photo picker & per-product customization panel states
   const [photoPickerFav, setPhotoPickerFav] = useState<FavoriteProduct | null>(null);
@@ -1568,17 +1585,44 @@ export function FavoritesView({
               {displayedSelectedOffers.map((offer, idx) => {
                 const added = isInList?.(offer.item.id) ?? false;
                 const pmOk = isPriceMatchEligible(offer.item, priceMatchStore);
+                const favContext = { favoriteId: row.fav.id, label: row.fav.label };
+                const openOffer = () => {
+                  if (onPeekOffers) {
+                    onPeekOffers(
+                      displayedSelectedOffers.map((o) => offerPeekFromFlyerItem(o.item)),
+                      idx,
+                      favContext
+                    );
+                  } else {
+                    onSelectItem(offer.item);
+                  }
+                };
 
                 return (
                   <div
                     key={`${offer.item.flyerId}-${offer.item.id}`}
-                    onClick={() => onSelectItem(offer.item)}
-                    className={`rounded-xl border p-3 flex flex-wrap items-center justify-between gap-2.5 transition cursor-pointer ${
+                    onClick={openOffer}
+                    data-testid="favorite-offer-row"
+                    title={`Voir l'offre ${offer.item.merchant} en détail`}
+                    className={`rounded-xl border p-2.5 flex flex-wrap items-center justify-between gap-2.5 transition cursor-pointer ${
                       idx === 0
                         ? "border-[#B6DDD0] bg-[#F3FAF7] shadow-2xs"
                         : "border-[#E5DFD3] bg-white hover:border-[#114B3C]/50"
                     }`}
                   >
+                    <div className="qc-keep-light relative h-16 w-16 sm:h-[72px] sm:w-[72px] shrink-0 rounded-xl border border-[#EFEAE0] bg-white p-1 flex items-center justify-center">
+                      {offer.item.cutoutImageUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={offer.item.cutoutImageUrl}
+                          alt=""
+                          loading="lazy"
+                          className="max-h-full max-w-full object-contain"
+                        />
+                      ) : (
+                        <Package className="h-6 w-6 text-[#B9B2A5]" />
+                      )}
+                    </div>
                     <div className="min-w-0 flex-1 space-y-0.5">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="font-extrabold text-sm text-[#181C1A]">
@@ -1638,6 +1682,23 @@ export function FavoritesView({
                           {offer.score10.toFixed(1).replace(".", ",")}/10
                         </div>
                       </div>
+
+                      {onOpenInFlyer && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onOpenInFlyer(offerPeekFromFlyerItem(offer.item), favContext);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-xl border border-[#114B3C]/30 bg-white px-2 py-1.5 text-xs font-extrabold text-[#114B3C] hover:bg-[#F3FAF7] cursor-pointer"
+                          title={`Voir dans le circulaire ${offer.item.merchant}`}
+                          aria-label={`Voir ${offer.item.name} dans le circulaire ${offer.item.merchant}`}
+                          data-testid="favorite-open-in-flyer"
+                        >
+                          <MapPin className="h-3.5 w-3.5" />
+                          <span className="hidden sm:inline">Circulaire</span>
+                        </button>
+                      )}
 
                       <button
                         type="button"
@@ -1701,10 +1762,30 @@ export function FavoritesView({
                     return (
                       <div
                         key={`up-${offer.item.flyerId}-${offer.item.id}`}
-                        onClick={() => onSelectItem(offer.item)}
-                        className="rounded-lg border border-[#E6DAFF] bg-white px-3 py-2 flex items-center justify-between gap-2 cursor-pointer hover:border-[#6D28D9]"
+                        onClick={() => {
+                          if (onPeekOffers) {
+                            const list = row.upcomingPreviewOffers.slice(0, 4);
+                            onPeekOffers(
+                              list.map((o) => offerPeekFromFlyerItem(o.item)),
+                              Math.max(0, list.indexOf(offer)),
+                              { favoriteId: row.fav.id, label: row.fav.label }
+                            );
+                          } else {
+                            onSelectItem(offer.item);
+                          }
+                        }}
+                        className="rounded-lg border border-[#E6DAFF] bg-white px-2 py-2 flex items-center justify-between gap-2 cursor-pointer hover:border-[#6D28D9]"
                       >
-                        <div className="min-w-0">
+                        {offer.item.cutoutImageUrl && (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={offer.item.cutoutImageUrl}
+                            alt=""
+                            loading="lazy"
+                            className="qc-keep-light h-11 w-11 shrink-0 rounded-lg border border-[#EFEAE0] bg-white object-contain p-0.5"
+                          />
+                        )}
+                        <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5 text-xs">
                             <span className="font-extrabold text-[#181C1A]">
                               {offer.item.merchant}

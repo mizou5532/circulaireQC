@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import {
   BarChart3,
   Check,
+  ChevronRight,
   Clock,
   ExternalLink,
   Loader2,
@@ -18,7 +19,13 @@ import { isPriceMatchEligible, isUnpricedItem } from "@/lib/item-actions";
 import { resolveOfferTiming } from "@/lib/offer-timing";
 import { estimateQuickDealScore10, formatCAD } from "@/lib/pricing";
 import { analyzeProductAnatomy } from "@/lib/product-anatomy";
-import { getFoodEmoji } from "@/lib/search-taxonomy";
+import {
+  compareOfferToReference,
+  offerPeekFromComparable,
+  offerPeekFromFlyerItem,
+  type OfferPeek,
+} from "@/lib/offer-navigation";
+import { getFoodEmoji, resolveHighResBannerLogo } from "@/lib/search-taxonomy";
 import type {
   ComparableOffer,
   FlyerItem,
@@ -37,6 +44,8 @@ interface FlyerInspectorPanelProps {
   onToggleWatch: (item: FlyerItem, targetPrice: number | null) => void;
   onOpenFullModal: (item: FlyerItem) => void;
   onClearSelection?: () => void;
+  /** V4.3 : ouvre l'Aperçu d'offre (photo, format, circulaire exact) sur une offre concurrente */
+  onPeekOffers?: (offers: OfferPeek[], index: number) => void;
 }
 
 function timingPillTone(tone: "emerald" | "amber" | "purple" | "red" | "slate"): string {
@@ -66,9 +75,11 @@ export function FlyerInspectorPanel({
   onToggleWatch,
   onOpenFullModal,
   onClearSelection,
+  onPeekOffers,
 }: FlyerInspectorPanelProps) {
   const [tick, setTick] = useState(0);
   const [imgFailed, setImgFailed] = useState(false);
+  const [showAllOffers, setShowAllOffers] = useState(false);
   void tick;
 
   const requestKey = item ? `analytics:v3:${item.id}:${postalCode}:90d` : "";
@@ -146,10 +157,13 @@ export function FlyerInspectorPanel({
   const unpriced = isUnpricedItem(item);
 
   // Filter comparables to hide expired limited-day offers automatically
-  const activeComparables = (cachedAnalytics?.comparables ?? [])
-    .map((c) => ({ offer: c, timing: resolveOfferTiming(c) }))
-    .filter((entry) => !entry.timing.isExpired)
-    .slice(0, 6);
+  const allActiveComparables = (cachedAnalytics?.comparables ?? [])
+    .filter((c) => !(c.flyerId === item.flyerId && c.id === item.id))
+    .map((c) => ({ offer: c, timing: resolveOfferTiming(c), peek: offerPeekFromComparable(c) }))
+    .filter((entry) => !entry.timing.isExpired);
+  const activeComparables = showAllOffers ? allActiveComparables : allActiveComparables.slice(0, 6);
+  const referencePeek = offerPeekFromFlyerItem(item);
+  const allPeeks = allActiveComparables.map((e) => e.peek);
 
   // Compute gauge position (0 = lowest/best, 100 = highest)
   let gaugePct: number | null = null;
@@ -171,7 +185,7 @@ export function FlyerInspectorPanel({
     <div className="p-3.5 space-y-3.5 text-xs">
       {/* Header + Photo + Score */}
       <div className="flex items-start gap-3">
-        <div className="qc-keep-light h-16 w-16 rounded-xl border border-[#E5DFD3] bg-white p-1.5 flex items-center justify-center shrink-0">
+        <div className="qc-keep-light h-24 w-24 rounded-xl border border-[#E5DFD3] bg-white p-1.5 flex items-center justify-center shrink-0">
           {item.cutoutImageUrl && !imgFailed ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
@@ -181,7 +195,7 @@ export function FlyerInspectorPanel({
               className="max-h-full max-w-full object-contain"
             />
           ) : (
-            <span className="text-2xl">{getFoodEmoji(item.name, item.aisle)}</span>
+            <span className="text-3xl">{getFoodEmoji(item.name, item.aisle)}</span>
           )}
         </div>
 
@@ -390,7 +404,8 @@ export function FlyerInspectorPanel({
                 Ailleurs cette semaine
               </span>
               <span className="text-[10px] text-[#7F8782]">
-                {activeComparables.length} offre{activeComparables.length > 1 ? "s" : ""}
+                {allActiveComparables.length} offre{allActiveComparables.length > 1 ? "s" : ""}
+                {onPeekOffers && allActiveComparables.length > 0 ? " · touche pour voir" : ""}
               </span>
             </div>
 
@@ -400,56 +415,134 @@ export function FlyerInspectorPanel({
               </div>
             ) : (
               <div className="space-y-1.5">
-                {activeComparables.map(({ offer, timing: ot }, idx) => (
-                  <div
-                    key={`${offer.flyerId}-${offer.id}`}
-                    className={`flex items-center justify-between gap-2 rounded-xl border p-2 ${
-                      idx === 0
-                        ? "border-[#B6DDD0] bg-[#F3FAF7]"
-                        : "border-[#EFEAE0] bg-white"
-                    }`}
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="font-extrabold text-[#181C1A] truncate">
-                          {offer.merchant}
-                        </span>
-                        {ot.isUpcoming && (
-                          <span className="rounded bg-[#F3E8FF] px-1.5 py-0.2 text-[9px] font-bold text-[#6B21A8]">
-                            {ot.shortBadge}
-                          </span>
+                {activeComparables.map(({ offer, timing: ot, peek }, idx) => {
+                  const cmp = compareOfferToReference(peek, referencePeek);
+                  const logo = resolveHighResBannerLogo(offer.merchant, offer.merchantLogo);
+                  const peekIndex = allPeeks.findIndex((p) => p.key === peek.key);
+                  return (
+                    <div
+                      key={`${offer.flyerId}-${offer.id}`}
+                      role={onPeekOffers ? "button" : undefined}
+                      tabIndex={onPeekOffers ? 0 : undefined}
+                      onClick={() => onPeekOffers?.(allPeeks, Math.max(0, peekIndex))}
+                      onKeyDown={(e) => {
+                        if (!onPeekOffers) return;
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          onPeekOffers(allPeeks, Math.max(0, peekIndex));
+                        }
+                      }}
+                      aria-label={`Voir l'offre ${offer.merchant} : ${offer.name}, ${offer.priceDisplay}`}
+                      data-testid="inspector-comparable"
+                      className={`group flex items-center gap-2 rounded-xl border p-1.5 pr-2 transition ${
+                        onPeekOffers ? "cursor-pointer hover:border-[#114B3C] hover:shadow-sm" : ""
+                      } ${idx === 0 ? "border-[#B6DDD0] bg-[#F3FAF7]" : "border-[#EFEAE0] bg-white"}`}
+                    >
+                      <div className="qc-keep-light relative h-14 w-14 shrink-0 rounded-lg border border-[#EFEAE0] bg-white p-1 flex items-center justify-center">
+                        {offer.cutoutImageUrl ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={offer.cutoutImageUrl}
+                            alt=""
+                            loading="lazy"
+                            className="max-h-full max-w-full object-contain"
+                          />
+                        ) : (
+                          <span className="text-xl">{getFoodEmoji(offer.name, peek.aisle)}</span>
                         )}
-                        {ot.isLimitedDays && !ot.isUpcoming && (
-                          <span className="rounded bg-[#FDF4E3] px-1.5 py-0.2 text-[9px] font-bold text-[#8F5D0B]">
-                            {ot.shortBadge}
-                          </span>
+                        {logo && (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={logo}
+                            alt=""
+                            className="absolute -bottom-1 -right-1 h-5 w-5 rounded-md border border-[#EFEAE0] bg-white object-contain p-0.5"
+                          />
                         )}
                       </div>
-                      <div className="text-[10px] text-[#535C57] truncate">
-                        {[offer.formatLabel, offer.unitInfo?.perContainerBadge ?? offer.unitInfo?.displayBadge]
-                          .filter(Boolean)
-                          .join(" · ") || offer.name}
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-extrabold text-[#181C1A] truncate">
+                            {offer.merchant}
+                          </span>
+                          {ot.isUpcoming && (
+                            <span className="rounded bg-[#F3E8FF] px-1.5 py-0.2 text-[9px] font-bold text-[#6B21A8]">
+                              {ot.shortBadge}
+                            </span>
+                          )}
+                          {ot.isLimitedDays && !ot.isUpcoming && (
+                            <span className="rounded bg-[#FDF4E3] px-1.5 py-0.2 text-[9px] font-bold text-[#8F5D0B]">
+                              {ot.shortBadge}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[10px] text-[#535C57] line-clamp-1">{offer.name}</div>
+                        <div className="mt-0.5 flex items-center gap-1 flex-wrap">
+                          {(offer.formatLabel ||
+                            offer.unitInfo?.perContainerBadge ||
+                            offer.unitInfo?.displayBadge) && (
+                            <span className="font-mono text-[10px] text-[#535C57]">
+                              {[
+                                offer.formatLabel,
+                                offer.unitInfo?.perContainerBadge ?? offer.unitInfo?.displayBadge,
+                              ]
+                                .filter(Boolean)
+                                .join(" · ")}
+                            </span>
+                          )}
+                          {cmp.verdict === "cheaper" && (
+                            <span className="rounded bg-[#114B3C] px-1 text-[9px] font-extrabold text-white">
+                              {cmp.basis === "unit" ? `-${Math.abs(cmp.deltaPct ?? 0)} %/100` : "Moins cher"}
+                            </span>
+                          )}
+                          {cmp.verdict === "pricier" && (
+                            <span className="rounded bg-[#FCECE7] px-1 text-[9px] font-bold text-[#B83B19]">
+                              {cmp.basis === "unit" ? `+${Math.abs(cmp.deltaPct ?? 0)} %/100` : "Plus cher"}
+                            </span>
+                          )}
+                          {offer.formatDiffers && (
+                            <span className="rounded bg-[#FDF4E3] px-1 text-[9px] font-bold text-[#8F5D0B]">
+                              Autre format
+                            </span>
+                          )}
+                        </div>
                       </div>
-                    </div>
 
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <span className="font-mono font-black text-[#D94E28] tabular-nums">
-                        {offer.priceDisplay}
-                      </span>
-                      {onAddComparableToList && (
-                        <button
-                          type="button"
-                          onClick={() => onAddComparableToList(offer)}
-                          className="rounded-lg bg-[#114B3C] p-1 text-white hover:bg-[#0C392D] cursor-pointer"
-                          title={`Ajouter l'offre ${offer.merchant} à Ma Liste`}
-                          aria-label={`Ajouter l'offre ${offer.merchant} à Ma Liste`}
-                        >
-                          <Plus className="h-3 w-3" />
-                        </button>
-                      )}
+                      <div className="flex items-center gap-1 shrink-0">
+                        <span className="font-mono font-black text-[#D94E28] tabular-nums">
+                          {offer.priceDisplay}
+                        </span>
+                        {onAddComparableToList && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onAddComparableToList(offer);
+                            }}
+                            className="rounded-lg bg-[#114B3C] p-1 text-white hover:bg-[#0C392D] cursor-pointer"
+                            title={`Ajouter l'offre ${offer.merchant} à Ma Liste`}
+                            aria-label={`Ajouter l'offre ${offer.merchant} à Ma Liste`}
+                          >
+                            <Plus className="h-3 w-3" />
+                          </button>
+                        )}
+                        {onPeekOffers && (
+                          <ChevronRight className="h-3.5 w-3.5 text-[#B9B2A5] group-hover:text-[#114B3C]" />
+                        )}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
+                {allActiveComparables.length > 6 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllOffers((v) => !v)}
+                    className="w-full rounded-xl border border-dashed border-[#D5CEC0] bg-[#FAF8F4] px-2 py-1.5 text-[11px] font-bold text-[#114B3C] hover:border-[#114B3C] cursor-pointer"
+                  >
+                    {showAllOffers
+                      ? "Afficher moins"
+                      : `Voir les ${allActiveComparables.length} offres`}
+                  </button>
+                )}
               </div>
             )}
           </div>

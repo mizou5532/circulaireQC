@@ -21,6 +21,8 @@ export interface ParsedNavState {
   hasExplicitNav: boolean;
   tab: NavTab;
   flyerId: number | null;
+  /** V4.3 : article ciblé dans le circulaire (lien profond `?flyer=…&item=…`) */
+  itemId: number | null;
   split: boolean;
   query: string;
 }
@@ -32,12 +34,16 @@ export function parseNavUrlParams(search: string): ParsedNavState {
   const parsedFlyer = rawFlyer && /^\d+$/.test(rawFlyer) ? Number(rawFlyer) : null;
   const split = sp.get("split") === "1";
   const query = (sp.get("q") ?? "").trim();
+  const rawItem = sp.get("item");
+  const parsedItem =
+    !split && parsedFlyer !== null && rawItem && /^\d+$/.test(rawItem) ? Number(rawItem) : null;
 
   if (parsedFlyer !== null || split) {
     return {
       hasExplicitNav: true,
       tab: "circulaires",
       flyerId: parsedFlyer,
+      itemId: parsedItem,
       split,
       query,
     };
@@ -48,6 +54,7 @@ export function parseNavUrlParams(search: string): ParsedNavState {
       hasExplicitNav: true,
       tab: rawTab,
       flyerId: null,
+      itemId: null,
       split: false,
       query,
     };
@@ -58,6 +65,7 @@ export function parseNavUrlParams(search: string): ParsedNavState {
       hasExplicitNav: true,
       tab: "comparer",
       flyerId: null,
+      itemId: null,
       split: false,
       query,
     };
@@ -67,6 +75,7 @@ export function parseNavUrlParams(search: string): ParsedNavState {
     hasExplicitNav: false,
     tab: "circulaires",
     flyerId: null,
+    itemId: null,
     split: false,
     query: "",
   };
@@ -75,6 +84,7 @@ export function parseNavUrlParams(search: string): ParsedNavState {
 export function buildNavUrlSearch(params: {
   tab: NavTab;
   flyerId?: number | null;
+  itemId?: number | null;
   split?: boolean;
   query?: string;
 }): string {
@@ -88,6 +98,7 @@ export function buildNavUrlSearch(params: {
       if (params.flyerId) sp.set("flyer", String(params.flyerId));
     } else if (params.flyerId) {
       sp.set("flyer", String(params.flyerId));
+      if (params.itemId) sp.set("item", String(params.itemId));
     }
   }
   if (params.tab === "comparer" && params.query?.trim()) {
