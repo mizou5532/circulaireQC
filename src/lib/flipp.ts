@@ -125,12 +125,21 @@ async function fetchJsonOnce<T>(url: string, timeoutMs: number): Promise<T> {
  * prix sans carte, offre groupée ramenée à l'unité, unité de poids trouvée ailleurs que dans
  * `post_price_text`, ou absence de prix fiable (« Voir circulaire », jamais « -4,00 $ »).
  */
+function displayUnit(display: string): OfferPricing["priceUnit"] {
+  if (/\/\s*lbs?\b/i.test(display)) return "lb";
+  if (/\/\s*kg\b/i.test(display)) return "kg";
+  if (/\/\s*100\s*g\b/i.test(display)) return "100g";
+  return null;
+}
+
 export function chooseOfferPriceDisplay(pricing: OfferPricing, legacyDisplay: string): string {
   if (pricing.price === null) return pricing.priceDisplay;
   if (pricing.member || pricing.multiBuy) return pricing.priceDisplay;
-  if (pricing.priceUnit && !/\/\s*(?:lb|lbs|kg|100\s*g)\b/i.test(legacyDisplay)) {
-    return pricing.priceDisplay;
-  }
+  // Audit déc. 2026 (§4.5) : l'unité affichée est celle du prix (« 4,19 $ le 100 g — 19,01 $/lb »
+  // donne 4,19 $/100 g, pas 4,19 $/lb). Sans unité sûre, l'ancien affichage ne peut pas en inventer une.
+  const legacyUnit = displayUnit(legacyDisplay);
+  if (pricing.priceUnit && legacyUnit !== pricing.priceUnit) return pricing.priceDisplay;
+  if (!pricing.priceUnit && legacyUnit && legacyUnit !== "100g") return pricing.priceDisplay;
   return legacyDisplay;
 }
 

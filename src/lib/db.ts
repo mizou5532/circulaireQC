@@ -407,7 +407,10 @@ export function getWeeklyRecordCandidates(params: {
  * circulaires en direct), par lots. Ordre stable (semaine, prix, magasin) pour un résultat identique
  * d'un appel à l'autre.
  */
-export function getPriceHistoryForKeys(keys: string[]): Map<string, RecordHistoryPoint[]> {
+export function getPriceHistoryForKeys(
+  keys: string[],
+  options: { observedBefore?: string } = {}
+): Map<string, RecordHistoryPoint[]> {
   const historyByKey = new Map<string, RecordHistoryPoint[]>();
   const unique = Array.from(new Set(keys.filter(Boolean))).sort();
   if (unique.length === 0) return historyByKey;
@@ -421,10 +424,13 @@ export function getPriceHistoryForKeys(keys: string[]): Map<string, RecordHistor
          FROM price_snapshots
          WHERE normalized_key IN (${placeholders})
            AND price > 0
-         ORDER BY normalized_key ASC, observed_week ASC, price ASC, merchant_name ASC
-         LIMIT 20000`
+           ${options.observedBefore ? "AND observed_at < ?" : ""}
+         ORDER BY normalized_key ASC, observed_week ASC, price ASC, merchant_name ASC`
       )
-      .all(...batch) as unknown as RecordHistoryPoint[];
+      .all(
+        ...batch,
+        ...(options.observedBefore ? [options.observedBefore] : [])
+      ) as unknown as RecordHistoryPoint[];
     for (const h of rows) {
       const arr = historyByKey.get(h.normalized_key) ?? [];
       arr.push(h);

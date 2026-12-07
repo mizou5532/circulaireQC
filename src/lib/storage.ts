@@ -476,16 +476,23 @@ export async function getWeeklyRecordCandidatesStore(params: {
 
 /**
  * Audit déc. 2026 (§3.1) : historique des prix des produits des circulaires EN DIRECT (Aubaines).
- * Lots de 60 produits (sous la limite de 1 000 lignes par requête Supabase), 4 lots à la fois.
- * En cas d'erreur Supabase, repli sur SQLite (comme le reste du stockage).
+ * - `observedBefore` : seuls les prix enregistrés AVANT cette date comptent. Les prix enregistrés
+ *   aujourd'hui par la navigation des visiteurs ne changent donc pas les « records » de la journée.
+ * - Lots de 25 produits (sous la limite de 1 000 lignes par requête Supabase), 4 lots à la fois. Un
+ *   lot qui atteint la limite est coupé en deux et relu : l'historique n'est jamais tronqué en silence.
+ * - Une erreur rend `complete: false` : l'écran le dit au lieu de montrer des records à moitié lus.
  */
 export async function getPriceHistoryForKeysStore(
-  keys: string[]
+  keys: string[],
+  options: { observedBefore?: string } = {}
 ): Promise<{ historyByKey: Map<string, sqlite.RecordHistoryPoint[]>; complete: boolean }> {
   const sb = getSupabase();
   if (!sb) {
     try {
-      return { historyByKey: sqlite.getPriceHistoryForKeys(keys), complete: true };
+      return {
+        historyByKey: sqlite.getPriceHistoryForKeys(keys, options),
+        complete: true,
+      };
     } catch {
       return { historyByKey: new Map(), complete: false };
     }
@@ -495,32 +502,42 @@ export async function getPriceHistoryForKeysStore(
   const historyByKey = new Map<string, sqlite.RecordHistoryPoint[]>();
   if (unique.length === 0) return { historyByKey, complete: true };
 
-  const batches: string[][] = [];
-  for (let i = 0; i < unique.length; i += 60) batches.push(unique.slice(i, i + 60));
-
-  let failed = false;
-  const results = await mapWithConcurrency(batches, 4, async (batch) => {
-    const { data, error } = await sb
+  const ROW_LIMIT = 1000;
+  const loadBatch = async (batch: string[]): Promise<sqlite.RecordHistoryPoint[] | null> => {
+    let query = sb
       .from("price_snapshots")
       .select("normalized_key, product_name, merchant_name, price, observed_week")
       .in("normalized_key", batch)
-      .gt("price", 0)
+      .gt("price", 0);
+    if (options.observedBefore) query = query.lt("observed_at", options.observedBefore);
+    const { data, error } = await query
       .order("normalized_key", { ascending: true })
       .order("observed_week", { ascending: true })
       .order("price", { ascending: true })
       .order("merchant_name", { ascending: true })
-      .limit(1000);
-    if (error) {
-      failed = true;
-      return [] as sqlite.RecordHistoryPoint[];
+      .limit(ROW_LIMIT);
+    if (error) return null;
+    const rows = (data ?? []) as sqlite.RecordHistoryPoint[];
+    if (rows.length >= ROW_LIMIT && batch.length > 1) {
+      const mid = Math.ceil(batch.length / 2);
+      const [left, right] = await Promise.all([
+        loadBatch(batch.slice(0, mid)),
+        loadBatch(batch.slice(mid)),
+      ]);
+      if (!left || !right) return null;
+      return [...left, ...right];
     }
-    return (data ?? []) as sqlite.RecordHistoryPoint[];
-  });
-  // Un historique à moitié lu changerait les « records » d'un chargement à l'autre : on le signale.
-  if (failed) return { historyByKey: new Map(), complete: false };
+    return rows;
+  };
+
+  const batches: string[][] = [];
+  for (let i = 0; i < unique.length; i += 25) batches.push(unique.slice(i, i + 25));
+
+  const results = await mapWithConcurrency(batches, 4, loadBatch);
+  if (results.some((rows) => rows === null)) return { historyByKey: new Map(), complete: false };
 
   for (const rows of results) {
-    for (const h of rows) {
+    for (const h of rows ?? []) {
       const arr = historyByKey.get(h.normalized_key) ?? [];
       arr.push(h);
       historyByKey.set(h.normalized_key, arr);

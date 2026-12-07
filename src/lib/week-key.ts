@@ -13,3 +13,36 @@ export function getIsoWeekKey(dateStr?: string | null): string {
   const week = Math.ceil((days + startOfYear.getUTCDay() + 1) / 7);
   return `${year}-W${String(week).padStart(2, "0")}`;
 }
+
+/**
+ * Minuit (heure de Montréal) du jour de `now`, en ISO. Sert de date limite à l'historique des
+ * Aubaines : un prix enregistré aujourd'hui (par la navigation des visiteurs) ne compte qu'à partir
+ * de demain. Toute la journée, le même circulaire donne donc exactement les mêmes « records ».
+ */
+export function startOfMontrealDayIso(now: Date = new Date()): string {
+  const fmt = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Toronto",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  });
+  const wallClock = (instant: number) => {
+    const parts = fmt.formatToParts(new Date(instant));
+    const get = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? "0");
+    return { y: get("year"), m: get("month"), d: get("day"), h: get("hour"), mi: get("minute"), s: get("second") };
+  };
+  // Décalage de Montréal par rapport à l'UTC à un instant donné (ex. -5 h l'hiver, -4 h l'été).
+  const offsetAt = (instant: number) => {
+    const w = wallClock(instant);
+    return Date.UTC(w.y, w.m - 1, w.d, w.h, w.mi, w.s) - Math.floor(instant / 1000) * 1000;
+  };
+  const today = wallClock(now.getTime());
+  const midnightAsUtc = Date.UTC(today.y, today.m - 1, today.d);
+  // Le décalage est mesuré à minuit même (et non maintenant) : juste les jours de changement d'heure.
+  const guess = midnightAsUtc - offsetAt(now.getTime());
+  return new Date(midnightAsUtc - offsetAt(guess)).toISOString();
+}

@@ -285,7 +285,8 @@ function resolveRegularPrice(
   input: OfferPricingInput,
   price: number,
   priceUnit: OfferPriceUnit | null,
-  member: MemberPricing | null
+  member: MemberPricing | null,
+  multiBuy: MultiBuyPricing | null = null
 ): number | null {
   const allText = joinText([input.postPriceText, input.description, input.saleStory, input.disclaimerText]);
   const declaredPct = storyPercent(joinText([input.saleStory, input.prePriceText, input.postPriceText]));
@@ -318,13 +319,17 @@ function resolveRegularPrice(
     }
   }
 
-  // 3. Valeurs Flipp (unité inconnue)
+  // 3. Valeurs Flipp (unité inconnue). Pour une offre groupée, Flipp donne le prix régulier et l'économie
+  // du LOT (« 2/5,00 $ », régulier 5,99 $, -17 %) : on les ramène à un seul article (§4.4).
   const flippCandidates: number[] = [];
+  const perItem = (v: number) => (multiBuy ? v / multiBuy.quantity : v);
   const orig = parsePositiveAmount(input.rawOriginalPrice);
   if (orig !== null && !(member && member.nonMemberPrice !== null && near(orig, member.nonMemberPrice, 0.005))) {
-    flippCandidates.push(orig);
+    flippCandidates.push(perItem(orig));
   }
-  if (input.dollarsOff && input.dollarsOff > 0) flippCandidates.push(price + input.dollarsOff);
+  if (input.dollarsOff && input.dollarsOff > 0) {
+    flippCandidates.push(perItem((multiBuy ? multiBuy.total : price) + input.dollarsOff));
+  }
 
   for (const raw of flippCandidates) {
     let value = raw;
@@ -396,7 +401,7 @@ export function resolveOfferPricing(input: OfferPricingInput): OfferPricing {
   let originalPrice: number | null = null;
   let discountPercent: number | null = null;
   if (price !== null) {
-    originalPrice = resolveRegularPrice(input, price, priceUnit, member);
+    originalPrice = resolveRegularPrice(input, price, priceUnit, member, multiBuy);
     const computed =
       originalPrice !== null ? Math.round(((originalPrice - price) / originalPrice) * 100) : null;
     const declared = storyPercent(joinText([input.saleStory, input.prePriceText, input.postPriceText]));

@@ -114,7 +114,14 @@ export function formatPriceDisplay(
     if (/^\/?\s*(?:ch\.?|ea\.?|un\.?|unité)\b/i.test(rawPost)) {
       return `${base}/ch.`;
     }
-    if (rawPost.length <= 8) {
+    // Audit déc. 2026 (§4.1) : « 9,59 $ -16,80$ » (vins de 9,59 $ à 16,80 $) ressemblait à un prix
+    // négatif. Une borne haute s'écrit « 9,59 $ à 16,80 $ » ; un « -montant » n'est jamais recopié.
+    const rangeMatch = rawPost.match(/^[-–]\s*(\d+(?:[.,]\d{1,2})?)\s*\$?$/);
+    if (rangeMatch) {
+      const upper = Number.parseFloat(rangeMatch[1].replace(",", "."));
+      return Number.isFinite(upper) && upper > price ? `${base} à ${formatCAD(upper)}` : base;
+    }
+    if (rawPost.length <= 8 && !/^[-–]\s*\d/.test(rawPost)) {
       return `${base} ${rawPost}`;
     }
   }
@@ -171,7 +178,9 @@ export function parseNormalizedUnit(
     )
       .map((m) => Number.parseFloat(m[1].replace(",", ".")))
       .filter((n) => Number.isFinite(n) && n > 0);
-  const near = (a: number, b: number) => Math.abs(a - b) / Math.max(a, b) <= 0.04;
+  // Audit déc. 2026 (§4.2, §4.5) : tolérance d'ARRONDI seulement (1,5 ¢ ou 0,6 %). À 4 %, « 1,95 $/kg »
+  // passait pour l'équivalent d'un prix de 1,97 $ : le porc haché IGA à 1,97 $/lb devenait 1,97 $/kg.
+  const near = (a: number, b: number) => Math.abs(a - b) <= Math.max(0.015, 0.006 * Math.max(a, b));
   const kgAmounts = amountPer("kg");
   const lbAmounts = amountPer("(?:lbs?|livres?)");
   const priceIsPerLbByValue =
@@ -179,16 +188,42 @@ export function parseNormalizedUnit(
   const priceIsPerKgByValue =
     !priceIsPerLbByValue &&
     (kgAmounts.some((k) => near(k, price)) || lbAmounts.some((l) => near(l * (1000 / GRAMS_PER_LB), price)));
+  // Comptoir (charcuterie, fromages, poissons fumés) : « 4,19 $ le 100 g — 19,01 $/lb ».
+  const priceIsPer100gByValue =
+    !priceIsPerLbByValue &&
+    !priceIsPerKgByValue &&
+    (lbAmounts.some((l) => near(l, price * (GRAMS_PER_LB / 100))) || kgAmounts.some((k) => near(k, price * 10)));
+  if (priceIsPer100gByValue) {
+    const per100g = Math.round(price * 100) / 100;
+    const perLb = Math.round((price * (GRAMS_PER_LB / 100)) * 100) / 100;
+    return {
+      quantity: 100,
+      rawUnit: "g",
+      per100g,
+      perLb,
+      per100ml: null,
+      perUnit: null,
+      displayBadge: `${formatCAD(per100g)}/100g`,
+      secondaryBadge: `${formatCAD(perLb)}/lb`,
+    };
+  }
+  // Un montant « 11,19 $/kg » qui n'est ni le prix ni son équivalent légal parle d'autre chose (autre
+  // format, prix régulier mal saisi) : il ne dit rien de l'unité du prix courant. Seuls les jetons
+  // d'unité SANS montant (« /lb », « LB », « au kg ») ou les montants qui correspondent comptent.
+  const unitText =
+    priceIsPerLbByValue || priceIsPerKgByValue
+      ? text
+      : text.replace(/\d+(?:[.,]\d{1,2})?\s*\$?\s*(?:\/|par|per)\s*(?:kg|lbs?|livres?)\b/g, " ");
 
   // Direct per-lb pricing (very common for Quebec produce & meat: "3,99 $/lb" or "/lb").
   // V3.5 (P0-4) : Flipp envoie souvent `post_price_text = "LB"` / `"LBS"` SANS barre oblique ;
   // un jeton « lb » isolé (non précédé d'un nombre, ex. « 2 lb » = poids du sac) signifie « prix à la livre ».
-  const standaloneLb = /(?<![\d.,]\s*)\b(?:lbs?|livres?)\b/.test(text);
+  const standaloneLb = /(?<![\d.,]\s*)\b(?:lbs?|livres?)\b/.test(unitText);
   if (
     priceIsPerLbByValue ||
     (!priceIsPerKgByValue &&
-      (/(?:\/|\bpar\b|\bper\b)\s*(?:lbs?|livres?)\b/.test(text) ||
-        /\b(?:la|au)\s*lb\b/.test(text) ||
+      (/(?:\/|\bpar\b|\bper\b)\s*(?:lbs?|livres?)\b/.test(unitText) ||
+        /\b(?:la|au)\s*lb\b/.test(unitText) ||
         standaloneLb))
   ) {
     const perLb = Math.round(price * 100) / 100;
@@ -206,7 +241,7 @@ export function parseNormalizedUnit(
   }
 
   // Direct per-kg pricing ("8,80 $/kg" or "/kg")
-  if (priceIsPerKgByValue || /(?:\/|\bpar\b|\bper\b)\s*kg\b/.test(text) || /\bau\s*kg\b/.test(text)) {
+  if (priceIsPerKgByValue || /(?:\/|\bpar\b|\bper\b)\s*kg\b/.test(unitText) || /\bau\s*kg\b/.test(unitText)) {
     const per100g = Math.round((price / 10) * 100) / 100;
     const perLb = Math.round((price * (GRAMS_PER_LB / 1000)) * 100) / 100;
     return {
@@ -221,8 +256,8 @@ export function parseNormalizedUnit(
     };
   }
 
-  // Direct per-100g pricing
-  if (/\/\s*100\s*g\b/.test(text)) {
+  // Direct per-100g pricing (« /100 g », « le 100 g », « les 100 g »)
+  if (/(?:\/|\ble\b|\bles\b|\bpar\b|\bper\b)\s*100\s*g\b/.test(unitText)) {
     const per100g = Math.round(price * 100) / 100;
     const perLb = Math.round((price * (GRAMS_PER_LB / 100)) * 100) / 100;
     return {

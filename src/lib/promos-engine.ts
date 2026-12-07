@@ -17,6 +17,11 @@ import {
 import { canonicalizeQuebecMerchant } from "./product-matcher";
 import { resolveHighResBannerLogo } from "./search-taxonomy";
 import { getProductSeasonality } from "./seasonality-qc";
+import {
+  buildBannerDuel,
+  buildPromosHeadline,
+  CORE_QUEBEC_SUPERMARKETS,
+} from "./promos-view";
 import type { RecordHistoryPoint, SnapshotDealRow } from "./db";
 import type { FlyerItem } from "./types";
 import { getIsoWeekKey } from "./week-key";
@@ -102,19 +107,6 @@ export interface WeeklyPromosResponse {
   /** Bannières dont le circulaire n'a pas répondu (résultat incomplet). */
   incompleteMerchants?: string[];
 }
-
-const CORE_QUEBEC_SUPERMARKETS = new Set([
-  "maxi",
-  "super c",
-  "iga",
-  "metro",
-  "provigo",
-  "walmart",
-  "adonis",
-  "costco",
-  "tigre géant",
-  "tigre geant",
-]);
 
 const SPOTLIGHT_BANNER_ORDER = [
   "maxi",
@@ -295,6 +287,11 @@ export function buildWeeklyPromosReport(params: {
     if (nk !== 0) return nk;
     const mn = a.merchant_name.localeCompare(b.merchant_name);
     if (mn !== 0) return mn;
+    // Audit déc. 2026 (§4.2) : deux fiches du même produit (ex. IGA en français ET en anglais) — on
+    // garde celle dont l'unité de prix est sûre (« /lb 4,34$/kg ») plutôt que la fiche au texte abîmé.
+    const qa = (a.source?.priceUnit ? 2 : 0) + (a.source?.unitInfo ? 1 : 0);
+    const qb = (b.source?.priceUnit ? 2 : 0) + (b.source?.unitInfo ? 1 : 0);
+    if (qa !== qb) return qb - qa;
     return a.flyer_item_id - b.flyer_item_id;
   });
 
@@ -575,30 +572,6 @@ export function buildWeeklyPromosReport(params: {
     return a.id - b.id;
   });
 
-  // Top Surprises global digest (max 4 per banner so 7+ banners shine in the global podium/grid, up to 32)
-  const biggestSurprises: PromoDealItem[] = [];
-  const surpriseMerchantCounts = new Map<string, number>();
-  for (const item of ranked) {
-    if (biggestSurprises.length >= 32) break;
-    if (item.quickScore10 < 6.8 && !item.isHistoricalLow && (item.discountPercent ?? 0) < 25) {
-      continue;
-    }
-    const mKey = item.merchant.toLowerCase();
-    const c = surpriseMerchantCounts.get(mKey) ?? 0;
-    if (c >= 4) continue;
-    surpriseMerchantCounts.set(mKey, c + 1);
-    biggestSurprises.push(item);
-  }
-
-  if (biggestSurprises.length < 16) {
-    for (const item of ranked) {
-      if (biggestSurprises.length >= 20) break;
-      if (!biggestSurprises.some((x) => x.id === item.id)) {
-        biggestSurprises.push(item);
-      }
-    }
-  }
-
   // Qualified great deals pool across all banners
   const qualifiedPool = ranked.filter(
     (i) =>
@@ -617,8 +590,15 @@ export function buildWeeklyPromosReport(params: {
     .filter((i) => isPantryDairyEssential(i) && !isProteinProduct(i))
     .slice(0, 90);
   const beveragesSnacksHits = qualifiedPool.filter((i) => isBeverageOrSnack(i)).slice(0, 90);
+  // Audit déc. 2026 (§3.3) : « Points & éclair » = retours en points, PRIX MEMBRE (Scène+, Metro & Moi…)
+  // et offres de 1 à 3 jours. Les prix membre sont lus dans le détail de l'offre (conditions de prix).
   const loyaltyAndFlash = ranked
-    .filter((i) => Boolean(i.loyaltyInfo && i.loyaltyInfo.dollarValue >= 0.5) || i.isFlashOffer)
+    .filter(
+      (i) =>
+        Boolean(i.loyaltyInfo && i.loyaltyInfo.dollarValue >= 0.5) ||
+        i.isFlashOffer ||
+        Boolean(i.memberPricing)
+    )
     .slice(0, 90);
 
   // Group items by merchant for Leaderboard + Page 1 Spotlights + Balanced 480-item catalog
@@ -669,6 +649,32 @@ export function buildWeeklyPromosReport(params: {
     balancedGreatDeals.push(item);
   }
 
+  // Top Surprises global digest (max 4 per banner so 7+ banners shine in the global podium/grid, up to 32).
+  // Audit déc. 2026 (§3.2) : tiré du catalogue affiché, pour que « N affichées sur M aubaines » compte
+  // des cartes qui font bien partie des M aubaines.
+  const biggestSurprises: PromoDealItem[] = [];
+  const surpriseMerchantCounts = new Map<string, number>();
+  for (const item of balancedGreatDeals) {
+    if (biggestSurprises.length >= 32) break;
+    if (item.quickScore10 < 6.8 && !item.isHistoricalLow && (item.discountPercent ?? 0) < 25) {
+      continue;
+    }
+    const mKey = item.merchant.toLowerCase();
+    const c = surpriseMerchantCounts.get(mKey) ?? 0;
+    if (c >= 4) continue;
+    surpriseMerchantCounts.set(mKey, c + 1);
+    biggestSurprises.push(item);
+  }
+
+  if (biggestSurprises.length < 16) {
+    for (const item of balancedGreatDeals) {
+      if (biggestSurprises.length >= 20) break;
+      if (!biggestSurprises.some((x) => x.id === item.id)) {
+        biggestSurprises.push(item);
+      }
+    }
+  }
+
   // Build "Vedettes Page 1 par épicerie" showcase (ordered by Quebec's top supermarkets)
   const frontPageSpotlights: BannerFrontPageSpotlight[] = Array.from(byMerchant.values())
     .filter((g) => g.greatItems.length >= 3)
@@ -698,52 +704,12 @@ export function buildWeeklyPromosReport(params: {
     });
 
   // Audit déc. 2026 (§3.2) : le Duel compte les aubaines du MÊME catalogue que le filtre par
-  // enseigne (Duel = filtre, bannière par bannière), sans coupure à 14 bannières.
-  const catalogByMerchant = new Map<string, PromoDealItem[]>();
-  for (const item of balancedGreatDeals) {
-    const key = item.merchant.toLowerCase().trim();
-    const arr = catalogByMerchant.get(key) ?? [];
-    arr.push(item);
-    catalogByMerchant.set(key, arr);
-  }
-
-  const bannerLeaderboard: BannerPromoRank[] = Array.from(byMerchant.entries())
-    .filter(([key]) => catalogByMerchant.has(key))
-    .map(([key, group]) => {
-      const greatDeals = catalogByMerchant.get(key) ?? [];
-      // If a supermarket has < 6 items scoring >= 7.5 (e.g. small flyer), still expose its top deals when clicked
-      const top = greatDeals[0] ?? group.items[0];
-      const scorePool = (greatDeals.length > 0 ? greatDeals : group.items.slice(0, 5)).map(
-        (i) => i.quickScore10
-      );
-      const avgScore10 =
-        Math.round((scorePool.reduce((sum, v) => sum + v, 0) / scorePool.length) * 10) / 10;
-      const discounts = group.items
-        .map((i) => i.discountPercent)
-        .filter((d): d is number => d !== null);
-      const bestDiscountPercent = discounts.length ? Math.max(...discounts) : null;
-
-      return {
-        merchant: group.merchant,
-        merchantId: group.merchantId,
-        merchantLogo: group.merchantLogo,
-        greatDealCount: greatDeals.length,
-        totalAnalyzed: group.items.length,
-        avgScore10,
-        bestDiscountPercent,
-        topDealName: top.name,
-        topDealPriceDisplay: top.priceDisplay,
-      };
-    })
-    .sort((a, b) => {
-      const aCore = CORE_QUEBEC_SUPERMARKETS.has(a.merchant.toLowerCase()) ? 1 : 0;
-      const bCore = CORE_QUEBEC_SUPERMARKETS.has(b.merchant.toLowerCase()) ? 1 : 0;
-      if (b.greatDealCount !== a.greatDealCount) return b.greatDealCount - a.greatDealCount;
-      if (bCore !== aCore) return bCore - aCore;
-      if (b.avgScore10 !== a.avgScore10) return b.avgScore10 - a.avgScore10;
-      if (b.totalAnalyzed !== a.totalAnalyzed) return b.totalAnalyzed - a.totalAnalyzed;
-      return a.merchant.localeCompare(b.merchant, "fr-CA");
-    });
+  // enseigne (Duel = filtre, bannière par bannière), sans coupure à 14 bannières. Même calcul que
+  // l'écran, qui le refait après les filtres (période, 🌙 Halal, Sans pièges).
+  const bannerLeaderboard: BannerPromoRank[] = buildBannerDuel(
+    balancedGreatDeals,
+    new Map(Array.from(byMerchant.entries()).map(([key, g]) => [key, g.items.length]))
+  );
 
   // Audit déc. 2026 (§3.2) : « X aubaines » = le catalogue affiché (et non un autre ensemble).
   const greatDealsCount = balancedGreatDeals.length;
@@ -754,11 +720,6 @@ export function buildWeeklyPromosReport(params: {
     .filter((d): d is number => d !== null);
   const maxDiscountPercent = allDiscounts.length ? Math.max(...allDiscounts) : null;
 
-  const leaderNames = bannerLeaderboard
-    .slice(0, 2)
-    .map((b) => b.merchant)
-    .join(" et ");
-
   // Compute human-readable circular week label (Quebec circular cycle runs Thu -> Wed)
   const day = now.getDay();
   const diffToThu = (day + 3) % 7;
@@ -767,14 +728,12 @@ export function buildWeeklyPromosReport(params: {
   const fmt = (d: Date) => d.toLocaleDateString("fr-CA", { day: "numeric", month: "short" });
   const weekLabel = `Semaine du ${fmt(thu)} au ${fmt(wed)}`;
 
-  const headline =
-    greatDealsCount > 0 && leaderNames
-      ? `${greatDealsCount} vraies aubaines vérifiées sur ${ranked.length} offres — ${leaderNames} ${
-          bannerLeaderboard.slice(0, 2).length > 1 ? "en comptent" : "en compte"
-        } le plus cette semaine.`
-      : ranked.length > 0
-        ? `${ranked.length} offres analysées cette semaine autour de ${postalCode}.`
-        : `Collecte des circulaires en cours pour le secteur ${postalCode}.`;
+  const headline = buildPromosHeadline({
+    greatDealsCount,
+    totalAnalyzed: ranked.length,
+    leaders: bannerLeaderboard.map((b) => b.merchant),
+    postalCode,
+  });
 
   return {
     postalCode,
@@ -789,7 +748,7 @@ export function buildWeeklyPromosReport(params: {
       greatDealsCount,
       historicalLowsCount,
       maxDiscountPercent,
-      bannersCount: catalogByMerchant.size,
+      bannersCount: byMerchant.size,
       frontPageDealsCount,
     },
     biggestSurprises,
