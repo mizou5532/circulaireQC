@@ -449,9 +449,12 @@ export function FavoritesView({
     if (getClientCache<Record<string, FlyerItem[]>>(favSignature) !== undefined) return;
     let cancelled = false;
 
+    // Audit déc. 2026 (§3.1, PERF-6) : un échec ou un résultat incomplet n'est jamais gardé
+    // 15 minutes comme « aucune offre » ; il est redemandé au prochain passage (1 minute au plus).
+    let anyFailure = false;
     Promise.all(
       favoriteProducts.map(async (fav) => {
-        const searchKey = `search:broad:v42:${fav.query.trim().toLowerCase()}:${fav.label.trim().toLowerCase()}:${postalCode}`;
+        const searchKey = `search:broad:v43:${fav.query.trim().toLowerCase()}:${fav.label.trim().toLowerCase()}:${postalCode}`;
         const existing = getClientCache<FlyerItem[]>(searchKey);
         if (existing) {
           return [fav.id, existing] as const;
@@ -462,17 +465,20 @@ export function FavoritesView({
               fav.label
             )}&broad=1&postalCode=${encodeURIComponent(postalCode)}`
           );
-          const data = (await r.json()) as { items?: FlyerItem[] };
+          if (!r.ok) throw new Error(`HTTP ${r.status}`);
+          const data = (await r.json()) as { items?: FlyerItem[]; complete?: boolean };
           const all = data.items ?? [];
-          setClientCache(searchKey, all);
+          if (data.complete === false) anyFailure = true;
+          else setClientCache(searchKey, all);
           return [fav.id, all] as const;
         } catch {
+          anyFailure = true;
           return [fav.id, []] as const;
         }
       })
     ).then((entries) => {
       if (!cancelled) {
-        setClientCache(favSignature, Object.fromEntries(entries));
+        setClientCache(favSignature, Object.fromEntries(entries), anyFailure ? 60 * 1000 : undefined);
         setCacheTick((t) => t + 1);
       }
     });

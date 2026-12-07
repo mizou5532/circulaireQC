@@ -23,18 +23,44 @@ export function flyerItemDedupKey(
   ].join("|");
 }
 
-export function dedupeFlyerItems<T extends Pick<FlyerItem, "merchant" | "name" | "price" | "unitInfo" | "priceDisplay">>(
-  items: T[]
-): T[] {
-  const seen = new Set<string>();
-  const out: T[] = [];
+/**
+ * Audit déc. 2026 (§3.1) : ordre stable d'une liste d'offres (circulaire, puis numéro d'article).
+ * Flipp renvoie le même lot dans un ordre différent à chaque appel ; sans ordre stable, les
+ * regroupements et les coupures (« 200 premières offres ») variaient d'un chargement à l'autre.
+ */
+export function sortFlyerItemsStable<T extends Pick<FlyerItem, "id" | "flyerId">>(items: T[]): T[] {
+  return [...items].sort((a, b) => a.flyerId - b.flyerId || a.id - b.id);
+}
+
+/** Rang d'un doublon : le plus petit circulaire, puis le plus petit numéro d'article (ordre reçu ignoré). */
+function duplicateRank(
+  a: { id?: number; flyerId?: number },
+  b: { id?: number; flyerId?: number }
+): number {
+  return (a.flyerId ?? 0) - (b.flyerId ?? 0) || (a.id ?? 0) - (b.id ?? 0);
+}
+
+export function dedupeFlyerItems<
+  T extends Pick<FlyerItem, "merchant" | "name" | "price" | "unitInfo" | "priceDisplay"> & {
+    id?: number;
+    flyerId?: number;
+  },
+>(items: T[]): T[] {
+  // Audit déc. 2026 (§3.1) : le doublon gardé ne dépend plus de l'ordre reçu (Flipp le change à
+  // chaque appel) : même lot = mêmes cartes, mêmes numéros.
+  const kept = new Map<string, T>();
+  const order: string[] = [];
   for (const it of items) {
     const key = flyerItemDedupKey(it);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(it);
+    const current = kept.get(key);
+    if (!current) {
+      kept.set(key, it);
+      order.push(key);
+    } else if (duplicateRank(it, current) < 0) {
+      kept.set(key, it);
+    }
   }
-  return out;
+  return order.map((key) => kept.get(key)!);
 }
 
 export function dedupeFlyerSummaries(flyers: FlyerSummary[]): FlyerSummary[] {

@@ -1,4 +1,4 @@
-import { collapsePriceVariants, dedupeFlyerItems } from "./dedupe";
+import { collapsePriceVariants, dedupeFlyerItems, sortFlyerItemsStable } from "./dedupe";
 import { fixRetailerTypos, formatQuebecFlyerTitle } from "./flyer-title";
 import { canonicalizeQuebecMerchant } from "./product-matcher";
 import {
@@ -556,10 +556,45 @@ interface RawSearchItem {
   bottom?: number;
 }
 
+interface RawSearchResponse {
+  items?: RawSearchItem[];
+  facets?: {
+    filters?: Array<{
+      key?: string;
+      data?: { values?: Array<{ id?: string | number; count?: number }> };
+    }>;
+  };
+}
+
+/** Flipp ne renvoie jamais plus de 150 articles pour une recherche. */
+export const FLIPP_SEARCH_CAP = 150;
+
+/** Audit déc. 2026 (§3.1) : Flipp a-t-il coupé la liste ? (ex. « poulet » : 150 renvoyés sur 186). */
+export interface SearchTruncation {
+  /** Articles renvoyés par Flipp. */
+  shown: number;
+  /** Articles de circulaires trouvés par Flipp. */
+  total: number;
+}
+
+export function flippSearchTruncation(raw: RawSearchResponse): SearchTruncation | null {
+  const shown = raw.items?.length ?? 0;
+  if (shown < FLIPP_SEARCH_CAP) return null;
+  const total = raw.facets?.filters
+    ?.find((f) => f.key === "type")
+    ?.data?.values?.find((v) => v.id === "flyer_items")?.count;
+  return typeof total === "number" && total > shown ? { shown, total } : null;
+}
+
 export interface SearchFlyerItemsResult {
   items: FlyerItem[];
   /** Audit déc. 2026 (§3.1) : faux quand Costco n'a pas répondu (résultat partiel, à signaler). */
   complete: boolean;
+  /**
+   * Audit déc. 2026 (§3.1) : Flipp plafonne à 150 articles et départage au hasard les ex æquo à la
+   * limite ; quand il a coupé, l'écran le dit (« 150 offres les plus pertinentes sur 186 »).
+   */
+  truncated: SearchTruncation | null;
 }
 
 export async function searchFlyerItems(
@@ -574,16 +609,16 @@ export async function searchFlyerItemsWithStatus(
   postalCodeRaw?: string | null
 ): Promise<SearchFlyerItemsResult> {
   const q = query.trim();
-  if (!q) return { items: [], complete: true };
+  if (!q) return { items: [], complete: true, truncated: null };
 
   const postalCode = sanitizePostalCode(postalCodeRaw);
-  const cacheKey = `search:v2:${postalCode}:${q.toLowerCase()}`;
+  const cacheKey = `search:v3:${postalCode}:${q.toLowerCase()}`;
   const cached = getCached<SearchFlyerItemsResult>(cacheKey);
   if (cached) return cached;
 
   let costcoFailed = false;
   const [raw, costcoMatches] = await Promise.all([
-    fetchJson<{ items?: RawSearchItem[] }>(
+    fetchJson<RawSearchResponse>(
       `${FLIPP_BASE}/items/search?locale=fr-ca&postal_code=${encodeURIComponent(
         postalCode
       )}&q=${encodeURIComponent(q)}`
@@ -672,15 +707,23 @@ export async function searchFlyerItemsWithStatus(
   // V3.5 (P1-7) : bannières bilingues canonisées (Shoppers Drug Mart → Pharmaprix, Giant Tiger →
   // Tigre Géant, Wholesale Club → Club Entrepôt) + doublons stricts retirés.
   // V3.6 (QA 3) : variantes de prix d'un même article dans un même circulaire regroupées.
+  // Audit déc. 2026 (§3.1) : Flipp renvoie le même lot dans un ordre différent à chaque appel ;
+  // un ordre stable garantit les mêmes cartes à chaque chargement.
   const items: FlyerItem[] = collapsePriceVariants(
     dedupeFlyerItems(
-      [...flippItems, ...costcoMatches].map((it) => {
-        const canonical = canonicalizeQuebecMerchant(it.merchant);
-        return canonical === it.merchant ? it : { ...it, merchant: canonical };
-      })
+      sortFlyerItemsStable(
+        [...flippItems, ...costcoMatches].map((it) => {
+          const canonical = canonicalizeQuebecMerchant(it.merchant);
+          return canonical === it.merchant ? it : { ...it, merchant: canonical };
+        })
+      )
     )
   );
-  const result: SearchFlyerItemsResult = { items, complete: !costcoFailed };
+  const result: SearchFlyerItemsResult = {
+    items,
+    complete: !costcoFailed,
+    truncated: flippSearchTruncation(raw),
+  };
   setCached(cacheKey, result, costcoFailed ? 30 * 1000 : 10 * 60 * 1000);
   return result;
 }

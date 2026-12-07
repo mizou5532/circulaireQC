@@ -1,7 +1,13 @@
 import { after, NextRequest, NextResponse } from "next/server";
 import { singleFlight } from "@/lib/async-tools";
 import { resolveFavoriteComparisonPlan } from "@/lib/favorite-filters";
-import { enrichItemsWithDetails, sanitizePostalCode, searchFlyerItemsWithStatus } from "@/lib/flipp";
+import {
+  enrichItemsWithDetails,
+  sanitizePostalCode,
+  searchFlyerItemsWithStatus,
+  type SearchTruncation,
+} from "@/lib/flipp";
+import { sortFlyerItemsStable } from "@/lib/dedupe";
 import { cacheHeadersFor } from "@/lib/http-cache";
 import { passesFoodGuard } from "@/lib/query-relevance";
 import { recordPriceSnapshotsStore } from "@/lib/storage";
@@ -26,6 +32,8 @@ interface SearchPayload {
   complete: boolean;
   /** Nombre d'offres dont le détail (conditions, format) n'a pas pu être lu. */
   incompleteCount: number;
+  /** Flipp a coupé la liste (plafond de 150 articles) : l'écran invite à préciser la recherche. */
+  truncated: SearchTruncation | null;
 }
 
 async function runSearch(q: string, label: string, broad: boolean, postalCode: string): Promise<SearchPayload> {
@@ -34,11 +42,19 @@ async function runSearch(q: string, label: string, broad: boolean, postalCode: s
     let sourcesComplete = true;
     const batches = await Promise.all(
       plan.searchQueries.map((sq) =>
-        searchFlyerItemsWithStatus(sq, postalCode).catch(() => ({ items: [] as FlyerItem[], complete: false }))
+        searchFlyerItemsWithStatus(sq, postalCode).catch(() => ({
+          items: [] as FlyerItem[],
+          complete: false,
+          truncated: null,
+        }))
       )
     );
     const seenIds = new Set<number>();
     const mergedRaw: FlyerItem[] = [];
+    const cut = batches.map((b) => b.truncated).filter((t): t is SearchTruncation => Boolean(t));
+    const truncated: SearchTruncation | null = cut.length
+      ? { shown: cut.reduce((n, t) => n + t.shown, 0), total: cut.reduce((n, t) => n + t.total, 0) }
+      : null;
     for (const batch of batches) {
       if (!batch.complete) sourcesComplete = false;
       for (const it of batch.items) {
@@ -48,7 +64,10 @@ async function runSearch(q: string, label: string, broad: boolean, postalCode: s
         mergedRaw.push(it);
       }
     }
-    const enrichment = await enrichItemsWithDetails(mergedRaw, postalCode, { maxItems: MAX_DETAILED_RESULTS });
+    // Ordre stable avant la coupure des 200 premières offres (même lot = même résultat).
+    const enrichment = await enrichItemsWithDetails(sortFlyerItemsStable(mergedRaw), postalCode, {
+      maxItems: MAX_DETAILED_RESULTS,
+    });
     const incompleteCount = enrichment.failedCount;
     return {
       query: q,
@@ -59,6 +78,7 @@ async function runSearch(q: string, label: string, broad: boolean, postalCode: s
       items: enrichment.items,
       complete: sourcesComplete && incompleteCount === 0,
       incompleteCount,
+      truncated,
     };
   }
 
@@ -73,6 +93,7 @@ async function runSearch(q: string, label: string, broad: boolean, postalCode: s
     items: enrichment.items,
     complete: search.complete && incompleteCount === 0,
     incompleteCount,
+    truncated: search.truncated,
   };
 }
 
@@ -84,7 +105,14 @@ export async function GET(request: NextRequest) {
     const postalCode = sanitizePostalCode(request.nextUrl.searchParams.get("postalCode"));
 
     if (!q && !label) {
-      return NextResponse.json({ query: "", postalCode, items: [], complete: true, incompleteCount: 0 });
+      return NextResponse.json({
+        query: "",
+        postalCode,
+        items: [],
+        complete: true,
+        incompleteCount: 0,
+        truncated: null,
+      });
     }
 
     // Deux visiteurs qui cherchent la même chose en même temps partagent le même calcul.
