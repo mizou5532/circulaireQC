@@ -1,4 +1,5 @@
 import { collapsePriceVariants, dedupeFlyerItems, sortFlyerItemsStable } from "./dedupe";
+import { pageForItemCenter } from "./flyer-pages";
 import { fixRetailerTypos, formatQuebecFlyerTitle } from "./flyer-title";
 import { canonicalizeQuebecMerchant } from "./product-matcher";
 import {
@@ -176,8 +177,14 @@ export function resolveItemPricing(input: OfferPricingInput): ResolvedItemPricin
  * Audit déc. 2026 (§8.1, §8.2) : Flipp marque `display_type: 5` les zones cliquables d'un circulaire.
  * Sans prix, ce sont des liens (« cliquez ici », « livraison », « Banner - Delivery »…), pas des produits.
  */
-function isFlyerLinkHotspot(it: { display_type?: number | null; price?: string | number | null }): boolean {
-  return it.display_type === 5 && parsePositiveAmount(it.price) === null;
+export function isFlyerLinkHotspot(it: {
+  display_type?: number | null;
+  price?: string | number | null;
+  name?: string | null;
+}): boolean {
+  if (parsePositiveAmount(it.price) !== null) return false;
+  // Les visuels publicitaires de Walmart s'appellent « Banner - … » même quand Flipp ne les marque pas.
+  return it.display_type === 5 || /^\s*banner\s+-\s/i.test(it.name ?? "");
 }
 
 function computeFlyerStatus(validFrom: string, validTo: string, availableFrom: string): FlyerStatus {
@@ -433,7 +440,9 @@ export async function fetchFlyerDetail(
       const bottom = Number(it.bottom ?? 0);
       const cx = (left + right) / 2;
 
-      const matchedPage = pages.find((p) => cx >= p.left && cx <= p.right);
+      // Audit déc. 2026 (§3.2, §8.4) : chaque article appartient à UNE page ; hors de toute page,
+      // la plus proche (avant : page 1 par défaut).
+      const matchedPage = pageForItemCenter(pages, cx);
       const discountPercent = pricing.discountPercent;
 
       return {

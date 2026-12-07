@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import {
   ArrowRight,
   Calendar,
@@ -135,24 +135,71 @@ export function FlyerGrid({
     }));
   }, [flyers]);
 
-  // Temporal counts across non-expired flyers
-  const timingCounts = useMemo(() => {
-    const activeBanners = new Set<string>();
-    const upcomingBanners = new Set<string>();
-    const allBanners = new Set<string>();
+  // Audit déc. 2026 (§3.2) : profil de chaque bannière calculé sur TOUS ses circulaires non expirés,
+  // pour que l'onglet (Épiceries, Halal…) et le filtre texte gardent les mêmes bannières quelle que
+  // soit la pastille de validité choisie.
+  const bannerProfiles = useMemo(() => {
+    const map = new Map<
+      string,
+      { merchant: string; texts: string[]; isMajor: boolean; isPharmacy: boolean; isHalalSpecialty: boolean }
+    >();
     for (const sf of allScheduled) {
       if (sf.schedule.isExpired) continue;
-      const k = merchantCanonicalKey(sf.flyer.merchant);
-      allBanners.add(k);
-      if (sf.schedule.isActiveNow) activeBanners.add(k);
-      if (sf.schedule.isUpcoming) upcomingBanners.add(k);
+      const f = sf.flyer;
+      const key = merchantCanonicalKey(f.merchant);
+      const low = f.merchant.toLowerCase();
+      const isPharmacy =
+        f.categories.some((c) => c.toLowerCase().includes("pharm")) ||
+        ["jean coutu", "pharmaprix", "brunet", "familiprix"].some((b) => low.includes(b));
+      const isHalalSpecialty = HALAL_OR_SPECIALTY_BANNERS.some((b) => low.includes(b));
+      const p = map.get(key);
+      if (!p) {
+        map.set(key, {
+          merchant: f.merchant,
+          texts: [low, f.name.toLowerCase()],
+          isMajor: f.isMajorQuebecGrocery,
+          isPharmacy,
+          isHalalSpecialty,
+        });
+      } else {
+        p.texts.push(low, f.name.toLowerCase());
+        p.isMajor ||= f.isMajorQuebecGrocery;
+        p.isPharmacy ||= isPharmacy;
+        p.isHalalSpecialty ||= isHalalSpecialty;
+      }
     }
-    return {
-      active: activeBanners.size,
-      upcoming: upcomingBanners.size,
-      all: allBanners.size,
-    };
+    return map;
   }, [allScheduled]);
+
+  /** La bannière fait-elle partie de la vue (onglet + filtre texte) ? */
+  const bannerInView = useCallback(
+    (merchant: string) => {
+      const key = merchantCanonicalKey(merchant);
+      const p = bannerProfiles.get(key);
+      if (!p) return false;
+      if (category === "epicerie" && !p.isMajor) return false;
+      if (category === "halal_special" && !p.isHalalSpecialty) return false;
+      if (category === "favoris" && !favKeys.has(key)) return false;
+      if (category === "pharmacie" && !p.isPharmacy) return false;
+      const q = filterText.trim().toLowerCase();
+      return !q || p.texts.some((t) => t.includes(q));
+    },
+    [bannerProfiles, category, favKeys, filterText]
+  );
+
+  // Audit déc. 2026 (§3.2) : les pastilles comptent les CIRCULAIRES de la vue affichée (chacun est
+  // soit en cours, soit à venir), donc « En cours » + « Semaine prochaine » = « Tous », et chaque
+  // nombre = la somme des cahiers des cartes affichées sous cette pastille.
+  const timingCounts = useMemo(() => {
+    let active = 0;
+    let upcoming = 0;
+    for (const sf of allScheduled) {
+      if (sf.schedule.isExpired || !bannerInView(sf.flyer.merchant)) continue;
+      if (sf.schedule.isUpcoming) upcoming += 1;
+      else if (sf.schedule.isActiveNow) active += 1;
+    }
+    return { active, upcoming, all: active + upcoming };
+  }, [allScheduled, bannerInView]);
 
   // Filter flyers by the chosen temporal mode, then group cleanly by canonical banner
   const merchantGroups = useMemo(() => {
@@ -215,21 +262,8 @@ export function FlyerGrid({
   }, [allScheduled, timingFilter]);
 
   const displayedGroups = useMemo(() => {
-    const q = filterText.trim().toLowerCase();
     return merchantGroups
-      .filter((g) => {
-        if (category === "epicerie" && !g.isMajorQuebecGrocery) return false;
-        if (category === "halal_special" && !g.isHalalSpecialty) return false;
-        if (category === "favoris" && !favKeys.has(merchantCanonicalKey(g.merchant))) return false;
-        if (category === "pharmacie" && !g.isPharmacy) return false;
-        if (q) {
-          return (
-            g.merchant.toLowerCase().includes(q) ||
-            g.scheduledFlyers.some((sf) => sf.flyer.name.toLowerCase().includes(q))
-          );
-        }
-        return true;
-      })
+      .filter((g) => bannerInView(g.merchant))
       .sort((a, b) => {
         if (groupSort === "az") return a.merchant.localeCompare(b.merchant, "fr-CA");
         if (groupSort === "nouveaux") {
@@ -245,7 +279,7 @@ export function FlyerGrid({
         if (aFav !== bFav) return aFav - bFav;
         return 0;
       });
-  }, [merchantGroups, category, filterText, favKeys, groupSort]);
+  }, [merchantGroups, bannerInView, favKeys, groupSort]);
 
   const handleGroupClick = (group: MerchantGroup) => {
     if (group.scheduledFlyers.length === 1) {

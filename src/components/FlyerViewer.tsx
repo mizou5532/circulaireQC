@@ -48,6 +48,7 @@ import { formatQuebecFlyerTitle } from "@/lib/flyer-title";
 import { classifyFlyerSchedule, resolveOfferTiming } from "@/lib/offer-timing";
 import { estimateQuickDealScore10, normalizeSearchText, searchTextMatches } from "@/lib/pricing";
 import { analyzeProductAnatomy, classifyFlyerPageSection } from "@/lib/product-anatomy";
+import { emptyFlyerPages, formatPageList, groupItemsByPage } from "@/lib/flyer-pages";
 import { getAisleEmoji, getBannerTheme, getFoodEmoji } from "@/lib/search-taxonomy";
 import type {
   ComparableOffer,
@@ -424,20 +425,28 @@ export function FlyerViewer({
     detail && activePage && detail.flyer.path && detail.flyer.resolutions.length
   );
 
+  // Articles uniques du circulaire (doublons FR/EN et variantes de prix regroupés) : la MÊME liste
+  // sert au total annoncé et aux pages (audit déc. 2026, §3.2 / §8.4 : somme des pages = total).
+  const uniqueItems = useMemo(
+    () => (detail ? collapsePriceVariants(dedupeFlyerItems(detail.items)) : []),
+    [detail]
+  );
+
   // Auto-labeled sections for Left Studio Rail (P.1 · Vedettes, P.2 · Viandes, etc.)
-  const pageSections = useMemo(() => {
-    if (!detail || !pages.length) return [];
-    return pages.map((p) => {
-      const pItems = detail.items.filter((it) => {
-        const cx = (it.left + it.right) / 2;
-        return cx >= p.left && cx <= p.right;
-      });
-      return {
-        page: p,
-        ...classifyFlyerPageSection(p.page, pItems),
-      };
+  const { pageSections, emptyPages } = useMemo(() => {
+    if (!detail || !pages.length) return { pageSections: [], emptyPages: [] as number[] };
+    // Chaque article est compté dans UNE seule page (celle calculée à l'extraction).
+    const byPage = groupItemsByPage(pages, uniqueItems);
+    const sections = pages.map((p) => {
+      const pageItems = byPage.get(p.page) ?? [];
+      const base = classifyFlyerPageSection(p.page, pageItems);
+      // §8.1 : une page sans offre repérée le dit, au lieu d'avoir l'air complète.
+      return pageItems.length
+        ? { page: p, ...base }
+        : { page: p, ...base, label: "Sans offre repérée", emoji: "🖼️" };
     });
-  }, [detail, pages]);
+    return { pageSections: sections, emptyPages: emptyFlyerPages(byPage) };
+  }, [detail, pages, uniqueItems]);
 
   // Instant 0 ms deal scores for all items in the flyer
   const itemScores = useMemo(() => {
@@ -663,17 +672,14 @@ export function FlyerViewer({
     return Array.from(set).sort((a, b) => a.localeCompare(b, "fr-CA"));
   }, [detail]);
 
-  const uniqueItemCount = useMemo(
-    () => (detail ? collapsePriceVariants(dedupeFlyerItems(detail.items)).length : 0),
-    [detail]
-  );
+  const uniqueItemCount = uniqueItems.length;
 
   // V4 Grid items: automatically hide expired limited-day specials unless toggled on
   const { filteredGridItems, expiredGridCount } = useMemo(() => {
     if (!detail) return { filteredGridItems: [], expiredGridCount: 0 };
     const q = normalizeSearchText(searchTerm);
     const now = new Date();
-    const collapsed = collapsePriceVariants(dedupeFlyerItems(detail.items));
+    const collapsed = uniqueItems;
     let expiredCount = 0;
 
     const list = collapsed.filter((it) => {
@@ -713,7 +719,7 @@ export function FlyerViewer({
     });
 
     return { filteredGridItems: list, expiredGridCount: expiredCount };
-  }, [detail, searchTerm, aisleFilter, sortBy, visualFilter, itemScores, showExpiredGrid]);
+  }, [detail, uniqueItems, searchTerm, aisleFilter, sortBy, visualFilter, itemScores, showExpiredGrid]);
 
   const canvasBackgroundStyle = useMemo(() => {
     if (backdrop === "black") {
@@ -812,6 +818,14 @@ export function FlyerViewer({
                         <div className="text-[10px] text-[#535C57] truncate">
                           {detail ? `${uniqueItemCount} articles` : formatQuebecFlyerTitle(flyer.name)}
                         </div>
+                        {detail && emptyPages.length > 0 && (
+                          <div
+                            className="text-[10px] leading-snug text-[#8F5D0B]"
+                            title={`Flipp n'a repéré aucune offre sur ${emptyPages.length > 1 ? "les pages" : "la page"} ${formatPageList(emptyPages)}. Si elles montrent des produits, regarde-les en image : ils ne sont ni dans la liste ni dans le total.`}
+                          >
+                            Aucune offre repérée p. {formatPageList(emptyPages)}
+                          </div>
+                        )}
                       </div>
                     </div>
                     <button
@@ -865,7 +879,11 @@ export function FlyerViewer({
                       type="button"
                       onClick={() => goToPage(idx)}
                       aria-current={active ? "page" : undefined}
-                      title={`Page ${sec.page.page} — ${sec.label} (${sec.itemCount} articles)`}
+                      title={
+                        sec.itemCount
+                          ? `Page ${sec.page.page} — ${sec.label} (${sec.itemCount} article${sec.itemCount > 1 ? "s" : ""})`
+                          : `Page ${sec.page.page} — aucune offre repérée par Flipp sur cette page : regarde l'image. Elle ne compte pas dans le total.`
+                      }
                       className={`w-full flex items-center ${
                         railCollapsed ? "justify-center px-1" : "justify-between px-2.5"
                       } gap-1.5 rounded-xl py-2 text-xs font-bold transition cursor-pointer border ${
