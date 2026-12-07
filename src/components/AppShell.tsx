@@ -37,6 +37,7 @@ import {
   type FlyerDeviceNavPrefs,
 } from "@/lib/flyer-gestures";
 import { resolveFavoriteComparisonPlan } from "@/lib/favorite-filters";
+import { describePriceCondition } from "@/lib/offer-pricing";
 import { classifyAisle, formatCAD } from "@/lib/pricing";
 import {
   analyzeProductAnatomy,
@@ -1228,7 +1229,10 @@ export function AppShell() {
     cutoutImageUrl: item.cutoutImageUrl,
     validFrom: item.validFrom,
     validTo: item.validTo,
-    saleStory: item.saleStory,
+    // Audit déc. 2026 (§4.2, §4.4) : la condition du prix (membre, « 3 pour 5 $ ») suit l'article
+    // jusqu'à la liste et à la preuve Imbattable.
+    saleStory:
+      [describePriceCondition(item), item.saleStory].filter(Boolean).join(" · ") || null,
     notes: null,
     createdAt: new Date().toISOString(),
   });

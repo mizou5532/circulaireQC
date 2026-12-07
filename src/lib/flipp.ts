@@ -20,10 +20,24 @@ import {
   normalizeHttpsUrl,
   normalizeProductKey,
   parseNormalizedUnit,
-  parseNumericPrice,
 } from "./pricing";
 import { resolveHighResBannerLogo } from "./search-taxonomy";
-import type { FlyerItem, FlyerPage, FlyerStatus, FlyerSummary, FlyerTrapWarning } from "./types";
+import { mapWithConcurrency, singleFlight } from "./async-tools";
+import {
+  parsePositiveAmount,
+  resolveOfferPricing,
+  type OfferPricing,
+  type OfferPricingInput,
+} from "./offer-pricing";
+import type {
+  FlyerItem,
+  FlyerMemberPricing,
+  FlyerMultiBuy,
+  FlyerPage,
+  FlyerStatus,
+  FlyerSummary,
+  FlyerTrapWarning,
+} from "./types";
 
 const FLIPP_BASE = "https://backflipp.wishabi.com/flipp";
 
@@ -82,7 +96,15 @@ export function sanitizePostalCode(input?: string | null): string {
   return "H2X1Y4";
 }
 
-async function fetchJson<T>(url: string, timeoutMs = 10000): Promise<T> {
+/**
+ * Audit déc. 2026 (§3.1 / PERF-5) : une même URL Flipp déjà en cours de chargement n'est pas
+ * redemandée (deux visiteurs à cache froid partagent la même réponse).
+ */
+function fetchJson<T>(url: string, timeoutMs = 10000): Promise<T> {
+  return singleFlight(`flipp:${url}`, () => fetchJsonOnce<T>(url, timeoutMs));
+}
+
+async function fetchJsonOnce<T>(url: string, timeoutMs: number): Promise<T> {
   const res = await fetch(url, {
     headers: {
       "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) CirculaireQC/1.0",
@@ -95,6 +117,58 @@ async function fetchJson<T>(url: string, timeoutMs = 10000): Promise<T> {
     throw new Error(`Flipp API error ${res.status} on ${url}`);
   }
   return (await res.json()) as T;
+}
+
+/**
+ * Audit déc. 2026 (§4) : texte du prix. On garde l'affichage historique (« 4,77 $/lb », « 3,99 $/ch. »)
+ * sauf quand le calcul honnête apporte une information que l'ancien texte cachait : prix membre +
+ * prix sans carte, offre groupée ramenée à l'unité, unité de poids trouvée ailleurs que dans
+ * `post_price_text`, ou absence de prix fiable (« Voir circulaire », jamais « -4,00 $ »).
+ */
+export function chooseOfferPriceDisplay(pricing: OfferPricing, legacyDisplay: string): string {
+  if (pricing.price === null) return pricing.priceDisplay;
+  if (pricing.member || pricing.multiBuy) return pricing.priceDisplay;
+  if (pricing.priceUnit && !/\/\s*(?:lb|lbs|kg|100\s*g)\b/i.test(legacyDisplay)) {
+    return pricing.priceDisplay;
+  }
+  return legacyDisplay;
+}
+
+export interface ResolvedItemPricing {
+  price: number | null;
+  originalPrice: number | null;
+  discountPercent: number | null;
+  priceDisplay: string;
+  memberPricing: FlyerMemberPricing | null;
+  multiBuy: FlyerMultiBuy | null;
+  priceUnit: FlyerItem["priceUnit"];
+}
+
+export function resolveItemPricing(input: OfferPricingInput): ResolvedItemPricing {
+  const pricing = resolveOfferPricing(input);
+  const legacy = formatPriceDisplay(
+    pricing.price,
+    input.prePriceText,
+    input.postPriceText,
+    input.saleStory
+  );
+  return {
+    price: pricing.price,
+    originalPrice: pricing.originalPrice,
+    discountPercent: pricing.discountPercent,
+    priceDisplay: chooseOfferPriceDisplay(pricing, legacy),
+    memberPricing: pricing.member,
+    multiBuy: pricing.multiBuy,
+    priceUnit: pricing.priceUnit,
+  };
+}
+
+/**
+ * Audit déc. 2026 (§8.1, §8.2) : Flipp marque `display_type: 5` les zones cliquables d'un circulaire.
+ * Sans prix, ce sont des liens (« cliquez ici », « livraison », « Banner - Delivery »…), pas des produits.
+ */
+function isFlyerLinkHotspot(it: { display_type?: number | null; price?: string | number | null }): boolean {
+  return it.display_type === 5 && parsePositiveAmount(it.price) === null;
 }
 
 function computeFlyerStatus(validFrom: string, validTo: string, availableFrom: string): FlyerStatus {
@@ -142,25 +216,35 @@ interface RawFlippFlyer {
   postal_code?: string;
 }
 
+export interface FlyersByPostalCodePayload {
+  postalCode: string;
+  refreshedAt: string;
+  flyers: FlyerSummary[];
+  /** Audit déc. 2026 (§3.1) : faux quand une source (ex. Costco) n'a pas répondu. */
+  complete: boolean;
+}
+
 export async function fetchFlyersByPostalCode(
   postalCodeRaw?: string | null,
   forceRefresh = false
-): Promise<{ postalCode: string; refreshedAt: string; flyers: FlyerSummary[] }> {
+): Promise<FlyersByPostalCodePayload> {
   const postalCode = sanitizePostalCode(postalCodeRaw);
   const cacheKey = `flyers:${postalCode}`;
 
   if (!forceRefresh) {
-    const cached = getCached<{ postalCode: string; refreshedAt: string; flyers: FlyerSummary[] }>(
-      cacheKey
-    );
+    const cached = getCached<FlyersByPostalCodePayload>(cacheKey);
     if (cached) return cached;
   }
 
+  let costcoFailed = false;
   const [raw, costcoFlyers] = await Promise.all([
     fetchJson<{ refreshed_at?: string; flyers?: RawFlippFlyer[] }>(
       `${FLIPP_BASE}/flyers?locale=fr-ca&postal_code=${encodeURIComponent(postalCode)}`
     ),
-    fetchCostcoQuebecFlyers(postalCode).catch(() => [] as FlyerSummary[]),
+    fetchCostcoQuebecFlyers(postalCode).catch(() => {
+      costcoFailed = true;
+      return [] as FlyerSummary[];
+    }),
   ]);
 
   const flippFlyers: FlyerSummary[] = (raw.flyers ?? [])
@@ -210,12 +294,14 @@ export async function fetchFlyersByPostalCode(
     return a.merchant.localeCompare(b.merchant, "fr-CA");
   });
 
-  const payload = {
+  const payload: FlyersByPostalCodePayload = {
     postalCode,
     refreshedAt: raw.refreshed_at ?? new Date().toISOString(),
     flyers,
+    complete: !costcoFailed,
   };
-  setCached(cacheKey, payload);
+  // Une liste incomplète n'est gardée qu'une minute : le prochain chargement réessaie Costco.
+  setCached(cacheKey, payload, costcoFailed ? 60 * 1000 : CACHE_TTL_MS);
   return payload;
 }
 
@@ -248,6 +334,7 @@ interface RawFlyerDetail {
     top?: number;
     bottom?: number;
     discount?: number | null;
+    display_type?: number | null;
   }>;
 }
 
@@ -308,11 +395,22 @@ export async function fetchFlyerDetail(
     .sort((a, b) => a.page - b.page);
 
   const items: FlyerItem[] = (rawDetail.items ?? [])
-    .filter((it) => Boolean(it.id && it.name))
+    .filter((it) => Boolean(it.id && it.name) && !isFlyerLinkHotspot(it))
     .map((it) => {
       const name = fixRetailerTypos((it.name ?? "").trim());
-      const price = parseNumericPrice(it.price, it.pre_price_text, it.sale_story);
-      const originalPrice = parseNumericPrice(it.original_price);
+      const pricing = resolveItemPricing({
+        name,
+        merchant: flyer.merchant,
+        rawPrice: it.price,
+        prePriceText: it.pre_price_text,
+        postPriceText: it.post_price_text,
+        saleStory: it.sale_story,
+        description: it.description,
+        rawOriginalPrice: it.original_price,
+        percentOff: typeof it.discount === "number" ? it.discount : null,
+      });
+      const price = pricing.price;
+      const originalPrice = pricing.originalPrice;
       const unitInfo = parseNormalizedUnit(
         price,
         name,
@@ -327,12 +425,7 @@ export async function fetchFlyerDetail(
       const cx = (left + right) / 2;
 
       const matchedPage = pages.find((p) => cx >= p.left && cx <= p.right);
-      const discountPercent =
-        it.discount && it.discount > 0
-          ? Math.round(it.discount)
-          : price && originalPrice && originalPrice > price
-            ? Math.round(((originalPrice - price) / originalPrice) * 100)
-            : null;
+      const discountPercent = pricing.discountPercent;
 
       return {
         id: it.id,
@@ -346,7 +439,10 @@ export async function fetchFlyerDetail(
         saleStory: fixRetailerTypos(it.sale_story ?? null),
         price,
         originalPrice,
-        priceDisplay: formatPriceDisplay(price, it.pre_price_text, it.post_price_text, it.sale_story),
+        priceDisplay: pricing.priceDisplay,
+        memberPricing: pricing.memberPricing,
+        multiBuy: pricing.multiBuy,
+        priceUnit: pricing.priceUnit,
         prePriceText: it.pre_price_text ?? null,
         postPriceText: it.post_price_text ?? null,
         cutoutImageUrl: normalizeHttpsUrl(it.cutout_image_url),
@@ -390,6 +486,44 @@ export async function fetchFlyerDetail(
   return payload;
 }
 
+export interface DetailedFlyerPayload {
+  flyer: FlyerSummary;
+  pages: FlyerPage[];
+  items: FlyerItem[];
+  /** Audit déc. 2026 (§3.1) : faux si le détail de certaines offres n'a pas pu être lu. */
+  complete: boolean;
+  incompleteCount: number;
+}
+
+/**
+ * Audit déc. 2026 (§4.2-4.4) : le circulaire Flipp ne donne que le montant de chaque offre. Les
+ * conditions (« prix membre », « 3 POUR », prix régulier au kilo) ne sont que dans le détail de
+ * chaque article : on les lit TOUS (24 à la fois), une seule fois par instance et par 15 min.
+ */
+export function fetchFlyerDetailWithDetails(
+  flyerId: number,
+  postalCodeRaw?: string | null
+): Promise<DetailedFlyerPayload> {
+  const postalCode = sanitizePostalCode(postalCodeRaw);
+  const cacheKey = `flyer_detail_full:v1:${postalCode}:${flyerId}`;
+  const cached = getCached<DetailedFlyerPayload>(cacheKey);
+  if (cached) return Promise.resolve(cached);
+
+  return singleFlight(cacheKey, async () => {
+    const base = await fetchFlyerDetail(flyerId, postalCode);
+    const enrichment = await enrichItemsWithDetails(base.items, postalCode);
+    const payload: DetailedFlyerPayload = {
+      flyer: base.flyer,
+      pages: base.pages,
+      items: enrichment.items,
+      complete: enrichment.failedCount === 0,
+      incompleteCount: enrichment.failedCount,
+    };
+    setCached(cacheKey, payload, payload.complete ? CACHE_TTL_MS : 60 * 1000);
+    return payload;
+  });
+}
+
 interface RawSearchItem {
   id: number;
   flyer_item_id?: number;
@@ -413,43 +547,66 @@ interface RawSearchItem {
   bottom?: number;
 }
 
+export interface SearchFlyerItemsResult {
+  items: FlyerItem[];
+  /** Audit déc. 2026 (§3.1) : faux quand Costco n'a pas répondu (résultat partiel, à signaler). */
+  complete: boolean;
+}
+
 export async function searchFlyerItems(
   query: string,
   postalCodeRaw?: string | null
 ): Promise<FlyerItem[]> {
+  return (await searchFlyerItemsWithStatus(query, postalCodeRaw)).items;
+}
+
+export async function searchFlyerItemsWithStatus(
+  query: string,
+  postalCodeRaw?: string | null
+): Promise<SearchFlyerItemsResult> {
   const q = query.trim();
-  if (!q) return [];
+  if (!q) return { items: [], complete: true };
 
   const postalCode = sanitizePostalCode(postalCodeRaw);
-  const cacheKey = `search:${postalCode}:${q.toLowerCase()}`;
-  const cached = getCached<FlyerItem[]>(cacheKey);
+  const cacheKey = `search:v2:${postalCode}:${q.toLowerCase()}`;
+  const cached = getCached<SearchFlyerItemsResult>(cacheKey);
   if (cached) return cached;
 
+  let costcoFailed = false;
   const [raw, costcoMatches] = await Promise.all([
     fetchJson<{ items?: RawSearchItem[] }>(
       `${FLIPP_BASE}/items/search?locale=fr-ca&postal_code=${encodeURIComponent(
         postalCode
       )}&q=${encodeURIComponent(q)}`
     ),
-    searchCostcoQuebecItems(q, postalCode).catch(() => [] as FlyerItem[]),
+    searchCostcoQuebecItems(q, postalCode).catch(() => {
+      costcoFailed = true;
+      return [] as FlyerItem[];
+    }),
   ]);
 
   const flippItems: FlyerItem[] = (raw.items ?? [])
     .filter((it) => Boolean(it.name && it.merchant_name))
     .map((it) => {
       const name = fixRetailerTypos((it.name ?? "").trim());
-      const price = parseNumericPrice(it.current_price, it.pre_price_text, it.sale_story);
-      const originalPrice = parseNumericPrice(it.original_price);
+      const pricing = resolveItemPricing({
+        name,
+        merchant: it.merchant_name,
+        rawPrice: it.current_price,
+        prePriceText: it.pre_price_text,
+        postPriceText: it.post_price_text,
+        saleStory: it.sale_story,
+        rawOriginalPrice: it.original_price,
+      });
+      const price = pricing.price;
+      const originalPrice = pricing.originalPrice;
       const unitInfo = parseNormalizedUnit(
         price,
         name,
         it.post_price_text,
         it.sale_story
       );
-      const discountPercent =
-        price && originalPrice && originalPrice > price
-          ? Math.round(((originalPrice - price) / originalPrice) * 100)
-          : null;
+      const discountPercent = pricing.discountPercent;
 
       const merchant = (it.merchant_name ?? "").trim();
       return {
@@ -464,7 +621,10 @@ export async function searchFlyerItems(
         saleStory: fixRetailerTypos(it.sale_story ?? null),
         price,
         originalPrice,
-        priceDisplay: formatPriceDisplay(price, it.pre_price_text, it.post_price_text, it.sale_story),
+        priceDisplay: pricing.priceDisplay,
+        memberPricing: pricing.memberPricing,
+        multiBuy: pricing.multiBuy,
+        priceUnit: pricing.priceUnit,
         prePriceText: it.pre_price_text ?? null,
         postPriceText: it.post_price_text ?? null,
         cutoutImageUrl: normalizeHttpsUrl(it.clean_image_url ?? it.clipping_image_url),
@@ -511,8 +671,9 @@ export async function searchFlyerItems(
       })
     )
   );
-  setCached(cacheKey, items, 10 * 60 * 1000);
-  return items;
+  const result: SearchFlyerItemsResult = { items, complete: !costcoFailed };
+  setCached(cacheKey, result, costcoFailed ? 30 * 1000 : 10 * 60 * 1000);
+  return result;
 }
 
 export interface EnrichedItemDetail {
@@ -522,10 +683,19 @@ export interface EnrichedItemDetail {
   description: string | null;
   disclaimerText: string | null;
   saleStory: string | null;
+  /** Audit déc. 2026 : textes bruts du prix (« prix membre », « 3 POUR », « /lb 2,40$/lb »). */
+  prePriceText: string | null;
+  postPriceText: string | null;
   dollarsOff: number | null;
   percentOff: number | null;
   price: number | null;
   originalPrice: number | null;
+  /** Audit déc. 2026 (§4) : même calcul honnête que les cartes (badge = carte = fiche). */
+  priceDisplay: string;
+  discountPercent: number | null;
+  memberPricing: FlyerMemberPricing | null;
+  multiBuy: FlyerMultiBuy | null;
+  priceUnit: FlyerItem["priceUnit"];
   cutoutImageUrl: string | null;
   validFrom: string | null;
   validTo: string | null;
@@ -556,6 +726,8 @@ interface RawItemDetailWrapper {
     original_price?: string | number | null;
     pre_price_text?: string | null;
     post_price_text?: string | null;
+    /** Endpoint détail : équivalent de `post_price_text` (« /lb », « /lb 2,40$/lb », « CHAQUE »). */
+    price_text?: string | null;
     cutout_image_url?: string | null;
     valid_from?: string | null;
     valid_to?: string | null;
@@ -575,7 +747,7 @@ export async function fetchItemDetail(
     return fetchCostcoItemDetail(itemId, postalCode);
   }
 
-  const cacheKey = `item_detail:v4:${postalCode}:${itemId}`;
+  const cacheKey = `item_detail:v5:${postalCode}:${itemId}`;
   const cached = getCached<EnrichedItemDetail | null>(cacheKey);
   if (cached !== null) return cached;
 
@@ -586,30 +758,40 @@ export async function fetchItemDetail(
   const it = raw.item;
   if (!it || !it.name) return null;
 
-  const price = parseNumericPrice(
-    it.current_price ?? it.price,
-    it.pre_price_text,
-    it.sale_story
-  );
+  const name = fixRetailerTypos(it.name.trim());
+  const postPriceText = it.post_price_text ?? it.price_text ?? null;
   const dollarsOff =
     typeof it.dollars_off === "number" && it.dollars_off > 0
       ? Math.round(it.dollars_off * 100) / 100
       : null;
-  const parsedOriginal = parseNumericPrice(it.original_price);
-  const originalPrice =
-    parsedOriginal ??
-    (price !== null && dollarsOff !== null ? Math.round((price + dollarsOff) * 100) / 100 : null);
+  const percentOff =
+    typeof it.percent_off === "number" && it.percent_off > 0 ? Math.round(it.percent_off) : null;
+
+  const pricing = resolveItemPricing({
+    name,
+    merchant: it.merchant,
+    rawPrice: it.current_price ?? it.price,
+    prePriceText: it.pre_price_text,
+    postPriceText,
+    saleStory: it.sale_story,
+    description: it.description,
+    disclaimerText: it.disclaimer_text,
+    rawOriginalPrice: it.original_price,
+    dollarsOff,
+    percentOff,
+  });
+  const price = pricing.price;
 
   const unitInfo =
     parseNormalizedUnit(
       price,
       it.name,
       it.description,
-      it.post_price_text,
+      postPriceText,
       it.sale_story,
       it.disclaimer_text
     ) ??
-    inferStandardQuebecUnitInfo(price, it.name, it.description, it.post_price_text, it.sale_story);
+    inferStandardQuebecUnitInfo(price, it.name, it.description, postPriceText, it.sale_story);
 
   const merchantName = it.merchant ?? "";
   const { resolveStoreProductUrl } = await import("./search-taxonomy");
@@ -617,18 +799,22 @@ export async function fetchItemDetail(
 
   const enriched: EnrichedItemDetail = {
     id: it.id ?? itemId,
-    name: fixRetailerTypos(it.name.trim()),
+    name,
     brand: fixRetailerTypos(it.brand ?? null),
     description: fixRetailerTypos(it.description ?? null),
     disclaimerText: it.disclaimer_text ?? null,
     saleStory: fixRetailerTypos(it.sale_story ?? null),
+    prePriceText: it.pre_price_text ?? null,
+    postPriceText,
     dollarsOff,
-    percentOff:
-      typeof it.percent_off === "number" && it.percent_off > 0
-        ? Math.round(it.percent_off)
-        : null,
+    percentOff,
     price,
-    originalPrice,
+    originalPrice: pricing.originalPrice,
+    priceDisplay: pricing.priceDisplay,
+    discountPercent: pricing.discountPercent,
+    memberPricing: pricing.memberPricing,
+    multiBuy: pricing.multiBuy,
+    priceUnit: pricing.priceUnit,
     cutoutImageUrl: normalizeHttpsUrl(it.cutout_image_url),
     validFrom: it.valid_from ?? null,
     validTo: it.valid_to ?? null,
@@ -642,14 +828,14 @@ export async function fetchItemDetail(
       it.sale_story,
       it.disclaimer_text,
       it.pre_price_text,
-      it.post_price_text
+      postPriceText
     ),
     shrinkflation: detectShrinkflation(`${it.name} ${it.description ?? ""}`, unitInfo),
     trapWarnings: detectFlyerTraps({
-      name: fixRetailerTypos(it.name.trim()),
+      name,
       price,
       prePriceText: it.pre_price_text,
-      postPriceText: it.post_price_text,
+      postPriceText,
       saleStory: it.sale_story,
       description: it.description,
       disclaimerText: it.disclaimer_text,
@@ -667,122 +853,152 @@ export async function fetchItemDetail(
 }
 
 /**
- * Enriches up to `maxItems` Flipp search/promo items in parallel via `/flipp/items/{id}` (cached 30 min)
- * so exact package weights (`454 g`, `1,36 L`, `325 ml`, `700 g`), `$/100g` & `$/100ml`, brand, and
- * original prices are harvested even when Flipp's search endpoint omits `description`.
+ * Fusionne une offre (circulaire ou recherche) avec son détail Flipp. Le détail contient les vraies
+ * conditions du prix (membre, « 3 pour 5 $ », prix régulier au kilo vs à la livre) : quand il donne
+ * un prix, c'est SON calcul qui fait foi, pour que la carte, le badge et la fiche disent la même chose.
+ */
+export function mergeItemWithDetail(it: FlyerItem, detail: EnrichedItemDetail): FlyerItem {
+  const useDetailPricing = detail.price !== null;
+  const price = useDetailPricing ? detail.price : it.price;
+  const mergedDescription = detail.description ?? it.description;
+  const mergedBrand = detail.brand ?? it.brand;
+  const prePriceText = it.prePriceText ?? detail.prePriceText;
+  const postPriceText = it.postPriceText ?? detail.postPriceText;
+  const saleStory = it.saleStory ?? detail.saleStory;
+
+  // L'endpoint détail met le « /lb » dans `price_text` : on recalcule l'unité avec TOUS les textes.
+  const mergedUnit =
+    parseNormalizedUnit(
+      price,
+      it.name,
+      mergedDescription,
+      postPriceText,
+      saleStory,
+      detail.disclaimerText
+    ) ??
+    detail.unitInfo ??
+    it.unitInfo ??
+    inferStandardQuebecUnitInfo(price, it.name, mergedDescription, postPriceText, saleStory);
+
+  return {
+    ...it,
+    brand: mergedBrand,
+    description: mergedDescription,
+    saleStory,
+    prePriceText,
+    postPriceText,
+    disclaimerText: detail.disclaimerText ?? it.disclaimerText ?? null,
+    price,
+    originalPrice: useDetailPricing ? detail.originalPrice : it.originalPrice,
+    discountPercent: useDetailPricing ? detail.discountPercent : it.discountPercent,
+    priceDisplay: useDetailPricing ? detail.priceDisplay : it.priceDisplay,
+    memberPricing: useDetailPricing ? detail.memberPricing : (it.memberPricing ?? null),
+    multiBuy: useDetailPricing ? detail.multiBuy : (it.multiBuy ?? null),
+    priceUnit: useDetailPricing ? detail.priceUnit : (it.priceUnit ?? null),
+    unitInfo: mergedUnit,
+    dietaryTags: Array.from(new Set([...(it.dietaryTags ?? []), ...(detail.dietaryTags ?? [])])),
+    loyaltyInfo: it.loyaltyInfo ?? detail.loyaltyInfo,
+    shrinkflation:
+      detail.shrinkflation ??
+      it.shrinkflation ??
+      detectShrinkflation(`${it.name} ${mergedDescription ?? ""}`, mergedUnit),
+    trapWarnings: detail.trapWarnings?.length ? detail.trapWarnings : it.trapWarnings,
+    detailChecked: true,
+  };
+}
+
+export interface EnrichmentResult {
+  items: FlyerItem[];
+  /** Offres dont le détail Flipp n'a pas pu être lu (même après une 2e tentative). */
+  failedCount: number;
+  /** Offres qui auraient dû être enrichies mais dépassent `maxItems`. */
+  skippedCount: number;
+}
+
+function isEnrichableItem(it: FlyerItem): boolean {
+  return Boolean(it.id && it.id > 0 && !isCostcoItemId(it.id) && !it.isRebateOnly && !it.detailChecked);
+}
+
+/**
+ * Audit déc. 2026 (§3.1, §4) : lit le détail Flipp de CHAQUE offre (au plus `maxItems`), 24 appels à
+ * la fois, avec une 2e tentative pour les échecs. Le nombre d'échecs est retourné pour que l'appelant
+ * dise honnêtement « résultats incomplets » au lieu de présenter un résultat partiel comme final.
+ */
+export async function enrichItemsWithDetails(
+  items: FlyerItem[],
+  postalCodeRaw?: string | null,
+  options: { maxItems?: number; concurrency?: number; timeoutMs?: number } = {}
+): Promise<EnrichmentResult> {
+  if (!items.length) return { items, failedCount: 0, skippedCount: 0 };
+  const postalCode = sanitizePostalCode(postalCodeRaw);
+  const maxItems = options.maxItems ?? Number.POSITIVE_INFINITY;
+  const concurrency = options.concurrency ?? 24;
+  const timeoutMs = options.timeoutMs ?? 4000;
+
+  const candidateIds: number[] = [];
+  const seen = new Set<number>();
+  let skippedCount = 0;
+  for (const it of items) {
+    if (!isEnrichableItem(it) || seen.has(it.id)) continue;
+    seen.add(it.id);
+    if (candidateIds.length >= maxItems) {
+      skippedCount += 1;
+      continue;
+    }
+    candidateIds.push(it.id);
+  }
+
+  const detailById = new Map<number, EnrichedItemDetail>();
+  const failedIds: number[] = [];
+  const loadDetail = async (id: number, timeout: number) => {
+    try {
+      const detail = await fetchItemDetail(id, postalCode, timeout);
+      if (detail) detailById.set(id, detail);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const firstPass = await mapWithConcurrency(candidateIds, concurrency, (id) => loadDetail(id, timeoutMs));
+  firstPass.forEach((ok, i) => {
+    if (!ok) failedIds.push(candidateIds[i]);
+  });
+  let failedCount = 0;
+  if (failedIds.length > 0) {
+    const secondPass = await mapWithConcurrency(failedIds, Math.min(8, concurrency), (id) =>
+      loadDetail(id, timeoutMs * 2)
+    );
+    failedCount = secondPass.filter((ok) => !ok).length;
+  }
+
+  const enriched = items.map((it) => {
+    const detail = detailById.get(it.id);
+    if (detail) return mergeItemWithDetail(it, detail);
+    if (!it.unitInfo && !it.isRebateOnly && it.price !== null) {
+      const inferred = inferStandardQuebecUnitInfo(
+        it.price,
+        it.name,
+        it.description,
+        it.postPriceText,
+        it.saleStory
+      );
+      if (inferred) return { ...it, unitInfo: inferred };
+    }
+    return it;
+  });
+
+  return { items: enriched, failedCount, skippedCount };
+}
+
+/**
+ * Compatibilité : enrichit au plus `maxItems` offres et retourne la liste (sans le bilan d'échecs).
  */
 export async function enrichFlyerItemsWithDetails(
   items: FlyerItem[],
   postalCodeRaw?: string | null,
   maxItems = 14
 ): Promise<FlyerItem[]> {
-  if (!items.length) return items;
-  const postalCode = sanitizePostalCode(postalCodeRaw);
-
-  const candidateIds: number[] = [];
-  const seen = new Set<number>();
-  for (const it of items) {
-    if (candidateIds.length >= maxItems) break;
-    if (!it.id || it.id <= 0 || isCostcoItemId(it.id) || seen.has(it.id)) continue;
-    if (it.isRebateOnly) continue;
-    if (!it.unitInfo || !it.description || !it.brand) {
-      seen.add(it.id);
-      candidateIds.push(it.id);
-    }
-  }
-
-  const detailById = new Map<number, EnrichedItemDetail>();
-  if (candidateIds.length > 0) {
-    const settled = await Promise.allSettled(
-      candidateIds.map((id) => fetchItemDetail(id, postalCode, 3000))
-    );
-    for (let i = 0; i < settled.length; i++) {
-      const res = settled[i];
-      if (res.status === "fulfilled" && res.value) {
-        detailById.set(candidateIds[i], res.value);
-      }
-    }
-  }
-
-  return items.map((it) => {
-    const detail = detailById.get(it.id);
-    if (!detail) {
-      if (!it.unitInfo && !it.isRebateOnly && it.price !== null) {
-        const inferred = inferStandardQuebecUnitInfo(
-          it.price,
-          it.name,
-          it.description,
-          it.postPriceText,
-          it.saleStory
-        );
-        if (inferred) {
-          return { ...it, unitInfo: inferred };
-        }
-      }
-      return it;
-    }
-
-    const effectivePrice = it.price ?? detail.price;
-    const mergedDescription = detail.description ?? it.description;
-    const mergedBrand = detail.brand ?? it.brand;
-    const mergedOriginal = detail.originalPrice ?? it.originalPrice;
-    // V3.6.1 (retest) : l'endpoint détail Flipp omet `post_price_text` (« /lb ») → on recalcule
-    // d'abord avec la description enrichie ET le « /lb » de la liste, avant le résultat du détail.
-    const mergedUnit =
-      (it.postPriceText
-        ? parseNormalizedUnit(
-            effectivePrice,
-            it.name,
-            mergedDescription,
-            it.postPriceText,
-            detail.saleStory ?? it.saleStory,
-            detail.disclaimerText
-          )
-        : null) ??
-      detail.unitInfo ??
-      it.unitInfo ??
-      parseNormalizedUnit(
-        effectivePrice,
-        it.name,
-        mergedDescription,
-        it.postPriceText,
-        detail.saleStory ?? it.saleStory,
-        detail.disclaimerText
-      ) ??
-      inferStandardQuebecUnitInfo(
-        effectivePrice,
-        it.name,
-        mergedDescription,
-        it.postPriceText,
-        detail.saleStory ?? it.saleStory
-      );
-
-    const mergedDiscount =
-      it.discountPercent ??
-      detail.percentOff ??
-      (effectivePrice && mergedOriginal && mergedOriginal > effectivePrice
-        ? Math.round(((mergedOriginal - effectivePrice) / mergedOriginal) * 100)
-        : null);
-
-    return {
-      ...it,
-      brand: mergedBrand,
-      description: mergedDescription,
-      saleStory: it.saleStory ?? detail.saleStory,
-      originalPrice: mergedOriginal,
-      unitInfo: mergedUnit,
-      discountPercent: mergedDiscount,
-      dietaryTags: Array.from(
-        new Set([...(it.dietaryTags ?? []), ...(detail.dietaryTags ?? [])])
-      ),
-      loyaltyInfo: it.loyaltyInfo ?? detail.loyaltyInfo,
-      shrinkflation:
-        detail.shrinkflation ??
-        it.shrinkflation ??
-        detectShrinkflation(`${it.name} ${mergedDescription ?? ""}`, mergedUnit),
-      trapWarnings: detail.trapWarnings?.length ? detail.trapWarnings : it.trapWarnings,
-    };
-  });
+  const result = await enrichItemsWithDetails(items, postalCodeRaw, { maxItems, timeoutMs: 3000 });
+  return result.items;
 }
-
-

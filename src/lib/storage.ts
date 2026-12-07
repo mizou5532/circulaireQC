@@ -2,6 +2,8 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import * as sqlite from "./db";
 import { reconcileProfileWrite } from "./profile-sync";
 import type { FlyerItem, UserProfileState } from "./types";
+import { mapWithConcurrency } from "./async-tools";
+import { getIsoWeekKey } from "./week-key";
 
 let supabaseClient: SupabaseClient | null = null;
 
@@ -106,16 +108,6 @@ export async function checkStorageHealth(): Promise<{
     tablesReady: true,
     diagnostic: "Supabase PostgreSQL connecté et prêt en lecture/écriture.",
   };
-}
-
-function getIsoWeekKey(dateStr?: string | null): string {
-  const d = dateStr ? new Date(dateStr) : new Date();
-  const safe = Number.isNaN(d.getTime()) ? new Date() : d;
-  const year = safe.getUTCFullYear();
-  const startOfYear = new Date(Date.UTC(year, 0, 1));
-  const days = Math.floor((safe.getTime() - startOfYear.getTime()) / 86400000);
-  const week = Math.ceil((days + startOfYear.getUTCDay() + 1) / 7);
-  return `${year}-W${String(week).padStart(2, "0")}`;
 }
 
 export async function recordPriceSnapshotsStore(
@@ -480,6 +472,61 @@ export async function getWeeklyRecordCandidatesStore(params: {
   }
 
   return { activeRows, historyByKey };
+}
+
+/**
+ * Audit déc. 2026 (§3.1) : historique des prix des produits des circulaires EN DIRECT (Aubaines).
+ * Lots de 60 produits (sous la limite de 1 000 lignes par requête Supabase), 4 lots à la fois.
+ * En cas d'erreur Supabase, repli sur SQLite (comme le reste du stockage).
+ */
+export async function getPriceHistoryForKeysStore(
+  keys: string[]
+): Promise<{ historyByKey: Map<string, sqlite.RecordHistoryPoint[]>; complete: boolean }> {
+  const sb = getSupabase();
+  if (!sb) {
+    try {
+      return { historyByKey: sqlite.getPriceHistoryForKeys(keys), complete: true };
+    } catch {
+      return { historyByKey: new Map(), complete: false };
+    }
+  }
+
+  const unique = Array.from(new Set(keys.filter(Boolean))).sort();
+  const historyByKey = new Map<string, sqlite.RecordHistoryPoint[]>();
+  if (unique.length === 0) return { historyByKey, complete: true };
+
+  const batches: string[][] = [];
+  for (let i = 0; i < unique.length; i += 60) batches.push(unique.slice(i, i + 60));
+
+  let failed = false;
+  const results = await mapWithConcurrency(batches, 4, async (batch) => {
+    const { data, error } = await sb
+      .from("price_snapshots")
+      .select("normalized_key, product_name, merchant_name, price, observed_week")
+      .in("normalized_key", batch)
+      .gt("price", 0)
+      .order("normalized_key", { ascending: true })
+      .order("observed_week", { ascending: true })
+      .order("price", { ascending: true })
+      .order("merchant_name", { ascending: true })
+      .limit(1000);
+    if (error) {
+      failed = true;
+      return [] as sqlite.RecordHistoryPoint[];
+    }
+    return (data ?? []) as sqlite.RecordHistoryPoint[];
+  });
+  // Un historique à moitié lu changerait les « records » d'un chargement à l'autre : on le signale.
+  if (failed) return { historyByKey: new Map(), complete: false };
+
+  for (const rows of results) {
+    for (const h of rows) {
+      const arr = historyByKey.get(h.normalized_key) ?? [];
+      arr.push(h);
+      historyByKey.set(h.normalized_key, arr);
+    }
+  }
+  return { historyByKey, complete: true };
 }
 
 export async function getUserProfileStore(syncCode: string): Promise<UserProfileState | null> {

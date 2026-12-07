@@ -339,7 +339,7 @@ function SplitFlyerPane({
                   <div className="flex items-center justify-between gap-1 text-xs">
                     <span>{getFoodEmoji(it.name, it.aisle)}</span>
                     <span className="font-mono font-black text-[#D94E28]">
-                      {it.price !== null ? formatCAD(it.price) : it.priceDisplay}
+                      {it.priceDisplay || (it.price !== null ? formatCAD(it.price) : "Voir circulaire")}
                     </span>
                   </div>
                   <div className="mt-1 text-xs font-bold text-[#181C1A] line-clamp-2">

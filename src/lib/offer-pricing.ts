@@ -1,0 +1,461 @@
+import { formatCAD, normalizeSearchText, parseNormalizedUnit } from "./pricing";
+
+/**
+ * Audit du 7 déc. 2026 (§4.1 → §4.5) — Calcul UNIQUE et honnête du prix d'une offre.
+ *
+ * Flipp fournit les vraies conditions de prix dans le détail d'un article, mais l'ancien code ne
+ * les lisait pas (ou pas partout) :
+ *  - `pre_price_text = "prix membre"` / `"Prix Membre Scène+"` + `disclaimer_text = "prix spécial 4.99"`
+ *    / `"Sans carte Scène+ 2.49"` → prix MEMBRE + prix sans carte (§4.2) ;
+ *  - `pre_price_text = "3 POUR"` / `"2/"` → offre groupée « 3 pour 5 $ » (§4.4) ;
+ *  - `price_text = "/lb 2,40$/lb"` + `"Prix rég. : 14,99$/kg"` → prix à la livre et prix régulier au
+ *    kilo : le rabais doit être calculé dans la MÊME unité (§4.3, Mayrand -83 % → -62 %) ;
+ *  - un montant ≤ 0 n'est jamais un prix (§4.1).
+ *
+ * Ce module ne dépend que de `pricing.ts` (aucun cycle d'import).
+ */
+
+const KG_PER_LB = 0.45359237;
+const LB_PER_KG = 1 / KG_PER_LB; // 2,20462
+
+export interface OfferPricingInput {
+  name: string;
+  merchant?: string | null;
+  /** Montant affiché par Flipp (`price` du circulaire ou `current_price` de la recherche / du détail). */
+  rawPrice: string | number | null | undefined;
+  prePriceText?: string | null;
+  /** `post_price_text` (recherche) ou `price_text` (détail) : « /lb », « /lb 4,34$/kg », « CHAQUE ». */
+  postPriceText?: string | null;
+  saleStory?: string | null;
+  description?: string | null;
+  disclaimerText?: string | null;
+  rawOriginalPrice?: string | number | null;
+  dollarsOff?: number | null;
+  /** `percent_off` du détail ou `discount` du circulaire (calculé par Flipp, parfois faux : $/kg vs $/lb). */
+  percentOff?: number | null;
+}
+
+export interface MemberPricing {
+  /** « membre », « Scène+ », « PC Optimum » ou « Moi » (tel que nommé dans le circulaire). */
+  programLabel: string;
+  /** Prix payé SANS carte, dans la même unité que le prix membre (null si le circulaire ne le dit pas). */
+  nonMemberPrice: number | null;
+}
+
+export interface MultiBuyPricing {
+  quantity: number;
+  total: number;
+  /** Prix à l'unité quand on en achète moins (« ou 2,49 $ ch. »), si indiqué. */
+  singlePrice: number | null;
+}
+
+export type OfferPriceUnit = "lb" | "kg" | "100g";
+
+export interface OfferPricing {
+  /** Prix effectif d'UN article (offre groupée divisée), toujours > 0, sinon null. */
+  price: number | null;
+  priceUnit: OfferPriceUnit | null;
+  /** Prix régulier ramené dans la même unité et pour un seul article. */
+  originalPrice: number | null;
+  discountPercent: number | null;
+  member: MemberPricing | null;
+  multiBuy: MultiBuyPricing | null;
+  priceDisplay: string;
+}
+
+function round2(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+export function parsePositiveAmount(raw: string | number | null | undefined): number | null {
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw === "number") {
+    return Number.isFinite(raw) && raw > 0 ? round2(raw) : null;
+  }
+  const trimmed = raw.trim();
+  if (!trimmed || /^-/.test(trimmed)) return null;
+  const cleaned = trimmed.replace(",", ".").replace(/[^0-9.]/g, "");
+  const parsed = Number.parseFloat(cleaned);
+  return Number.isFinite(parsed) && parsed > 0 ? round2(parsed) : null;
+}
+
+/**
+ * « Rabais de 4,00 $ à la caisse » : un rabais (Costco, coupon) se dit en toutes lettres, à côté du
+ * prix — jamais dans la case du prix (§4.1). Null pour un montant absent, nul ou négatif.
+ */
+export function formatInstantRebateLabel(amount: number | null | undefined): string | null {
+  if (amount === null || amount === undefined || !Number.isFinite(amount) || amount <= 0) return null;
+  return `Rabais de ${amount.toFixed(2).replace(".", ",")}\u00A0$ à la caisse`;
+}
+
+function toNumber(raw: string): number {
+  return Number.parseFloat(raw.replace(",", "."));
+}
+
+/** « 5 $ » pour un montant rond, sinon « 4,99 $ » (offres groupées : « 3 pour 5 $ »). */
+export function formatCompactCAD(value: number): string {
+  if (Math.abs(value - Math.round(value)) < 0.005) return `${Math.round(value)} $`;
+  return formatCAD(value);
+}
+
+function joinText(parts: Array<string | null | undefined>): string {
+  return parts
+    .filter((p): p is string => Boolean(p && p.trim()))
+    .join(" ")
+    .replace(/ /g, " ");
+}
+
+const MULTI_BUY_PRE_RE = /(?:^|\s)(\d{1,2})\s*(?:\/|pour\b|for\b|x\b)/i;
+const MULTI_BUY_STORY_RE = /\b(\d{1,2})\s*(?:\/|pour|for)\s*(\d+(?:[.,]\d{1,2})?)\s*\$/i;
+const SINGLE_PRICE_RE =
+  /(?:\bou\b|\bor\b|\bsinon\b)\s*(\d+(?:[.,]\d{1,2})?)\s*\$?\s*(?:ch\.?|chacun|chaque|ea\.?|l'un|un\.?|unit[ée])/i;
+
+export function detectMultiBuy(input: OfferPricingInput, amount: number | null): MultiBuyPricing | null {
+  let quantity: number | null = null;
+  let total: number | null = amount;
+
+  const pre = (input.prePriceText ?? "").trim();
+  const preMatch = pre.match(MULTI_BUY_PRE_RE);
+  if (preMatch) quantity = Number.parseInt(preMatch[1], 10);
+
+  if (quantity === null) {
+    const storyMatch = joinText([input.saleStory, input.prePriceText]).match(MULTI_BUY_STORY_RE);
+    if (storyMatch) {
+      quantity = Number.parseInt(storyMatch[1], 10);
+      const storyTotal = toNumber(storyMatch[2]);
+      if (total === null || Math.abs(total - storyTotal) < 0.01) total = storyTotal;
+    }
+  }
+
+  if (quantity === null || total === null) return null;
+  if (quantity < 2 || quantity > 24) return null;
+  if (total / quantity < 0.2) return null;
+
+  const singleMatch = joinText([
+    input.postPriceText,
+    input.saleStory,
+    input.description,
+    input.disclaimerText,
+  ]).match(SINGLE_PRICE_RE);
+  const single = singleMatch ? toNumber(singleMatch[1]) : null;
+  const unitPrice = total / quantity;
+  return {
+    quantity,
+    total: round2(total),
+    singlePrice: single !== null && single > unitPrice && single < unitPrice * 3 ? round2(single) : null,
+  };
+}
+
+const MEMBER_SIGNAL_RE =
+  /\bprix\s+membres?\b|\bmembres?\s+(?:seulement|uniquement|scene\+?|moi|optimum|pc)\b|\bprix\s+(?:moi|scene\+?)\b|\bavec\s+(?:la\s+|ta\s+|votre\s+)?carte\b|\bsans\s+carte\b|\bnon[\s-]?membres?\b|\bmember\s+price\b|\bmembers?\s+only\b/;
+
+function memberProgramLabel(normText: string): string {
+  if (/scene\s*\+|scene plus/.test(normText)) return "Scène+";
+  if (/pc\s*optimum|\boptimum\b/.test(normText)) return "PC Optimum";
+  if (/\bcarte moi\b|\bprix moi\b|\bmembres? moi\b/.test(normText)) return "Moi";
+  return "membre";
+}
+
+const NON_MEMBER_PRICE_RES: RegExp[] = [
+  /\bsans\s+(?:la\s+)?carte(?:\s+(?:scene\s*\+?|moi|pc\s*optimum))?\s*:?\s*(\d+(?:[.,]\d{1,2})?)/,
+  /\bnon[\s-]?membres?\s*:?\s*(\d+(?:[.,]\d{1,2})?)/,
+  /\bprix\s+special\s*:?\s*(\d+(?:[.,]\d{1,2})?)/,
+  /\bwithout\s+(?:the\s+)?card\s*:?\s*\$?(\d+(?:[.,]\d{1,2})?)/,
+];
+
+export function detectMemberPricing(
+  input: OfferPricingInput,
+  price: number | null
+): MemberPricing | null {
+  const normText = normalizeSearchText(
+    joinText([input.prePriceText, input.postPriceText, input.saleStory, input.description, input.disclaimerText])
+  );
+  if (!normText || !MEMBER_SIGNAL_RE.test(normText)) return null;
+
+  const programLabel = memberProgramLabel(normText);
+  let nonMemberPrice: number | null = null;
+  const conditionText = normalizeSearchText(
+    joinText([input.disclaimerText, input.postPriceText, input.saleStory, input.description])
+  );
+  for (const re of NON_MEMBER_PRICE_RES) {
+    const m = conditionText.match(re);
+    if (m) {
+      nonMemberPrice = round2(toNumber(m[1]));
+      break;
+    }
+  }
+
+  // IGA : pour un « Prix Membre Scène+ », Flipp range souvent le prix SANS carte dans `original_price`
+  // (1,97 $ membre / 2,49 $ sans carte). On ne l'accepte que si l'écart reste celui d'un prix membre.
+  if (nonMemberPrice === null && price !== null && programLabel === "Scène+") {
+    const orig = parsePositiveAmount(input.rawOriginalPrice);
+    if (orig !== null && orig > price && orig <= price * 1.6) nonMemberPrice = orig;
+  }
+
+  if (nonMemberPrice !== null && price !== null) {
+    if (!(nonMemberPrice > price) || nonMemberPrice > price * 3) nonMemberPrice = null;
+  }
+  return { programLabel, nonMemberPrice };
+}
+
+/** Unité du prix courant (au poids) déduite par le même analyseur que les $/100 g. */
+export function detectPriceUnit(
+  price: number | null,
+  input: OfferPricingInput
+): OfferPriceUnit | null {
+  if (price === null) return null;
+  const info = parseNormalizedUnit(
+    price,
+    input.name,
+    input.description,
+    input.postPriceText,
+    input.saleStory,
+    input.disclaimerText
+  );
+  if (!info) return null;
+  if (info.rawUnit === "lb" && info.quantity === 1) return "lb";
+  if (info.rawUnit === "g" && !info.packCount && info.quantity === 1000 && info.perLb !== null) return "kg";
+  if (info.rawUnit === "g" && !info.packCount && info.quantity === 100 && info.perLb !== null) return "100g";
+  return null;
+}
+
+function convertAmount(value: number, from: OfferPriceUnit, to: OfferPriceUnit): number {
+  if (from === to) return value;
+  const perKg = from === "kg" ? value : from === "lb" ? value * LB_PER_KG : value * 10;
+  if (to === "kg") return perKg;
+  if (to === "lb") return perKg / LB_PER_KG;
+  return perKg / 10;
+}
+
+function unitToken(raw: string | undefined): OfferPriceUnit | null {
+  if (!raw) return null;
+  const t = raw.toLowerCase().replace(/\s+/g, "");
+  if (t === "kg") return "kg";
+  if (t === "lb" || t === "lbs" || t === "livre" || t === "livres") return "lb";
+  if (t === "100g") return "100g";
+  return null;
+}
+
+interface RegularCandidate {
+  value: number;
+  unit: OfferPriceUnit | null;
+}
+
+/** « Prix rég. : 14,99$/kg », « Rég. 11,19$/kg à 11,99$/kg », « reg. 6,49 $ » → borne BASSE (rabais prudent). */
+function regularFromText(text: string): RegularCandidate | null {
+  const re =
+    /\b(?:prix\s+)?r[ée]g(?:ulier)?\.?\s*:?\s*(\d+(?:[.,]\d{1,2})?)\s*\$?\s*(?:\/\s*(kg|lbs?|livres?|100\s*g))?(?:\s*(?:à|a|-|–)\s*(\d+(?:[.,]\d{1,2})?)\s*\$?\s*(?:\/\s*(kg|lbs?|livres?|100\s*g))?)?/i;
+  const m = text.match(re);
+  if (!m) return null;
+  const v1 = toNumber(m[1]);
+  const v2 = m[3] ? toNumber(m[3]) : null;
+  const unit = unitToken(m[2] ?? m[4]);
+  const value = v2 !== null && Number.isFinite(v2) ? Math.min(v1, v2) : v1;
+  return Number.isFinite(value) && value > 0 ? { value, unit } : null;
+}
+
+function amountsWithUnit(text: string): Array<{ value: number; unit: OfferPriceUnit }> {
+  const out: Array<{ value: number; unit: OfferPriceUnit }> = [];
+  for (const m of text.matchAll(/(\d+(?:[.,]\d{1,2})?)\s*\$?\s*\/\s*(kg|lbs?|livres?|100\s*g)\b/gi)) {
+    const unit = unitToken(m[2]);
+    const value = toNumber(m[1]);
+    if (unit && Number.isFinite(value) && value > 0) out.push({ value, unit });
+  }
+  return out;
+}
+
+function storyPercent(text: string): number | null {
+  const m =
+    text.match(/(\d{1,2})\s*%\s*(?:de\s+)?(?:rabais|d['’]?escompte|off|de r[ée]duction)/i) ??
+    text.match(/(?:rabais|[ée]conomisez|save|r[ée]duction)\s*(?:de\s*)?(\d{1,2})\s*%/i);
+  if (!m) return null;
+  const v = Number.parseInt(m[1], 10);
+  return v >= 3 && v <= 90 ? v : null;
+}
+
+const near = (a: number, b: number, tol = 0.03) => Math.abs(a - b) / Math.max(a, b) <= tol;
+
+/**
+ * Prix régulier dans la MÊME unité que le prix courant. Priorité : mention « rég. » du texte,
+ * second montant de même unité dans `price_text` (« /lb 2,40$/lb »), puis `original_price` /
+ * `price + dollars_off` de Flipp — ces deux derniers étant convertis $/kg → $/lb quand le texte ou le
+ * % annoncé par le détaillant prouvent que Flipp les a calculés au kilo.
+ */
+function resolveRegularPrice(
+  input: OfferPricingInput,
+  price: number,
+  priceUnit: OfferPriceUnit | null,
+  member: MemberPricing | null
+): number | null {
+  const allText = joinText([input.postPriceText, input.description, input.saleStory, input.disclaimerText]);
+  const declaredPct = storyPercent(joinText([input.saleStory, input.prePriceText, input.postPriceText]));
+
+  const accept = (v: number | null): number | null =>
+    v !== null && Number.isFinite(v) && v > price * 1.005 && v <= price * 12 ? round2(v) : null;
+
+  // 1. Mention explicite « Prix rég. »
+  const fromText = regularFromText(allText);
+  if (fromText) {
+    const unit = fromText.unit ?? priceUnit;
+    const value =
+      priceUnit && fromText.unit && fromText.unit !== priceUnit
+        ? convertAmount(fromText.value, fromText.unit, priceUnit)
+        : unit && priceUnit && unit !== priceUnit
+          ? convertAmount(fromText.value, unit, priceUnit)
+          : fromText.value;
+    const ok = accept(value);
+    if (ok !== null) return ok;
+  }
+
+  // 2. Second montant de même unité (ou convertible) dans `price_text`, qui n'est pas l'équivalent légal
+  if (priceUnit) {
+    const equivalents = amountsWithUnit(input.postPriceText ?? "");
+    for (const a of equivalents) {
+      const inPriceUnit = convertAmount(a.value, a.unit, priceUnit);
+      if (near(inPriceUnit, price, 0.02)) continue; // « 4,34 $/kg » = 1,97 $/lb : simple équivalence
+      const ok = accept(inPriceUnit);
+      if (ok !== null) return ok;
+    }
+  }
+
+  // 3. Valeurs Flipp (unité inconnue)
+  const flippCandidates: number[] = [];
+  const orig = parsePositiveAmount(input.rawOriginalPrice);
+  if (orig !== null && !(member && member.nonMemberPrice !== null && near(orig, member.nonMemberPrice, 0.005))) {
+    flippCandidates.push(orig);
+  }
+  if (input.dollarsOff && input.dollarsOff > 0) flippCandidates.push(price + input.dollarsOff);
+
+  for (const raw of flippCandidates) {
+    let value = raw;
+    if (priceUnit === "lb" || priceUnit === "100g") {
+      const asLb = raw / LB_PER_KG; // hypothèse : Flipp a calculé au kilo
+      const kgMentions = amountsWithUnit(allText).filter((a) => a.unit === "kg").map((a) => a.value);
+      const lbMentions = amountsWithUnit(allText)
+        .filter((a) => a.unit === "lb")
+        .map((a) => a.value)
+        .filter((v) => !near(v, price, 0.02));
+      const pctRaw = ((raw - price) / raw) * 100;
+      const pctLb = ((asLb - price) / asLb) * 100;
+      const kgEvidence =
+        kgMentions.some((k) => near(k, raw, 0.02)) ||
+        lbMentions.some((l) => near(l, asLb, 0.02)) ||
+        (declaredPct !== null && Math.abs(pctLb - declaredPct) + 3 < Math.abs(pctRaw - declaredPct));
+      if (kgEvidence && priceUnit === "lb") value = asLb;
+      if (kgEvidence && priceUnit === "100g") value = raw / 10;
+    }
+    const ok = accept(value);
+    if (ok !== null) return ok;
+  }
+
+  // 4. Prix membre sans prix régulier connu : le prix sans carte sert de référence (rabais « membre »)
+  if (member?.nonMemberPrice) return accept(member.nonMemberPrice);
+  return null;
+}
+
+function unitSuffix(unit: OfferPriceUnit | null): string {
+  if (unit === "lb") return "/lb";
+  if (unit === "kg") return "/kg";
+  if (unit === "100g") return "/100 g";
+  return "";
+}
+
+export function buildOfferPriceDisplay(
+  pricing: Pick<OfferPricing, "price" | "priceUnit" | "member" | "multiBuy">,
+  fallback?: string | null
+): string {
+  const { price, priceUnit, member, multiBuy } = pricing;
+  if (price === null || price <= 0) {
+    const fb = (fallback ?? "").trim();
+    // Jamais un montant de rabais (« -4,00 $ ») ni un montant nul dans la case du prix.
+    if (fb && !/^[-–]\s*\d|^0+(?:[.,]0+)?\s*\$?$/.test(fb)) return fb;
+    return "Voir circulaire";
+  }
+  const suffix = unitSuffix(priceUnit);
+  if (multiBuy) {
+    const per = priceUnit ? `${formatCAD(price)}${suffix}` : `${formatCAD(price)}/unité`;
+    return `${per} (${multiBuy.quantity} pour ${formatCompactCAD(multiBuy.total)})`;
+  }
+  const base = `${formatCAD(price)}${suffix}`;
+  if (member) {
+    return member.nonMemberPrice !== null
+      ? `${base} (${member.programLabel}) / ${formatCAD(member.nonMemberPrice)}${suffix}`
+      : `${base} (${member.programLabel})`;
+  }
+  return base;
+}
+
+export function resolveOfferPricing(input: OfferPricingInput): OfferPricing {
+  const amount = parsePositiveAmount(input.rawPrice);
+  const multiBuy = detectMultiBuy(input, amount);
+  const price = multiBuy ? round2(multiBuy.total / multiBuy.quantity) : amount;
+
+  const member = price !== null ? detectMemberPricing(input, price) : null;
+  const priceUnit = detectPriceUnit(price, input);
+
+  let originalPrice: number | null = null;
+  let discountPercent: number | null = null;
+  if (price !== null) {
+    originalPrice = resolveRegularPrice(input, price, priceUnit, member);
+    const computed =
+      originalPrice !== null ? Math.round(((originalPrice - price) / originalPrice) * 100) : null;
+    const declared = storyPercent(joinText([input.saleStory, input.prePriceText, input.postPriceText]));
+    if (computed !== null && declared !== null && Math.abs(computed - declared) <= 1.5) {
+      discountPercent = declared; // même % que le texte du détaillant (badge = fiche)
+    } else if (computed !== null) {
+      discountPercent = computed;
+    } else if (declared !== null) {
+      discountPercent = declared;
+    } else if (
+      input.percentOff !== null &&
+      input.percentOff !== undefined &&
+      input.percentOff > 0 &&
+      input.percentOff < 95 &&
+      !multiBuy
+    ) {
+      discountPercent = Math.round(input.percentOff);
+    }
+    if (discountPercent !== null && (discountPercent <= 0 || discountPercent >= 95)) discountPercent = null;
+  }
+
+  return {
+    price,
+    priceUnit,
+    originalPrice,
+    discountPercent,
+    member,
+    multiBuy,
+    priceDisplay: buildOfferPriceDisplay(
+      { price, priceUnit, member, multiBuy },
+      input.saleStory
+    ),
+  };
+}
+
+/**
+ * Condition d'un prix, en clair, pour les endroits qui n'affichent que le montant (liste d'épicerie,
+ * preuve Imbattable) : « Prix membre Scène+ — 2,49 $ sans carte », « 3 pour 5 $ (1,67 $/unité) ».
+ */
+export function describePriceCondition(item: {
+  price: number | null;
+  memberPricing?: MemberPricing | null;
+  multiBuy?: MultiBuyPricing | null;
+}): string | null {
+  const parts: string[] = [];
+  if (item.multiBuy && item.price !== null) {
+    parts.push(
+      `${item.multiBuy.quantity} pour ${formatCompactCAD(item.multiBuy.total)} (${formatCAD(item.price)}/unité)`
+    );
+  }
+  if (item.memberPricing) {
+    const label = item.memberPricing.programLabel;
+    const prefix = label === "membre" ? "Prix membre" : `Prix membre ${label}`;
+    parts.push(
+      item.memberPricing.nonMemberPrice !== null
+        ? `${prefix} — ${formatCAD(item.memberPricing.nonMemberPrice)} sans carte`
+        : prefix
+    );
+  }
+  return parts.length ? parts.join(" · ") : null;
+}
+

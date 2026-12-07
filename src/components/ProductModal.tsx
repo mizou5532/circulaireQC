@@ -27,6 +27,7 @@ import {
   X,
 } from "lucide-react";
 import { getClientCache, setClientCache } from "@/lib/client-cache";
+import { formatInstantRebateLabel } from "@/lib/offer-pricing";
 import { detectFlyerTraps, estimateQuickDealScore10, formatCAD } from "@/lib/pricing";
 import {
   getAisleEmoji,
@@ -580,9 +581,9 @@ export function ProductModal({
                   Rabais instantané par paquet à la caisse (article vendu au poids)
                 </div>
                 <p className="mt-0.5 opacity-90">
-                  Le montant affiché ({item.priceDisplay}) est le <strong>rabais déduit</strong> sur
-                  chaque paquet — ce n&apos;est pas le prix total du produit. Compare les prix au /lb et
-                  au /100g des autres bannières ci-dessous.
+                  {formatInstantRebateLabel(item.instantRebateAmount) ?? "Rabais à la caisse"} sur
+                  chaque paquet. Le prix total n&apos;est pas publié (il dépend du poids) : vois le
+                  circulaire, ou compare les prix au /lb et au /100g des autres bannières ci-dessous.
                 </p>
               </div>
             </div>
@@ -819,7 +820,12 @@ export function ProductModal({
               <div className="flex flex-wrap items-end justify-between gap-3 pt-1">
                 <div>
                   <div className="text-[11px] font-semibold text-[#535C57]">
-                    {isRebateOnly ? `Rabais chez ${item.merchant}` : `Prix chez ${item.merchant}`}
+                    {`Prix chez ${item.merchant}`}
+                    {isRebateOnly && formatInstantRebateLabel(item.instantRebateAmount) && (
+                      <span className="ml-1.5 font-extrabold text-[#8F5D0B]">
+                        · {formatInstantRebateLabel(item.instantRebateAmount)}
+                      </span>
+                    )}
                   </div>
                   <div className="flex items-baseline gap-2.5">
                     <span

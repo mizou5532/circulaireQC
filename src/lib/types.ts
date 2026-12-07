@@ -124,6 +124,32 @@ export interface FlyerItem {
    * La grille n'affiche qu'une carte (prix le plus bas) avec la mention « aussi X $ ».
    */
   priceVariants?: FlyerPriceVariant[];
+  /** Audit déc. 2026 (§4.2) : prix réservé aux membres (Scène+, Moi, PC Optimum…) + prix sans carte. */
+  memberPricing?: FlyerMemberPricing | null;
+  /** Audit déc. 2026 (§4.4) : offre groupée « 3 pour 5 $ » ; `price` est alors le prix d'UNE unité. */
+  multiBuy?: FlyerMultiBuy | null;
+  /** Audit déc. 2026 (§4.2-4.3) : unité du prix affiché quand il est au poids (« lb », « kg », « 100g »). */
+  priceUnit?: "lb" | "kg" | "100g" | null;
+  /** Mention légale Flipp (« prix spécial 4.99 », « Sans carte Scène+ 2.49 »…). */
+  disclaimerText?: string | null;
+  /**
+   * Audit déc. 2026 (§4.5) : le prix unitaire calculé n'a pas passé le contrôle « prix unitaire ×
+   * quantité ≈ prix total » ou le format déduit est aberrant → afficher « prix à vérifier ».
+   */
+  unitPriceCheck?: "a_verifier" | null;
+  /** Audit déc. 2026 (§3.1) : vrai quand le détail Flipp (conditions, format) a bien été lu. */
+  detailChecked?: boolean;
+}
+
+export interface FlyerMemberPricing {
+  programLabel: string;
+  nonMemberPrice: number | null;
+}
+
+export interface FlyerMultiBuy {
+  quantity: number;
+  total: number;
+  singlePrice: number | null;
 }
 
 export interface FlyerPriceVariant {

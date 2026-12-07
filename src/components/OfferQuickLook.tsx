@@ -20,6 +20,7 @@ import {
   ZoomIn,
 } from "lucide-react";
 import { getClientCache, setClientCache } from "@/lib/client-cache";
+import { formatInstantRebateLabel } from "@/lib/offer-pricing";
 import { estimateQuickDealScore10, formatCAD } from "@/lib/pricing";
 import { resolveOfferTiming } from "@/lib/offer-timing";
 import {
@@ -527,7 +528,8 @@ export function OfferQuickLook({
               </div>
               {offer.isRebateOnly && (
                 <p className="rounded-xl border border-[#ECD5A6] bg-[#FFF8EB] px-3 py-2 text-xs text-[#5E3B04]">
-                  🏷️ Rabais déduit à la caisse sur chaque paquet (article vendu au poids) — ce n&apos;est pas le prix total.
+                  🏷️ {formatInstantRebateLabel(offer.instantRebateAmount) ?? "Rabais à la caisse"} sur chaque
+                  paquet (article vendu au poids) — le prix total n&apos;est pas publié : vois le circulaire.
                 </p>
               )}
 

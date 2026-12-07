@@ -1,4 +1,5 @@
 import { isWithinPriceFence } from "./analytics";
+import { isTrapFreeDeal, withStructuredTraps } from "./deal-filters";
 import { isNonFoodMerchant, isNonFoodProductText } from "./food-guard";
 import {
   classifyAisle,
@@ -18,6 +19,7 @@ import { resolveHighResBannerLogo } from "./search-taxonomy";
 import { getProductSeasonality } from "./seasonality-qc";
 import type { RecordHistoryPoint, SnapshotDealRow } from "./db";
 import type { FlyerItem } from "./types";
+import { getIsoWeekKey } from "./week-key";
 
 export type PromoCategoryKey =
   | "surprises"
@@ -92,6 +94,13 @@ export interface WeeklyPromosResponse {
   bannerLeaderboard: BannerPromoRank[];
   /** V4.2 : Catalogue complet équilibré (jusqu'à 480 aubaines vérifiées, 35–65 par épicerie) */
   allGreatDeals?: PromoDealItem[];
+  /**
+   * Audit déc. 2026 (§3.1) : faux quand un circulaire, le détail de certaines offres ou l'historique
+   * n'a pas pu être lu. L'écran le dit au lieu de présenter un résultat partiel comme final.
+   */
+  complete?: boolean;
+  /** Bannières dont le circulaire n'a pas répondu (résultat incomplet). */
+  incompleteMerchants?: string[];
 }
 
 const CORE_QUEBEC_SUPERMARKETS = new Set([
@@ -201,6 +210,12 @@ interface UnifiedCandidateRow extends SnapshotDealRow {
   page_number?: number;
   post_price_text?: string | null;
   description?: string | null;
+  /**
+   * Audit déc. 2026 (§4, §7.2) : l'offre du circulaire d'origine. Ses conditions de prix (membre,
+   * « 3 pour 5 $ », unité, rabais recalculé) sont conservées telles quelles : la carte des Aubaines
+   * dit la même chose que le circulaire et la fiche.
+   */
+  source?: FlyerItem;
 }
 
 function liveItemToCandidateRow(it: FlyerItem): UnifiedCandidateRow {
@@ -226,6 +241,7 @@ function liveItemToCandidateRow(it: FlyerItem): UnifiedCandidateRow {
     page_number: it.pageNumber,
     post_price_text: it.postPriceText ?? null,
     description: it.description ?? null,
+    source: it,
   };
 }
 
@@ -317,7 +333,9 @@ export function buildWeeklyPromosReport(params: {
         row.sale_story
       );
 
+    const src = row.source;
     const unitInfo =
+      src?.unitInfo ??
       parsedUnit ??
       (row.unit_badge
         ? {
@@ -332,7 +350,7 @@ export function buildWeeklyPromosReport(params: {
           }
         : null);
 
-    const priceDisplay = formatCAD(row.price);
+    const priceDisplay = src?.priceDisplay || formatCAD(row.price);
     const classified = classifyAisle(row.product_name, row.description);
     const aisle = (
       row.aisle && row.aisle !== "Autres" ? row.aisle : classified
@@ -347,48 +365,56 @@ export function buildWeeklyPromosReport(params: {
       continue;
     }
 
-    const dietaryTags = detectDietaryTags(
-      row.product_name,
-      row.merchant_name,
-      row.brand,
-      row.sale_story
+    const dietaryTags = Array.from(
+      new Set([
+        ...(src?.dietaryTags ?? []),
+        ...detectDietaryTags(row.product_name, row.merchant_name, row.brand, row.sale_story),
+      ])
     );
-    const loyaltyInfo = detectLoyaltyReward(
-      row.price,
-      row.merchant_name,
-      row.product_name,
-      row.sale_story
-    );
+    const loyaltyInfo =
+      src?.loyaltyInfo ??
+      detectLoyaltyReward(row.price, row.merchant_name, row.product_name, row.sale_story);
     const shrinkflation = detectShrinkflation(row.product_name, unitInfo);
-    const trapWarnings = detectFlyerTraps({
-      name: row.product_name,
-      saleStory: row.sale_story,
-      description: row.description,
-      price: row.price,
-      validFrom: row.valid_from,
-      validTo: row.valid_to,
-      postPriceText: row.post_price_text ?? null,
-    });
+    const trapWarnings = withStructuredTraps(
+      detectFlyerTraps({
+        name: row.product_name,
+        saleStory: row.sale_story,
+        description: row.description,
+        price: row.price,
+        validFrom: row.valid_from,
+        validTo: row.valid_to,
+        postPriceText: row.post_price_text ?? null,
+        prePriceText: src?.prePriceText ?? null,
+        disclaimerText: src?.disclaimerText ?? null,
+      }),
+      src
+    );
 
-    if (
-      noTrapsOnly &&
-      trapWarnings.some((w) => w.type === "multi_buy_required" || w.type === "member_only")
-    ) {
+    if (noTrapsOnly && !isTrapFreeDeal({ ...(src ?? {}), price: row.price, trapWarnings })) {
       continue;
     }
 
+    // Audit déc. 2026 (§4.3) : pour une offre de circulaire, on garde SON rabais (déjà ramené dans la
+    // même unité que le prix) : le badge des Aubaines = la carte = la fiche.
+    const originalPrice = src ? src.originalPrice : row.original_price;
     const origDiscount =
-      row.original_price && row.original_price > row.price
-        ? Math.round(((row.original_price - row.price) / row.original_price) * 100)
+      originalPrice && originalPrice > row.price
+        ? Math.round(((originalPrice - row.price) / originalPrice) * 100)
         : null;
     const storyDiscount = extractSaleStoryPercent(row.sale_story);
-    const discountPercent =
-      origDiscount !== null && storyDiscount !== null
+    const discountPercent = src
+      ? src.discountPercent
+      : origDiscount !== null && storyDiscount !== null
         ? Math.max(origDiscount, storyDiscount)
         : origDiscount ?? storyDiscount;
 
-    // Historical analysis with ONS anti-outlier fence
-    const rawHistory = historyByKey.get(row.normalized_key) ?? [];
+    // Historical analysis with ONS anti-outlier fence.
+    // Audit déc. 2026 (§3.1) : seules les semaines ANTÉRIEURES à l'offre comptent. Les prix vus cette
+    // semaine (y compris par la navigation des autres visiteurs) ne changent donc plus le résultat.
+    const offerWeek = getIsoWeekKey(row.valid_from);
+    const rawHistory = (historyByKey.get(row.normalized_key) ?? []).filter(
+      (h) => h.observed_week < offerWeek
+    );
     const cleanPrices = rawHistory
       .map((h) => h.price)
       .filter((p) => p > 0 && isWithinPriceFence(p, row.price))
@@ -417,10 +443,16 @@ export function buildWeeklyPromosReport(params: {
       description: row.description ?? null,
       saleStory: row.sale_story,
       price: row.price,
-      originalPrice: row.original_price,
+      originalPrice,
       priceDisplay,
-      prePriceText: null,
+      prePriceText: src?.prePriceText ?? null,
       postPriceText: row.post_price_text ?? null,
+      memberPricing: src?.memberPricing ?? null,
+      multiBuy: src?.multiBuy ?? null,
+      priceUnit: src?.priceUnit ?? null,
+      disclaimerText: src?.disclaimerText ?? null,
+      unitPriceCheck: src?.unitPriceCheck ?? null,
+      detailChecked: src?.detailChecked,
       cutoutImageUrl: row.cutout_image_url,
       validFrom: row.valid_from,
       validTo: row.valid_to,
@@ -477,8 +509,8 @@ export function buildWeeklyPromosReport(params: {
     } else if (discountPercent !== null && discountPercent >= 40) {
       surpriseTag = `🔥 Rabais -${discountPercent} %`;
       surpriseReason =
-        row.original_price && row.original_price > row.price
-          ? `Économie de ${formatCAD(row.original_price - row.price)} sur le prix régulier (${formatCAD(row.original_price)})`
+        originalPrice && originalPrice > row.price
+          ? `Économie de ${formatCAD(originalPrice - row.price)} sur le prix régulier (${formatCAD(originalPrice)})`
           : `Chute rare de ${discountPercent} % annoncée au circulaire`;
     } else if (isFrontPage && quickScore10 >= 7.8) {
       surpriseTag = "⭐ Vedette Page 1";
@@ -665,11 +697,22 @@ export function buildWeeklyPromosReport(params: {
       };
     });
 
-  const bannerLeaderboard: BannerPromoRank[] = Array.from(byMerchant.values())
-    .map((group) => {
-      const greatDeals = group.greatItems;
+  // Audit déc. 2026 (§3.2) : le Duel compte les aubaines du MÊME catalogue que le filtre par
+  // enseigne (Duel = filtre, bannière par bannière), sans coupure à 14 bannières.
+  const catalogByMerchant = new Map<string, PromoDealItem[]>();
+  for (const item of balancedGreatDeals) {
+    const key = item.merchant.toLowerCase().trim();
+    const arr = catalogByMerchant.get(key) ?? [];
+    arr.push(item);
+    catalogByMerchant.set(key, arr);
+  }
+
+  const bannerLeaderboard: BannerPromoRank[] = Array.from(byMerchant.entries())
+    .filter(([key]) => catalogByMerchant.has(key))
+    .map(([key, group]) => {
+      const greatDeals = catalogByMerchant.get(key) ?? [];
       // If a supermarket has < 6 items scoring >= 7.5 (e.g. small flyer), still expose its top deals when clicked
-      const top = group.items[0];
+      const top = greatDeals[0] ?? group.items[0];
       const scorePool = (greatDeals.length > 0 ? greatDeals : group.items.slice(0, 5)).map(
         (i) => i.quickScore10
       );
@@ -692,7 +735,6 @@ export function buildWeeklyPromosReport(params: {
         topDealPriceDisplay: top.priceDisplay,
       };
     })
-    .filter((b) => b.totalAnalyzed >= 2)
     .sort((a, b) => {
       const aCore = CORE_QUEBEC_SUPERMARKETS.has(a.merchant.toLowerCase()) ? 1 : 0;
       const bCore = CORE_QUEBEC_SUPERMARKETS.has(b.merchant.toLowerCase()) ? 1 : 0;
@@ -701,12 +743,12 @@ export function buildWeeklyPromosReport(params: {
       if (b.avgScore10 !== a.avgScore10) return b.avgScore10 - a.avgScore10;
       if (b.totalAnalyzed !== a.totalAnalyzed) return b.totalAnalyzed - a.totalAnalyzed;
       return a.merchant.localeCompare(b.merchant, "fr-CA");
-    })
-    .slice(0, 14);
+    });
 
-  const greatDealsCount = qualifiedPool.length;
+  // Audit déc. 2026 (§3.2) : « X aubaines » = le catalogue affiché (et non un autre ensemble).
+  const greatDealsCount = balancedGreatDeals.length;
   const historicalLowsCount = ranked.filter((i) => i.isHistoricalLow).length;
-  const frontPageDealsCount = qualifiedPool.filter((i) => i.isFrontPage).length;
+  const frontPageDealsCount = balancedGreatDeals.filter((i) => i.isFrontPage).length;
   const allDiscounts = ranked
     .map((i) => i.discountPercent)
     .filter((d): d is number => d !== null);
@@ -747,7 +789,7 @@ export function buildWeeklyPromosReport(params: {
       greatDealsCount,
       historicalLowsCount,
       maxDiscountPercent,
-      bannersCount: byMerchant.size,
+      bannersCount: catalogByMerchant.size,
       frontPageDealsCount,
     },
     biggestSurprises,

@@ -730,7 +730,7 @@ export function BarcodeScannerModal({
           </div>
           <div className="text-right shrink-0">
             <div className="font-mono text-sm font-extrabold text-[#D94E28]">
-              {offer.price !== null ? formatCAD(offer.price) : offer.priceDisplay}
+              {offer.priceDisplay || (offer.price !== null ? formatCAD(offer.price) : "Voir circulaire")}
             </div>
             {offer.originalPrice !== null &&
               offer.price !== null &&

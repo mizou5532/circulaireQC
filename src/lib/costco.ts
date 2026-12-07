@@ -6,6 +6,8 @@ import {
   normalizeProductKey,
   parseNormalizedUnit,
 } from "./pricing";
+import { singleFlight } from "./async-tools";
+import { formatInstantRebateLabel } from "./offer-pricing";
 import { resolveStoreProductUrl } from "./search-taxonomy";
 import type { FlyerItem, FlyerPage, FlyerSummary } from "./types";
 
@@ -89,6 +91,9 @@ function hashStringToPositiveInt(str: string): number {
   return Math.abs(h) % 90000000;
 }
 
+/** « Rabais de 4,00 $ à la caisse » — mention du rabais Costco, séparée de la case du prix. */
+export const formatCostcoRebateLabel = formatInstantRebateLabel;
+
 function parseDollarValue(raw: string | undefined): number | null {
   if (!raw) return null;
   const val = Number.parseFloat(raw.replace(",", "."));
@@ -101,7 +106,12 @@ function parseDollarValue(raw: string | undefined): number | null {
  * Carefully distinguishes:
  *  - Fixed price + instant savings: "1753463 CETAPHIL ($6.00 INSTANT SAVINGS ...) $23.99" -> price=23.99, orig=29.99
  *  - Rebate-only variable-weight packages: "55503 POITRINE DE POULET ($5.00 INSTANT SAVINGS ...)"
- *    -> price=null, isRebateOnly=true, priceDisplay="-5,00 $ / paq." (NEVER falsely sets price=5.00!)
+ *    -> price=null, isRebateOnly=true, priceDisplay="Voir circulaire" (NEVER falsely sets price=5.00!)
+ *
+ * Audit déc. 2026 (§4.1) : le montant d'un rabais n'est JAMAIS affiché dans la case du prix
+ * (« -4,00 $ » était lu comme un prix négatif). Le prix de vente n'étant pas publié dans la
+ * légende, on affiche « Voir circulaire » et le rabais reste dit en toutes lettres à côté
+ * (`saleStory`, `formatCostcoRebateLabel`).
  */
 export function parseCostcoCaption(
   rawCaption: string,
@@ -193,7 +203,7 @@ export function parseCostcoCaption(
       price: null,
       originalPrice: null,
       discountPercent: null,
-      priceDisplay: `-${formattedRebate}\u00A0$ / paq.`,
+      priceDisplay: "Voir circulaire",
       saleStory: `Rabais instantané de ${formattedRebate}\u00A0$ par paquet à la caisse (prix au poids en entrepôt)`,
       validTo: itemValidTo,
       isRebateOnly: true,
@@ -314,10 +324,15 @@ function parseCostcoFigures(
   return items;
 }
 
-async function loadCostcoBundle(postalCode: string): Promise<CostcoBundle> {
+function loadCostcoBundle(postalCode: string): Promise<CostcoBundle> {
   if (costcoCache && Date.now() < costcoCache.expiresAt) {
-    return costcoCache;
+    return Promise.resolve(costcoCache);
   }
+  // Une seule lecture du flux CocoQuebec à la fois (plusieurs routes le demandent en même temps).
+  return singleFlight("costco:bundle", () => loadCostcoBundleOnce(postalCode));
+}
+
+async function loadCostcoBundleOnce(postalCode: string): Promise<CostcoBundle> {
 
   try {
     const res = await fetch(
@@ -398,15 +413,10 @@ async function loadCostcoBundle(postalCode: string): Promise<CostcoBundle> {
     return bundle;
   } catch (err) {
     console.warn("[Costco QC feed]", err instanceof Error ? err.message : err);
-    return (
-      costcoCache ?? {
-        expiresAt: Date.now() + 2 * 60 * 1000,
-        flyers: [],
-        itemsByFlyerId: new Map(),
-        itemById: new Map(),
-        allItems: [],
-      }
-    );
+    // Audit déc. 2026 (§3.1) : une copie précédente (même périmée) vaut mieux que rien ; sans copie,
+    // l'échec REMONTE à l'appelant au lieu de se faire passer pour « aucun article Costco ».
+    if (costcoCache) return costcoCache;
+    throw err instanceof Error ? err : new Error("CocoQuebec indisponible");
   }
 }
 
@@ -488,10 +498,17 @@ export async function fetchCostcoItemDetail(itemId: number, postalCode: string) 
       ? "Rabais instantané par paquet à la caisse — le prix final dépend du poids exact du paquet en entrepôt Costco."
       : "Prix relevé dans un entrepôt Costco du Québec — peut varier selon la succursale.",
     saleStory: it.saleStory,
+    prePriceText: null,
+    postPriceText: null,
     dollarsOff,
     percentOff: it.discountPercent,
     price: it.price,
     originalPrice: it.originalPrice,
+    priceDisplay: it.priceDisplay,
+    discountPercent: it.discountPercent,
+    memberPricing: null,
+    multiBuy: null,
+    priceUnit: null,
     cutoutImageUrl: it.cutoutImageUrl,
     validFrom: it.validFrom,
     validTo: it.validTo,

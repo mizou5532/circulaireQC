@@ -9,6 +9,7 @@ import type {
   ShoppingListItem,
   UserProfileState,
 } from "./types";
+import { getIsoWeekKey } from "./week-key";
 
 const DATA_DIR = process.env.VERCEL ? "/tmp" : path.join(process.cwd(), "data");
 const DB_PATH = path.join(DATA_DIR, "circulaireqc.db");
@@ -79,16 +80,6 @@ function getDb(): DatabaseSync {
 
   dbInstance = db;
   return db;
-}
-
-function getIsoWeekKey(dateStr?: string | null): string {
-  const d = dateStr ? new Date(dateStr) : new Date();
-  const safe = Number.isNaN(d.getTime()) ? new Date() : d;
-  const year = safe.getUTCFullYear();
-  const startOfYear = new Date(Date.UTC(year, 0, 1));
-  const days = Math.floor((safe.getTime() - startOfYear.getTime()) / 86400000);
-  const week = Math.ceil((days + startOfYear.getUTCDay() + 1) / 7);
-  return `${year}-W${String(week).padStart(2, "0")}`;
 }
 
 export function recordPriceSnapshots(items: FlyerItem[], postalCode: string): number {
@@ -409,6 +400,38 @@ export function getWeeklyRecordCandidates(params: {
   }
 
   return { activeRows, historyByKey };
+}
+
+/**
+ * Audit déc. 2026 (§3.1) : historique des prix pour une liste PRÉCISE de produits (ceux des
+ * circulaires en direct), par lots. Ordre stable (semaine, prix, magasin) pour un résultat identique
+ * d'un appel à l'autre.
+ */
+export function getPriceHistoryForKeys(keys: string[]): Map<string, RecordHistoryPoint[]> {
+  const historyByKey = new Map<string, RecordHistoryPoint[]>();
+  const unique = Array.from(new Set(keys.filter(Boolean))).sort();
+  if (unique.length === 0) return historyByKey;
+  const db = getDb();
+  for (let i = 0; i < unique.length; i += 400) {
+    const batch = unique.slice(i, i + 400);
+    const placeholders = batch.map(() => "?").join(",");
+    const rows = db
+      .prepare(
+        `SELECT normalized_key, product_name, merchant_name, price, observed_week
+         FROM price_snapshots
+         WHERE normalized_key IN (${placeholders})
+           AND price > 0
+         ORDER BY normalized_key ASC, observed_week ASC, price ASC, merchant_name ASC
+         LIMIT 20000`
+      )
+      .all(...batch) as unknown as RecordHistoryPoint[];
+    for (const h of rows) {
+      const arr = historyByKey.get(h.normalized_key) ?? [];
+      arr.push(h);
+      historyByKey.set(h.normalized_key, arr);
+    }
+  }
+  return historyByKey;
 }
 
 export function countSnapshotsForPostalCode(postalCode: string): number {

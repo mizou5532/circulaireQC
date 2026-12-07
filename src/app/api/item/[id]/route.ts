@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { fetchItemDetail, sanitizePostalCode } from "@/lib/flipp";
+import { publicCacheControl, NO_STORE } from "@/lib/http-cache";
 
 export const dynamic = "force-dynamic";
 
@@ -20,12 +21,15 @@ export async function GET(
       return NextResponse.json({ error: "Article introuvable." }, { status: 404 });
     }
 
-    return NextResponse.json({ item: detail });
+    return NextResponse.json(
+      { item: detail },
+      { headers: { "Cache-Control": publicCacheControl({ sMaxAge: 900 }) } }
+    );
   } catch (error) {
     console.error("[API /item/[id]]", error);
     return NextResponse.json(
       { error: "Impossible de charger le détail de cet article." },
-      { status: 502 }
+      { status: 502, headers: { "Cache-Control": NO_STORE } }
     );
   }
 }

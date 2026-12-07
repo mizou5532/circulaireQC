@@ -1362,7 +1362,7 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
                       </span>
                       {it.price !== null && (
                         <span className="font-mono text-xs font-black text-[#FFD100] shrink-0">
-                          {formatCAD(it.price)}
+                          {it.priceDisplay || formatCAD(it.price)}
                         </span>
                       )}
                       {isExpiredOffer ? (
