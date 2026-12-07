@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   MapPin,
   AlertTriangle,
@@ -32,12 +32,9 @@ import { selectAlertMatches } from "@/lib/alert-matching";
 import type { DefaultPromosSortId } from "@/lib/appearance";
 import { offerPeekFromFlyerItem, type OfferPeek } from "@/lib/offer-navigation";
 import { getClientCache, setClientCache } from "@/lib/client-cache";
+import { isHalalBadgedDeal } from "@/lib/deal-filters";
 import { resolveFavoriteComparisonPlan } from "@/lib/favorite-filters";
-import {
-  classifyFlyerSchedule,
-  matchesOfferTimingFilter,
-  resolveOfferTiming,
-} from "@/lib/offer-timing";
+import { classifyFlyerSchedule, resolveOfferTiming } from "@/lib/offer-timing";
 import { analyzeProductAnatomy, cleanProductTitle } from "@/lib/product-anatomy";
 import { merchantCanonicalKey } from "@/lib/product-matcher";
 import type {
@@ -45,6 +42,16 @@ import type {
   PromoDealItem,
   WeeklyPromosResponse,
 } from "@/lib/promos-engine";
+import {
+  buildBannerDuel,
+  buildPromosHeadline,
+  CORE_BANNER_ORDER,
+  countPromosByBanner,
+  countPromosByTiming,
+  filterPromosReport,
+  matchesPromoTiming,
+  totalsFromLeaderboard,
+} from "@/lib/promos-view";
 import { getFoodEmoji, resolveHighResBannerLogo } from "@/lib/search-taxonomy";
 import { formatCAD, searchTextMatches } from "@/lib/pricing";
 import type {
@@ -95,17 +102,30 @@ const ASPECT_TABS: Array<{ id: AspectTab; label: string; emoji: string }> = [
   { id: "duel", label: "Duel bannières", emoji: "🏆" },
 ];
 
-const CORE_SPOTLIGHT_ORDER = [
-  "maxi",
-  "super c",
-  "iga",
-  "metro",
-  "provigo",
-  "walmart",
-  "adonis",
-  "costco",
-  "tigre géant",
-];
+const CORE_SPOTLIGHT_ORDER = CORE_BANNER_ORDER;
+
+/** Nouvelles tentatives automatiques quand un circulaire n'a pas répondu. */
+const MAX_AUTO_RETRIES = 3;
+
+// Dernier rapport reçu par secteur : reste affiché si le cache expire pendant la visite.
+const lastPromosByKey = new Map<string, WeeklyPromosResponse>();
+function rememberPromos(key: string, payload: WeeklyPromosResponse): void {
+  lastPromosByKey.delete(key);
+  lastPromosByKey.set(key, payload);
+  if (lastPromosByKey.size > 6) {
+    const oldest = lastPromosByKey.keys().next().value;
+    if (oldest) lastPromosByKey.delete(oldest);
+  }
+}
+
+/** Sous-titre de la sélection : il décrit le tri réellement appliqué. */
+const SORT_SUBTITLES: Record<DefaultPromosSortId, string> = {
+  score:
+    "Classé par note /10 (prix au 100 g, spéciaux Page 1 et repères québécois), records historiques en départage.",
+  discount: "Classé par rabais, du plus grand au plus petit (note /10 en départage).",
+  price: "Classé par prix, du plus bas au plus élevé (note /10 en départage).",
+  unit: "Classé par prix au 100 g ou au 100 ml, du plus bas au plus élevé ; les offres sans prix unitaire viennent après.",
+};
 
 function PodiumDealCard({
   item,
@@ -184,6 +204,11 @@ function PodiumDealCard({
               {item.isFrontPage && (
                 <span className="rounded bg-[#FEF3C7] px-1.5 py-0.2 text-[9px] font-extrabold text-[#92400E] shrink-0">
                   Page 1
+                </span>
+              )}
+              {isHalalBadgedDeal(item) && (
+                <span className="rounded bg-[#114B3C] px-1.5 py-0.2 text-[9px] font-extrabold text-white shrink-0">
+                  🌙 Halal
                 </span>
               )}
             </div>
@@ -383,6 +408,11 @@ function PromoDealCard({
               P.{item.pageNumber}
             </span>
           )}
+          {isHalalBadgedDeal(item) && (
+            <span className="rounded-md bg-[#114B3C] px-1.5 py-0.5 text-[9px] font-extrabold text-white">
+              🌙 Halal
+            </span>
+          )}
         </div>
 
         {item.seasonBadge && (
@@ -548,8 +578,11 @@ export function PromosView({
   const [selectedBanner, setSelectedBanner] = useState<string | null>(null);
   const [showHowItWorks, setShowHowItWorks] = useState(false);
   const [refreshNonce, setRefreshNonce] = useState(0);
+  const [retryNonce, setRetryNonce] = useState(0);
+  const [autoRetry, setAutoRetry] = useState<{ key: string; count: number }>({ key: "", count: 0 });
   const [cacheTick, setCacheTick] = useState(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const handledNonces = useRef({ refresh: 0, retry: 0 });
 
   const favNamesParam = useMemo(
     () =>
@@ -559,22 +592,28 @@ export function PromosView({
     [favoritesOnly, favoriteMerchants]
   );
 
-  const cacheKey = `promos:v42:${postalCode}:${halalOnly ? "1" : "0"}:${noTrapsOnly ? "1" : "0"}:${favNamesParam}`;
+  // Audit déc. 2026 (§3.1, §7.2, §7.3) : un seul rapport par secteur ; 🌙 Halal et « Sans pièges »
+  // filtrent ce même rapport sur l'appareil (instantané, toujours un sous-ensemble).
+  const cacheKey = `promos:v43:${postalCode}:${favNamesParam}`;
   void cacheTick;
-  const data = getClientCache<WeeklyPromosResponse>(cacheKey) ?? null;
+  // Le dernier rapport reçu reste affiché quand le cache expire : jamais d'écran vide en pleine visite.
+  const data =
+    getClientCache<WeeklyPromosResponse>(cacheKey) ?? lastPromosByKey.get(cacheKey) ?? null;
   const loading = !data && !errorMsg;
 
   useEffect(() => {
+    const forcedRefresh = refreshNonce !== handledNonces.current.refresh;
+    const forcedRetry = retryNonce !== handledNonces.current.retry;
+    handledNonces.current = { refresh: refreshNonce, retry: retryNonce };
     const existing = getClientCache<WeeklyPromosResponse>(cacheKey);
-    if (existing && refreshNonce === 0) return;
+    // Un résultat incomplet n'est jamais gardé comme définitif : on redemande au prochain passage.
+    if (existing && existing.complete !== false && !forcedRefresh && !forcedRetry) return;
 
     let cancelled = false;
     const qs = new URLSearchParams({
       postalCode,
-      ...(halalOnly ? { halal: "1" } : {}),
-      ...(noTrapsOnly ? { noTraps: "1" } : {}),
       ...(favNamesParam ? { merchants: favNamesParam } : {}),
-      ...(refreshNonce > 0 ? { refresh: "1" } : {}),
+      ...(forcedRefresh ? { refresh: "1" } : {}),
     });
 
     fetch(`/api/promos?${qs.toString()}`)
@@ -584,7 +623,9 @@ export function PromosView({
       })
       .then((payload) => {
         if (cancelled) return;
-        setClientCache(cacheKey, payload);
+        // Un résultat incomplet n'est gardé qu'une minute : le prochain passage réessaie.
+        setClientCache(cacheKey, payload, payload.complete === false ? 60_000 : undefined);
+        rememberPromos(cacheKey, payload);
         setErrorMsg(null);
         setCacheTick((t) => t + 1);
       })
@@ -595,68 +636,120 @@ export function PromosView({
     return () => {
       cancelled = true;
     };
-  }, [cacheKey, postalCode, halalOnly, noTrapsOnly, favNamesParam, refreshNonce]);
+  }, [cacheKey, postalCode, favNamesParam, refreshNonce, retryNonce]);
+
+  // Résultat incomplet (un circulaire n'a pas répondu) : jusqu'à 3 nouvelles tentatives automatiques.
+  const isIncomplete = data?.complete === false;
+  const autoRetriesDone = autoRetry.key === cacheKey ? autoRetry.count : 0;
+  const autoRetriesLeft = autoRetriesDone < MAX_AUTO_RETRIES;
+  useEffect(() => {
+    if (!isIncomplete || !autoRetriesLeft) return;
+    const timer = setTimeout(() => {
+      setAutoRetry({ key: cacheKey, count: autoRetriesDone + 1 });
+      setRetryNonce((n) => n + 1);
+    }, 8000 * (autoRetriesDone + 1));
+    return () => clearTimeout(timer);
+  }, [isIncomplete, autoRetriesLeft, autoRetriesDone, cacheKey, data?.generatedAt]);
+
+  const view = useMemo(
+    () => (data ? filterPromosReport(data, { halalOnly, noTrapsOnly }) : null),
+    [data, halalOnly, noTrapsOnly]
+  );
 
   const catalogPool = useMemo(
     () =>
-      (data?.allGreatDeals?.length ?? 0) > 0
-        ? (data?.allGreatDeals ?? [])
-        : (data?.biggestSurprises ?? []),
-    [data?.allGreatDeals, data?.biggestSurprises]
+      (view?.allGreatDeals?.length ?? 0) > 0
+        ? (view?.allGreatDeals ?? [])
+        : (view?.biggestSurprises ?? []),
+    [view]
   );
 
-  // Live timing counts so user immediately sees when Semaine prochaine has hundreds of new deals!
-  const timingCounts = useMemo(() => {
-    let active = 0;
-    let upcoming = 0;
-    for (const i of catalogPool) {
-      const t = resolveOfferTiming({
-        validFrom: i.validFrom,
-        validTo: i.validTo,
-        saleStory: i.saleStory,
-        description: i.description,
-        name: i.name,
-      });
-      if (matchesOfferTimingFilter(t, "active", false)) active += 1;
-      if (matchesOfferTimingFilter(t, "upcoming", false)) upcoming += 1;
+  // Liste complète de l'onglet ouvert (le Duel compte le catalogue, comme le filtre par enseigne).
+  const aspectSource = useMemo((): PromoDealItem[] => {
+    if (!view) return [];
+    switch (aspect) {
+      case "page1":
+        return catalogPool.filter((i) => i.isFrontPage);
+      case "proteines":
+        return view.proteinShocks;
+      case "fruits_legumes":
+        return view.produceSurprises;
+      case "essentiels":
+        return view.pantryDairyHits;
+      case "boissons_collations":
+        return view.beveragesSnacksHits ?? [];
+      case "fidelite_eclair":
+        return view.loyaltyAndFlash;
+      default:
+        return catalogPool;
     }
-    return { active, upcoming, all: catalogPool.length };
-  }, [catalogPool]);
+  }, [view, aspect, catalogPool]);
 
-  // Live per-banner deal counts for the currently selected timing period!
-  const bannerPillsWithCounts = useMemo(() => {
-    const counts = new Map<string, { merchant: string; logo: string | null; count: number }>();
-    for (const i of catalogPool) {
-      const t = resolveOfferTiming({
-        validFrom: i.validFrom,
-        validTo: i.validTo,
-        saleStory: i.saleStory,
-        description: i.description,
-        name: i.name,
-      });
-      if (!matchesOfferTimingFilter(t, timingFilter, false)) continue;
-      const key = i.merchant.toLowerCase();
-      const curr = counts.get(key);
-      if (curr) curr.count += 1;
-      else {
-        counts.set(key, {
-          merchant: i.merchant,
-          logo: i.merchantLogo ?? resolveHighResBannerLogo(i.merchant, null),
-          count: 1,
-        });
-      }
-    }
-    return Array.from(counts.values())
-      .sort((a, b) => {
-        const ia = CORE_SPOTLIGHT_ORDER.findIndex((s) => a.merchant.toLowerCase().includes(s));
-        const ib = CORE_SPOTLIGHT_ORDER.findIndex((s) => b.merchant.toLowerCase().includes(s));
-        const ra = ia === -1 ? 99 : ia;
-        const rb = ib === -1 ? 99 : ib;
-        if (ra !== rb && a.count >= 5 && b.count >= 5) return ra - rb;
-        return b.count - a.count || a.merchant.localeCompare(b.merchant, "fr-CA");
-      })
-      .slice(0, 12);
-  }, [catalogPool, timingFilter]);
+  const matchesQuery = (i: PromoDealItem): boolean => {
+    const q = searchQuery.trim();
+    return q.length < 2 || searchTextMatches(`${i.name} ${i.brand ?? ""} ${i.merchant} ${i.aisle}`, q);
+  };
+  const matchesBanner = (i: PromoDealItem): boolean =>
+    !selectedBanner || i.merchant.toLowerCase() === selectedBanner.toLowerCase();
+
+  // Audit déc. 2026 (§3.2) : chaque compteur = le nombre de cartes qu'il annonce. Les pastilles de
+  // période appliquent tous les AUTRES filtres (enseigne, recherche, Halal, Sans pièges) ; une offre
+  // expirée n'est comptée nulle part, donc « En cours » + « Semaine prochaine » = « Tous ».
+  const timingCounts = useMemo(
+    () => countPromosByTiming(aspectSource.filter((i) => matchesBanner(i) && matchesQuery(i))),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [aspectSource, selectedBanner, searchQuery]
+  );
+
+  // Pastilles d'enseignes : TOUTES les enseignes (aucune coupure), dont la somme = le total affiché.
+  const bannerPillsWithCounts = useMemo(
+    () =>
+      countPromosByBanner(
+        aspectSource.filter((i) => matchesPromoTiming(i, timingFilter) && matchesQuery(i))
+      ).map((b) => ({
+        merchant: b.merchant,
+        logo: b.merchantLogo ?? resolveHighResBannerLogo(b.merchant, null),
+        count: b.count,
+      })),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [aspectSource, timingFilter, searchQuery]
+  );
+  const bannerPillsTotal = bannerPillsWithCounts.reduce((sum, b) => sum + b.count, 0);
+
+  // Duel des bannières : même catalogue, mêmes filtres que le filtre par enseigne (période comprise).
+  const duelBoard = useMemo((): BannerPromoRank[] => {
+    if (!data) return [];
+    return buildBannerDuel(
+      catalogPool.filter((i) => matchesPromoTiming(i, timingFilter) && matchesQuery(i)),
+      totalsFromLeaderboard(data.bannerLeaderboard)
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, catalogPool, timingFilter, searchQuery]);
+
+  // En-tête de la semaine (En cours + Semaine prochaine), avec les filtres 🌙 / Sans pièges.
+  const weekCatalogCount = useMemo(() => countPromosByTiming(catalogPool).all, [catalogPool]);
+  const headline = useMemo(() => {
+    if (!view) return null;
+    const leaders = buildBannerDuel(catalogPool.filter((i) => matchesPromoTiming(i, "all"))).map(
+      (b) => b.merchant
+    );
+    return buildPromosHeadline({
+      greatDealsCount: weekCatalogCount,
+      totalAnalyzed: view.stats.totalAnalyzed,
+      leaders,
+      postalCode,
+    });
+  }, [view, catalogPool, weekCatalogCount, postalCode]);
+  // Nombre d'aubaines une fois tous les filtres retirés (bouton « Afficher toutes les promotions »).
+  const unfilteredAllCount = useMemo(
+    () =>
+      data
+        ? countPromosByTiming(
+            (data.allGreatDeals?.length ?? 0) > 0 ? data.allGreatDeals! : (data.biggestSurprises ?? [])
+          ).all
+        : 0,
+    [data]
+  );
 
   // Section 1: User's watched FavoriteProducts that have great deals right now!
   const favoriteHits = useMemo(() => {
@@ -686,14 +779,7 @@ export function PromosView({
       { merchant: string; logo: string | null; deals: PromoDealItem[] }
     >();
     for (const i of catalogPool) {
-      const t = resolveOfferTiming({
-        validFrom: i.validFrom,
-        validTo: i.validTo,
-        saleStory: i.saleStory,
-        description: i.description,
-        name: i.name,
-      });
-      if (!matchesOfferTimingFilter(t, timingFilter, false)) continue;
+      if (!matchesPromoTiming(i, timingFilter)) continue;
       const key = i.merchant.toLowerCase();
       const g = groups.get(key);
       if (g) g.deals.push(i);
@@ -735,26 +821,9 @@ export function PromosView({
   }, [catalogPool, timingFilter, flyers]);
 
   const filterAndSortDeals = (list: PromoDealItem[]) => {
-    const q = searchQuery.trim();
-    const filtered = list.filter((i) => {
-      if (selectedBanner && i.merchant.toLowerCase() !== selectedBanner.toLowerCase()) {
-        return false;
-      }
-      if (
-        q.length >= 2 &&
-        !searchTextMatches(`${i.name} ${i.brand ?? ""} ${i.merchant} ${i.aisle}`, q)
-      ) {
-        return false;
-      }
-      const timing = resolveOfferTiming({
-        validFrom: i.validFrom,
-        validTo: i.validTo,
-        saleStory: i.saleStory,
-        description: i.description,
-        name: i.name,
-      });
-      return matchesOfferTimingFilter(timing, timingFilter, false);
-    });
+    const filtered = list.filter(
+      (i) => matchesBanner(i) && matchesQuery(i) && matchesPromoTiming(i, timingFilter)
+    );
 
     if (sortBy === "score") return filtered;
     return [...filtered].sort((a, b) => {
@@ -795,10 +864,10 @@ export function PromosView({
       filterAndSortDeals(
         selectedBanner || showAllGreat || searchQuery.trim().length >= 2
           ? catalogPool
-          : (data?.biggestSurprises ?? [])
+          : (view?.biggestSurprises ?? [])
       ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [catalogPool, data?.biggestSurprises, selectedBanner, showAllGreat, timingFilter, sortBy, searchQuery]
+    [catalogPool, view?.biggestSurprises, selectedBanner, showAllGreat, timingFilter, sortBy, searchQuery]
   );
 
   const page1Deals = useMemo(
@@ -807,29 +876,29 @@ export function PromosView({
     [catalogPool, selectedBanner, timingFilter, sortBy, searchQuery]
   );
   const proteins = useMemo(
-    () => filterAndSortDeals(data?.proteinShocks ?? []),
+    () => filterAndSortDeals(view?.proteinShocks ?? []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data?.proteinShocks, selectedBanner, timingFilter, sortBy, searchQuery]
+    [view?.proteinShocks, selectedBanner, timingFilter, sortBy, searchQuery]
   );
   const produce = useMemo(
-    () => filterAndSortDeals(data?.produceSurprises ?? []),
+    () => filterAndSortDeals(view?.produceSurprises ?? []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data?.produceSurprises, selectedBanner, timingFilter, sortBy, searchQuery]
+    [view?.produceSurprises, selectedBanner, timingFilter, sortBy, searchQuery]
   );
   const essentials = useMemo(
-    () => filterAndSortDeals(data?.pantryDairyHits ?? []),
+    () => filterAndSortDeals(view?.pantryDairyHits ?? []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data?.pantryDairyHits, selectedBanner, timingFilter, sortBy, searchQuery]
+    [view?.pantryDairyHits, selectedBanner, timingFilter, sortBy, searchQuery]
   );
   const beveragesSnacks = useMemo(
-    () => filterAndSortDeals(data?.beveragesSnacksHits ?? []),
+    () => filterAndSortDeals(view?.beveragesSnacksHits ?? []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data?.beveragesSnacksHits, selectedBanner, timingFilter, sortBy, searchQuery]
+    [view?.beveragesSnacksHits, selectedBanner, timingFilter, sortBy, searchQuery]
   );
   const loyaltyFlash = useMemo(
-    () => filterAndSortDeals(data?.loyaltyAndFlash ?? []),
+    () => filterAndSortDeals(view?.loyaltyAndFlash ?? []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data?.loyaltyAndFlash, selectedBanner, timingFilter, sortBy, searchQuery]
+    [view?.loyaltyAndFlash, selectedBanner, timingFilter, sortBy, searchQuery]
   );
 
   const activeItems =
@@ -868,6 +937,29 @@ export function PromosView({
     );
   }, [selectedBanner, flyers]);
 
+  // Audit déc. 2026 (§3.3) : l'indice ne propose jamais un réglage déjà actif.
+  const otherFiltersActive =
+    Boolean(selectedBanner) ||
+    searchQuery.trim().length >= 2 ||
+    halalOnly ||
+    noTrapsOnly ||
+    favoritesOnly;
+  const emptyHint = (() => {
+    if (timingFilter === "active" && timingCounts.upcoming > 0) {
+      return `Les nouvelles circulaires sont dans « 🟣 Sem. proc. (${timingCounts.upcoming}) » ou « 📋 Tous » !`;
+    }
+    if (timingFilter === "upcoming" && timingCounts.active > 0) {
+      return `Les offres de cette semaine sont dans « 🟢 En cours (${timingCounts.active}) ».`;
+    }
+    if (otherFiltersActive) {
+      return "Retire un filtre actif (enseigne, recherche, 🌙 Halal, Sans pièges ou Mes bannières).";
+    }
+    if (aspect === "fidelite_eclair") {
+      return "Aucune offre avec points fidélité, prix membre ou promo éclair dans les circulaires de cette semaine.";
+    }
+    return "Aucune offre de ce type dans les circulaires de cette semaine.";
+  })();
+
   const activeCategoryMeta: Record<
     Exclude<AspectTab, "duel">,
     { title: string; subtitle: string; icon: React.ReactNode }
@@ -878,7 +970,7 @@ export function PromosView({
         : "Sélection vérifiée de la semaine",
       subtitle: selectedBanner
         ? `Tous les spéciaux qualifiés (Page 1, viandes, fruits & légumes, laitiers, garde-manger) repérés chez ${selectedBanner}.`
-        : "Classé par note /10 (prix au 100 g, spéciaux Page 1 et repères québécois), records historiques en départage.",
+        : SORT_SUBTITLES[sortBy],
       icon: <Sparkles className="h-4 w-4" />,
     },
     page1: {
@@ -909,7 +1001,7 @@ export function PromosView({
     },
     fidelite_eclair: {
       title: "Points fidélité & offres éclair",
-      subtitle: "Retours PC Optimum / Scène+ / Moi qui abaissent le vrai prix net + promos 1–3 jours.",
+      subtitle: "Prix membres, retours PC Optimum / Scène+ / Moi qui abaissent le vrai prix net + promos 1–3 jours.",
       icon: <Gift className="h-4 w-4" />,
     },
   };
@@ -925,10 +1017,11 @@ export function PromosView({
                 <Flame className="h-3.5 w-3.5" />
                 {data?.weekLabel ?? `Aubaines de la semaine · ${postalCode}`}
               </span>
-              {data && (
+              {data && view && (
                 <span className="text-[11px] font-semibold text-[#535C57]">
-                  {data.stats.greatDealsCount} aubaines vérifiées sur {data.stats.totalAnalyzed} offres ·{" "}
-                  {data.stats.bannersCount} bannières alimentaires analysées ({postalCode})
+                  {weekCatalogCount} aubaine{weekCatalogCount > 1 ? "s" : ""} vérifiée{weekCatalogCount > 1 ? "s" : ""}
+                  {halalOnly || noTrapsOnly ? " (filtres actifs)" : ""} sur {view.stats.totalAnalyzed} offres ·{" "}
+                  {view.stats.bannersCount} bannières alimentaires analysées ({postalCode})
                   {data.generatedAt && !Number.isNaN(Date.parse(data.generatedAt)) && (
                     <span className="text-[#7F8782]">
                       {" "}· calculé à{" "}
@@ -945,7 +1038,7 @@ export function PromosView({
               Meilleures aubaines de la semaine
             </h1>
             <p className="text-xs sm:text-sm text-[#535C57]">
-              {data?.headline ??
+              {headline ??
                 "Analyse en direct des circulaires complets du Québec (Page 1, prix au 100g/lb et favoris)…"}
             </p>
           </div>
@@ -976,6 +1069,31 @@ export function PromosView({
             </button>
           </div>
         </div>
+
+        {/* Audit déc. 2026 (§3.1) : un résultat partiel n'est jamais présenté comme final. */}
+        {isIncomplete && (
+          <div
+            role="status"
+            className="rounded-xl border border-[#F2C3B5] bg-[#FCECE7] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+          >
+            <span className="font-bold text-[#9A3412]">
+              ⏳ Résultat incomplet :{" "}
+              {(data?.incompleteMerchants?.length ?? 0) > 0
+                ? `${data!.incompleteMerchants!.join(", ")} ${data!.incompleteMerchants!.length > 1 ? "n'ont" : "n'a"} pas encore répondu`
+                : "une partie des circulaires n'a pas encore été lue"}
+              . Les chiffres peuvent encore changer.
+              {autoRetriesLeft ? " Nouvel essai automatique dans quelques secondes…" : ""}
+            </span>
+            <button
+              type="button"
+              onClick={() => setRetryNonce((n) => n + 1)}
+              className="inline-flex items-center gap-1 rounded-lg bg-[#D94E28] px-3 py-1 font-extrabold text-white hover:bg-[#B93F1F] cursor-pointer"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              Réessayer maintenant
+            </button>
+          </div>
+        )}
 
         {/* Smart Wednesday Night / Preview Callout when next week's circulars are already live! */}
         {data && timingFilter === "active" && timingCounts.upcoming > 25 && timingCounts.active < timingCounts.upcoming && (
@@ -1012,10 +1130,10 @@ export function PromosView({
               </p>
             </div>
             <div className="rounded-xl bg-white border border-[#EFEAE0] p-3 space-y-1">
-              <div className="font-extrabold text-[#B87A14]">3. Zéro limite artificielle par magasin</div>
+              <div className="font-extrabold text-[#B87A14]">3. Chaque enseigne en détail</div>
               <p className="text-[#535C57] leading-relaxed">
-                Clique sur n&apos;importe quelle enseigne (ex. Super C ou Maxi) pour voir ses 30 à
-                60+ vraies aubaines de la semaine classées par note ou par rayon.
+                Clique sur une enseigne (ex. Super C ou Maxi) pour voir toutes ses aubaines retenues
+                cette semaine (jusqu&apos;à 65 par enseigne), classées par note ou par rayon.
               </p>
             </div>
           </div>
@@ -1070,6 +1188,8 @@ export function PromosView({
             <button
               type="button"
               onClick={() => setHalalOnly((v) => !v)}
+              aria-pressed={halalOnly}
+              title="Seulement les produits portant le badge Halal"
               className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-bold transition cursor-pointer ${
                 halalOnly
                   ? "border-[#114B3C] bg-[#114B3C] text-white"
@@ -1101,12 +1221,13 @@ export function PromosView({
             <button
               type="button"
               onClick={() => setNoTrapsOnly((v) => !v)}
+              aria-pressed={noTrapsOnly}
               className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-bold transition cursor-pointer ${
                 noTrapsOnly
                   ? "border-[#114B3C] bg-[#E6F2EE] text-[#114B3C]"
                   : "border-[#E5DFD3] bg-white text-[#535C57] hover:border-[#114B3C]"
               }`}
-              title="Exclure les offres qui exigent un achat multiple ou une carte membre"
+              title="Exclure les prix membres, les offres groupées (ex. 3 pour 5 $), les offres sans prix et les prix unitaires à vérifier"
             >
               <ShieldCheck className="h-3.5 w-3.5" />
               Sans pièges
@@ -1187,7 +1308,7 @@ export function PromosView({
                     : "bg-[#F4F1EA] text-[#535C57] hover:bg-[#EAE5DA]"
                 }`}
               >
-                Toutes ({bannerPillsWithCounts.length})
+                Toutes ({bannerPillsTotal})
               </button>
               {bannerPillsWithCounts.map((b) => {
                 const active = selectedBanner?.toLowerCase() === b.merchant.toLowerCase();
@@ -1353,7 +1474,7 @@ export function PromosView({
                     Vedettes Page 1 par épicerie
                   </h2>
                   <p className="text-xs text-[#535C57]">
-                    Compare en un coup d&apos;œil les spéciaux d&apos;appel de chaque enseigne — clique pour afficher ses 30 à 60+ aubaines !
+                    Compare en un coup d&apos;œil les spéciaux d&apos;appel de chaque enseigne — clique pour afficher toutes ses aubaines.
                   </p>
                 </div>
               </div>
@@ -1439,6 +1560,9 @@ export function PromosView({
                                   {d.isFrontPage && (
                                     <span className="font-extrabold text-[#92400E]">⭐ P.1</span>
                                   )}
+                                  {isHalalBadgedDeal(d) && (
+                                    <span className="font-extrabold text-[#114B3C]">🌙 Halal</span>
+                                  )}
                                   <span>{d.quickScore10.toFixed(1).replace(".", ",")}/10</span>
                                 </div>
                               </div>
@@ -1500,10 +1624,26 @@ export function PromosView({
                 </p>
               </div>
             </div>
+            {searchQuery.trim().length >= 2 && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery("")}
+                className="inline-flex items-center gap-1 rounded-full border border-[#E5DFD3] bg-[#FAF8F4] px-2.5 py-1 text-[11px] font-bold text-[#535C57] hover:border-[#D94E28] hover:text-[#D94E28] cursor-pointer"
+              >
+                Filtré par « {searchQuery.trim()} »
+                <X className="h-3 w-3" />
+              </button>
+            )}
           </div>
 
+          {duelBoard.length === 0 && (
+            <p className="rounded-xl bg-[#FAF8F4] border border-[#EFEAE0] p-4 text-center text-xs font-semibold text-[#535C57]">
+              Aucune enseigne n&apos;a d&apos;aubaine avec ces filtres.
+            </p>
+          )}
+
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {data.bannerLeaderboard.map((b: BannerPromoRank, idx) => (
+            {duelBoard.map((b: BannerPromoRank, idx) => (
               <button
                 key={b.merchant}
                 type="button"
@@ -1670,14 +1810,15 @@ export function PromosView({
                 </div>
                 <div className="flex items-center gap-2">
                   <span className="rounded-full bg-[#EFEAE0] px-2.5 py-0.5 text-[11px] font-bold text-[#535C57]">
-                    {aspect === "surprises" && data && !selectedBanner && !showAllGreat
-                      ? `${activeItems.length} affichée${activeItems.length > 1 ? "s" : ""} sur ${timingCounts[timingFilter]} aubaines`
-                      : `${activeItems.length} offre${activeItems.length > 1 ? "s" : ""}`}
+                    {aspect === "surprises" && data && !selectedBanner && !showAllGreat && searchQuery.trim().length < 2
+                      ? `${gridItems.length} affichée${gridItems.length > 1 ? "s" : ""} ici sur ${timingCounts[timingFilter]} aubaines`
+                      : `${gridItems.length} offre${gridItems.length > 1 ? "s" : ""}`}
                   </span>
                   {aspect === "surprises" &&
                     !selectedBanner &&
                     data &&
-                    catalogPool.length > (data.biggestSurprises?.length ?? 0) && (
+                    searchQuery.trim().length < 2 &&
+                    catalogPool.length > (view?.biggestSurprises?.length ?? 0) && (
                       <button
                         type="button"
                         onClick={() => setShowAllGreat((v) => !v)}
@@ -1711,17 +1852,13 @@ export function PromosView({
                 ))}
               </div>
             </section>
-          ) : (
+          ) : activeItems.length === 0 ? (
             <div className="qc-card p-8 text-center space-y-2 bg-white">
               <Award className="h-8 w-8 mx-auto text-[#7F8782]" />
               <p className="font-bold text-[#181C1A]">
                 Aucune promotion dans cette catégorie avec ces filtres
               </p>
-              <p className="text-xs text-[#535C57]">
-                {timingFilter === "active" && timingCounts.upcoming > 0
-                  ? `Les nouvelles circulaires sont dans « 🟣 Sem. proc. (${timingCounts.upcoming}) » ou « 📋 Tous » !`
-                  : "Essaie de passer sur « 📋 Tous » ou de retirer un filtre actif."}
-              </p>
+              <p className="text-xs text-[#535C57]">{emptyHint}</p>
               <button
                 type="button"
                 onClick={() => {
@@ -1735,10 +1872,12 @@ export function PromosView({
                 }}
                 className="mt-2 rounded-xl bg-[#114B3C] px-4 py-2 text-xs font-bold text-white cursor-pointer"
               >
-                Afficher toutes les promotions ({timingCounts.all})
+                {favoritesOnly
+                  ? "Afficher toutes les promotions"
+                  : `Afficher toutes les promotions (${unfilteredAllCount})`}
               </button>
             </div>
-          )}
+          ) : null}
         </div>
       )}
     </div>
