@@ -122,6 +122,132 @@ describe("Audit §4.3 — rabais calculés dans la même unité ($/kg vs $/lb, M
   });
 });
 
+describe("Audit §4.3 — même règle pour les prix « le 100 g » (régulier au kilo ou à la livre)", () => {
+  it("Adonis raisins Sultana : 0,99 $ le 100 g, régulier 10,90 $/kg = 1,09 $ → -9 % (jamais -91 %)", () => {
+    const p = resolveOfferPricing({
+      name: "Sultana raisins",
+      merchant: "Adonis",
+      rawPrice: "0.99",
+      postPriceText: "le 100 g",
+      description: "le 100 g",
+      rawOriginalPrice: "10.9",
+      dollarsOff: 9.91,
+      percentOff: 91,
+    });
+    assert.equal(p.priceUnit, "100g");
+    assert.equal(p.originalPrice, 1.09);
+    assert.equal(p.discountPercent, 9);
+  });
+
+  it("IGA simili-crabe : 2,29 $/100 g (10,39 $/lb), régulier 11,29 $/lb = 2,49 $ → -8 % (jamais -80 %)", () => {
+    const p = resolveOfferPricing({
+      name: "SALADE DE SIMILI CRABE C'EST PRÊT",
+      merchant: "IGA",
+      rawPrice: "2.29",
+      description: "Épicée, À l'aneth\n10,39 $/lb",
+      rawOriginalPrice: "11.29",
+      dollarsOff: 9,
+      percentOff: 80,
+    });
+    assert.equal(p.priceUnit, "100g");
+    assert.equal(p.originalPrice, 2.49);
+    assert.equal(p.discountPercent, 8);
+  });
+
+  it("Metro crabe des neiges : 4,49 $ le 100 g, régulier 21,99 $/lb = 4,85 $ → -7 %", () => {
+    const p = resolveOfferPricing({
+      name: "SECTION DE CRABE DES NEIGES | SNOW CRAB SECTION",
+      merchant: "Metro",
+      rawPrice: "4.49",
+      postPriceText: "le 100 g 20,36$/lb",
+      description: "surgelées, cuites",
+      rawOriginalPrice: "21.99",
+      dollarsOff: 17.5,
+      percentOff: 80,
+    });
+    assert.equal(p.originalPrice, 4.85);
+    assert.equal(p.discountPercent, 7);
+  });
+
+  it("IGA saucissons : 3,99 $/100 g, régulier 21,27 $/lb = 4,69 $ → -15 %", () => {
+    const p = resolveOfferPricing({
+      name: "SAUCISSONS",
+      merchant: "IGA",
+      rawPrice: "3.99",
+      postPriceText: "/100g",
+      description: "Selection variée\n18,10$/lb",
+      rawOriginalPrice: "21.27",
+      dollarsOff: 17.28,
+      percentOff: 81,
+    });
+    assert.equal(p.originalPrice, 4.69);
+    assert.equal(p.discountPercent, 15);
+  });
+
+  it("Adonis café oriental « reg. 39,90 kg » (sans barre) : régulier 3,99 $ le 100 g → -3 %", () => {
+    const p = resolveOfferPricing({
+      name: "CAFÉ ORIENTAL | ORIENTAL COFFEE",
+      merchant: "Adonis",
+      rawPrice: "3.89",
+      postPriceText: "le 100 g",
+      description: "choix varié\nreg. 39,90 kg",
+    });
+    assert.equal(p.originalPrice, 3.99);
+    assert.equal(p.discountPercent, 3);
+  });
+
+  it("Adonis arachides « reg. 12,90 kg » = 1,29 $ le 100 g, moins cher que 1,39 $ : aucun rabais inventé", () => {
+    const p = resolveOfferPricing({
+      name: "ARACHIDE ROUGE SUCRÉE | RED SWEET PEANUTS",
+      merchant: "Adonis",
+      rawPrice: "1.39",
+      postPriceText: "le 100 g",
+      description: "reg. 12,90 kg",
+    });
+    assert.equal(p.originalPrice, null);
+    assert.equal(p.discountPercent, null);
+  });
+
+  it("Marché Richelieu « reg. 13.79/lb - 16.95/kg » : deux unités, pas une fourchette → -50 % comme annoncé", () => {
+    const p = resolveOfferPricing({
+      name: "FILETS DE PORC FRAIS | FRESH PORK TENDERLOINS",
+      merchant: "Marché Richelieu",
+      rawPrice: "3.88",
+      postPriceText: "/lb 8,55/kg",
+      description: "format économique\n\nreg. 13.79/lb - 16.95/kg",
+      saleStory: "50% de rabais",
+      percentOff: 50,
+    });
+    assert.equal(p.priceUnit, "lb");
+    assert.equal(p.originalPrice, 7.69);
+    assert.equal(p.discountPercent, 50);
+  });
+
+  it("Bonichoix pepperoni 8,57 $/lb avec un « 100,00$/kg » aberrant : aucun rabais de -81 %", () => {
+    const p = resolveOfferPricing({
+      name: "PEPPERONI ROMA",
+      merchant: "Marché Bonichoix",
+      rawPrice: "8.57",
+      postPriceText: "100,00$/kg",
+      description: "8,57 $/lb",
+    });
+    assert.equal(p.discountPercent, null);
+  });
+
+  it("un vrai régulier au 100 g reste tel quel (Les Marchés Tradition pepperoni : rég. 9,93 $/lb → -14 %)", () => {
+    const p = resolveOfferPricing({
+      name: "PEPPERONI ROMA",
+      merchant: "Les Marchés Tradition",
+      rawPrice: "1.89",
+      postPriceText: "/100g 8,57$/lb",
+      description: "Rég. 9,93$/lb",
+      saleStory: "50 Scène+ PTS à l'achat de 200 g ou plus",
+    });
+    assert.equal(p.originalPrice, 2.19);
+    assert.equal(p.discountPercent, 14);
+  });
+});
+
 describe("Audit §4.4 — offres groupées « N pour X $ » ramenées à l'unité", () => {
   it("Pasquier framboises : « 1,67 $/unité (3 pour 5 $) »", () => {
     const p = resolveOfferPricing({

@@ -326,9 +326,14 @@ export function RecordsStrip({
                       )}
                     </div>
 
-                    <div className="flex items-center gap-1.5 ml-auto shrink-0">
-                      <div className="text-right">
-                        <div className="font-mono text-base sm:text-lg font-black text-[#D94E28] tabular-nums leading-none whitespace-nowrap">
+                    <div className="flex items-center gap-1.5 ml-auto min-w-0">
+                      <div className="min-w-0 text-right">
+                        {/* Un prix long (« 4,44 $ (membre) / 4,99 $ ») passe à la ligne au lieu de déborder de la carte. */}
+                        <div
+                          className={`font-mono font-black text-[#D94E28] tabular-nums ${
+                            it.priceDisplay.length > 12 ? "text-sm leading-tight" : "text-base sm:text-lg leading-none whitespace-nowrap"
+                          }`}
+                        >
                           {it.priceDisplay}
                         </div>
                         {it.originalPrice && it.price && it.originalPrice > it.price && (

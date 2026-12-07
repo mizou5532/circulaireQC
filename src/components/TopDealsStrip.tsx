@@ -235,8 +235,13 @@ export function TopDealsStrip({
                       )}
                     </div>
 
-                    <div className="flex items-center gap-1.5 ml-auto shrink-0">
-                      <div className="font-mono text-base sm:text-lg font-black text-[#D94E28] tabular-nums leading-none whitespace-nowrap">
+                    <div className="flex items-center gap-1.5 ml-auto min-w-0">
+                      {/* Un prix long (« 4,44 $ (membre) / 4,99 $ », « 1,67 $/unité (3 pour 5 $) ») passe à la ligne au lieu de déborder de la carte. */}
+                      <div
+                        className={`min-w-0 text-right font-mono font-black text-[#D94E28] tabular-nums ${
+                          it.priceDisplay.length > 12 ? "text-sm leading-tight" : "text-base sm:text-lg leading-none whitespace-nowrap"
+                        }`}
+                      >
                         {it.priceDisplay}
                       </div>
                       <button

@@ -13,3 +13,9 @@ Une entrée : `## AAAA-MM-JJ HH:MM — titre`, puis 2 à 5 lignes.
 - Compteurs : modules partagés `promos-view.ts`, `compare-view.ts`, `flyer-pages.ts` ; vérifié dans Chromium : Aubaines 480 = somme des 19 bannières = Duel ; Comparer « poulet » 125 × 5 identiques ; accueil 133 + 2 = 135 ; Metro festif 32 = somme des pages.
 - Cause des totaux de circulaires faux : les pages comptaient les articles bruts (doublons FR/EN), le total les articles uniques. Pages sans offre de Flipp signalées.
 - Preuves : lint 0/0, 328/328 tests, construction OK. Rien n'est encore sur `main`.
+
+## 2026-12-07 15:35 — Audit §4 : bandeaux de l'accueil fidèles aux fiches, rabais au poids « le 100 g »
+- Cause : « Vedettes » et « Records » lisaient la base, qui ne garde que la liste sommaire de Flipp (pas de prix membre, pas de « 3 pour », régulier d'une autre unité). Ils relisent maintenant la fiche détaillée des articles retenus (`src/lib/weekly-strips.ts`, 0,46 s à froid, 0,03 s ensuite).
+- Rabais au poids : > 75 % = erreur d'unité ; régulier sans unité lu au kg, à la lb ou au 100 g ; « reg. 13.79/lb - 16.95/kg » = deux options. 16 rabais corrigés sur 5 494 fiches, aucun autre changé.
+- Longs prix (« 4,44 $ (membre) / 4,99 $ ») : passent à la ligne au lieu d'être coupés dans les cartes des bandeaux.
+- Preuves : lint 0/0, types OK, 393/393 tests, construction OK, captures clair et sombre à 320, 375, 390 et 1280 (0 prix coupé).

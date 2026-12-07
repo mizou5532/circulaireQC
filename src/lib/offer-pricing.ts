@@ -244,17 +244,55 @@ interface RegularCandidate {
   unit: OfferPriceUnit | null;
 }
 
-/** « Prix rég. : 14,99$/kg », « Rég. 11,19$/kg à 11,99$/kg », « reg. 6,49 $ » → borne BASSE (rabais prudent). */
-function regularFromText(text: string): RegularCandidate | null {
+/**
+ * « Prix rég. : 14,99$/kg », « Rég. 11,19$/kg à 11,99$/kg », « reg. 6,49 $ » → borne BASSE (rabais prudent).
+ * Audit déc. 2026 (§4.3) : « reg. 39,90 kg » (sans barre) est un régulier au kilo, et
+ * « reg. 13.79/lb - 16.95/kg » donne DEUX écritures du régulier (deux unités), pas une fourchette.
+ */
+function regularsFromText(text: string): RegularCandidate[] {
   const re =
-    /\b(?:prix\s+)?r[ée]g(?:ulier)?\.?\s*:?\s*(\d+(?:[.,]\d{1,2})?)\s*\$?\s*(?:\/\s*(kg|lbs?|livres?|100\s*g))?(?:\s*(?:à|a|-|–)\s*(\d+(?:[.,]\d{1,2})?)\s*\$?\s*(?:\/\s*(kg|lbs?|livres?|100\s*g))?)?/i;
+    /\b(?:prix\s+)?r[ée]g(?:ulier)?\.?\s*:?\s*(\d+(?:[.,]\d{1,2})?)\s*\$?\s*(?:\/\s*(kg|lbs?|livres?|100\s*g)|(kg|lbs?)\b)?(?:\s*(?:à|a|-|–)\s*(\d+(?:[.,]\d{1,2})?)\s*\$?\s*(?:\/\s*(kg|lbs?|livres?|100\s*g)|(kg|lbs?)\b)?)?/i;
   const m = text.match(re);
-  if (!m) return null;
+  if (!m) return [];
+  const isAmount = (v: number | null): v is number => v !== null && Number.isFinite(v) && v > 0;
   const v1 = toNumber(m[1]);
-  const v2 = m[3] ? toNumber(m[3]) : null;
-  const unit = unitToken(m[2] ?? m[4]);
-  const value = v2 !== null && Number.isFinite(v2) ? Math.min(v1, v2) : v1;
-  return Number.isFinite(value) && value > 0 ? { value, unit } : null;
+  const u1 = unitToken(m[2] ?? m[3]);
+  const v2 = m[4] ? toNumber(m[4]) : null;
+  const u2 = unitToken(m[5] ?? m[6]);
+  if (!isAmount(v1)) return [];
+  if (isAmount(v2)) {
+    if (u1 && u2 && u1 !== u2) return [{ value: v1, unit: u1 }, { value: v2, unit: u2 }];
+    return [{ value: Math.min(v1, v2), unit: u1 ?? u2 }];
+  }
+  return [{ value: v1, unit: u1 }];
+}
+
+/**
+ * Audit déc. 2026 (§4.3) : au-delà de 75 % de rabais, un prix AU POIDS trahit une confusion d'unités
+ * (Adonis : 0,99 $ le 100 g, régulier 10,90 $ = au kilo ; IGA : 2,29 $ le 100 g, régulier 11,29 $ =
+ * à la livre ; Mayrand : 0,89 $/lb, régulier 5,29 $ = au kilo). Les vrais rabais au poids observés
+ * dans les circulaires du Québec restent sous ce seuil.
+ */
+const MAX_WEIGHT_DISCOUNT_PCT = 75;
+const pctOff = (regular: number, price: number) => ((regular - price) / regular) * 100;
+
+/** Régulier écrit AVEC son unité (déjà converti) : rejeté s'il donnerait un rabais invraisemblable. */
+function capWeightRegular(value: number | null, price: number): number | null {
+  return value !== null && pctOff(value, price) <= MAX_WEIGHT_DISCOUNT_PCT ? value : null;
+}
+
+/**
+ * Régulier SANS unité pour un prix au poids : gardé tel quel s'il est vraisemblable ; sinon lu au
+ * kilo, à la livre ou au 100 g, en gardant le rabais le plus PRUDENT qui reste un vrai rabais.
+ * Aucune lecture possible → pas de régulier (jamais un rabais gonflé).
+ */
+function plausibleWeightRegular(value: number, price: number, priceUnit: OfferPriceUnit): number | null {
+  if (pctOff(value, price) <= MAX_WEIGHT_DISCOUNT_PCT) return value;
+  const readings = (["kg", "lb", "100g"] as const)
+    .filter((u) => u !== priceUnit)
+    .map((u) => convertAmount(value, u, priceUnit))
+    .filter((v) => v > price * 1.005 && pctOff(v, price) <= MAX_WEIGHT_DISCOUNT_PCT);
+  return readings.length > 0 ? Math.min(...readings) : null;
 }
 
 function amountsWithUnit(text: string): Array<{ value: number; unit: OfferPriceUnit }> {
@@ -297,18 +335,23 @@ function resolveRegularPrice(
   const accept = (v: number | null): number | null =>
     v !== null && Number.isFinite(v) && v > price * 1.005 && v <= price * 12 ? round2(v) : null;
 
-  // 1. Mention explicite « Prix rég. »
-  const fromText = regularFromText(allText);
-  if (fromText) {
-    const unit = fromText.unit ?? priceUnit;
-    const value =
-      priceUnit && fromText.unit && fromText.unit !== priceUnit
-        ? convertAmount(fromText.value, fromText.unit, priceUnit)
-        : unit && priceUnit && unit !== priceUnit
-          ? convertAmount(fromText.value, unit, priceUnit)
-          : fromText.value;
-    const ok = accept(value);
-    if (ok !== null) return ok;
+  // 1. Mention explicite « Prix rég. » (deux écritures en deux unités : celle du % annoncé, sinon la
+  // plus prudente).
+  const textRegulars = regularsFromText(allText)
+    .map((c) => {
+      if (!priceUnit) return c.value;
+      if (c.unit) return capWeightRegular(convertAmount(c.value, c.unit, priceUnit), price);
+      return plausibleWeightRegular(c.value, price, priceUnit);
+    })
+    .map(accept)
+    .filter((v): v is number => v !== null);
+  if (textRegulars.length > 0) {
+    if (declaredPct !== null) {
+      return textRegulars.reduce((best, v) =>
+        Math.abs(pctOff(v, price) - declaredPct) < Math.abs(pctOff(best, price) - declaredPct) ? v : best
+      );
+    }
+    return Math.min(...textRegulars);
   }
 
   // 2. Second montant de même unité (ou convertible) dans `price_text`, qui n'est pas l'équivalent légal
@@ -317,7 +360,7 @@ function resolveRegularPrice(
     for (const a of equivalents) {
       const inPriceUnit = convertAmount(a.value, a.unit, priceUnit);
       if (near(inPriceUnit, price, 0.02)) continue; // « 4,34 $/kg » = 1,97 $/lb : simple équivalence
-      const ok = accept(inPriceUnit);
+      const ok = accept(capWeightRegular(inPriceUnit, price));
       if (ok !== null) return ok;
     }
   }
@@ -335,7 +378,8 @@ function resolveRegularPrice(
   }
 
   for (const raw of flippCandidates) {
-    let value = raw;
+    let value: number | null = raw;
+    if (priceUnit === "kg") value = plausibleWeightRegular(raw, price, priceUnit);
     if (priceUnit === "lb" || priceUnit === "100g") {
       const asLb = raw / LB_PER_KG; // hypothèse : Flipp a calculé au kilo
       const kgMentions = amountsWithUnit(allText).filter((a) => a.unit === "kg").map((a) => a.value);
@@ -351,6 +395,8 @@ function resolveRegularPrice(
         (declaredPct !== null && Math.abs(pctLb - declaredPct) + 3 < Math.abs(pctRaw - declaredPct));
       if (kgEvidence && priceUnit === "lb") value = asLb;
       if (kgEvidence && priceUnit === "100g") value = raw / 10;
+      // Sans preuve écrite, l'unité du régulier se déduit de sa vraisemblance (§4.3, prix « le 100 g »).
+      value = kgEvidence ? capWeightRegular(value, price) : plausibleWeightRegular(raw, price, priceUnit);
     }
     const ok = accept(value);
     if (ok !== null) return ok;
@@ -439,6 +485,8 @@ export function resolveOfferPricing(input: OfferPricingInput): OfferPricing {
       input.percentOff !== undefined &&
       input.percentOff > 0 &&
       input.percentOff < 95 &&
+      // Au poids, le % de Flipp au-delà de 75 % vient de la même confusion d'unités (§4.3).
+      !(priceUnit && input.percentOff > MAX_WEIGHT_DISCOUNT_PCT) &&
       !multiBuy
     ) {
       discountPercent = Math.round(input.percentOff);

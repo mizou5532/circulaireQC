@@ -11,29 +11,8 @@ import {
   sanitizePostalCode,
   searchFlyerItems,
 } from "@/lib/flipp";
-import {
-  detectDietaryTags,
-  detectLoyaltyReward,
-  detectShrinkflation,
-  formatCAD,
-} from "@/lib/pricing";
-import type { FlyerItem, GroceryAisle } from "@/lib/types";
-import { classifyAisle, estimateQuickDealScore10 } from "@/lib/pricing";
-import { passesFoodGuard } from "@/lib/query-relevance";
-
-/**
- * V3.5 (B22) — « Vedettes de la semaine » : UNIQUEMENT des aliments vendus par des épiceries
- * (plus jamais de chaîne zinguée Princess Auto à 0,99 $), triés par note d'aubaine /10.
- */
-function keepFoodDealsOnly(items: FlyerItem[], limit: number): FlyerItem[] {
-  return items
-    .map((it) => ({ ...it, aisle: classifyAisle(it.name, it.description) }))
-    .filter((it) => it.aisle !== "Pharmacie & maison" && passesFoodGuard(it, ""))
-    .map((it) => ({ it, score: it.price === null ? 0 : estimateQuickDealScore10(it) }))
-    .sort((a, b) => b.score - a.score || (a.it.price ?? 999) - (b.it.price ?? 999) || a.it.id - b.it.id)
-    .slice(0, limit)
-    .map((x) => x.it);
-}
+import type { FlyerItem } from "@/lib/types";
+import { liveOfferRefresher, selectTopDeals, topDealFromSnapshot } from "@/lib/weekly-strips";
 
 export const dynamic = "force-dynamic";
 
@@ -103,7 +82,7 @@ export async function GET(request: NextRequest) {
           });
         }
       }
-      const deals = keepFoodDealsOnly(Array.from(merged.values()), limit);
+      const deals = await selectTopDeals(Array.from(merged.values()), limit, liveOfferRefresher(postalCode));
       const dbStats = await getDatabaseSummaryStatsStore();
       return NextResponse.json({ postalCode, aisle, halalOnly: true, deals, dbStats });
     }
@@ -112,59 +91,10 @@ export async function GET(request: NextRequest) {
 
     // Sur-échantillonnage ×3 puis filtre alimentaire (les lignes non alimentaires sont écartées)
     const rows = await getTopWeeklyDealsStore({ postalCode, aisle, limit: Math.min(180, limit * 3) });
-    const rawDeals: FlyerItem[] = rows.map((r) => {
-      const discountPercent =
-        r.original_price && r.original_price > r.price
-          ? Math.round(((r.original_price - r.price) / r.original_price) * 100)
-          : null;
-
-      const unitInfo = r.unit_badge
-        ? {
-            quantity: 100,
-            rawUnit: r.unit_badge.includes("ml") ? "ml" : "g",
-            per100g: r.per_100g,
-            perLb: r.per_lb,
-            per100ml: r.per_100ml,
-            perUnit: null,
-            displayBadge: r.unit_badge,
-            secondaryBadge:
-              r.per_lb && !r.unit_badge.includes("/lb") ? `${formatCAD(r.per_lb)}/lb` : null,
-          }
-        : null;
-
-      return {
-        id: r.flyer_item_id,
-        flyerId: r.flyer_id,
-        merchant: r.merchant_name,
-        merchantId: r.merchant_id ?? undefined,
-        merchantLogo: null,
-        name: r.product_name,
-        brand: r.brand,
-        description: null,
-        saleStory: r.sale_story,
-        price: r.price,
-        originalPrice: r.original_price,
-        priceDisplay: formatCAD(r.price),
-        prePriceText: null,
-        postPriceText: null,
-        cutoutImageUrl: r.cutout_image_url,
-        validFrom: r.valid_from,
-        validTo: r.valid_to,
-        left: 0,
-        right: 0,
-        top: 0,
-        bottom: 0,
-        aisle: (r.aisle as GroceryAisle) || "Autres",
-        normalizedKey: r.normalized_key,
-        unitInfo,
-        discountPercent,
-        dietaryTags: detectDietaryTags(r.product_name, r.merchant_name, null, r.sale_story),
-        loyaltyInfo: detectLoyaltyReward(r.price, r.merchant_name, r.product_name, r.sale_story),
-        shrinkflation: detectShrinkflation(r.product_name, unitInfo),
-      };
-    });
-
-    const deals = keepFoodDealsOnly(rawDeals, limit);
+    // Audit déc. 2026 (§4 partout) : la base n'a souvent que la LISTE du circulaire ; le détail Flipp
+    // des offres retenues fait foi (condition membre, « 3 pour 5 $ », prix à la livre, vrai rabais).
+    const rawDeals: FlyerItem[] = rows.map(topDealFromSnapshot);
+    const deals = await selectTopDeals(rawDeals, limit, liveOfferRefresher(postalCode));
     const dbStats = await getDatabaseSummaryStatsStore();
     return NextResponse.json({ postalCode, aisle, halalOnly: false, deals, dbStats });
   } catch (error) {
