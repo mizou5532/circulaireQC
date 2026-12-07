@@ -18,6 +18,7 @@ import {
   detectShrinkflation,
   formatPriceDisplay,
   inferStandardQuebecUnitInfo,
+  unitPriceCheckOf,
   normalizeHttpsUrl,
   normalizeProductKey,
   parseNormalizedUnit,
@@ -474,6 +475,7 @@ export async function fetchFlyerDetail(
         aisle: classifyAisle(name, it.description),
         normalizedKey: normalizeProductKey(name),
         unitInfo,
+        unitPriceCheck: unitPriceCheckOf(unitInfo),
         discountPercent,
         dietaryTags: detectDietaryTags(name, flyer.merchant, it.description, it.sale_story),
         loyaltyInfo: detectLoyaltyReward(
@@ -690,6 +692,7 @@ export async function searchFlyerItemsWithStatus(
         aisle: classifyAisle(name, it.sale_story),
         normalizedKey: normalizeProductKey(name),
         unitInfo,
+        unitPriceCheck: unitPriceCheckOf(unitInfo),
         discountPercent,
         dietaryTags: detectDietaryTags(name, it.merchant_name, null, it.sale_story),
         loyaltyInfo: detectLoyaltyReward(
@@ -957,6 +960,7 @@ export function mergeItemWithDetail(it: FlyerItem, detail: EnrichedItemDetail): 
     multiBuy: useDetailPricing ? detail.multiBuy : (it.multiBuy ?? null),
     priceUnit: useDetailPricing ? detail.priceUnit : (it.priceUnit ?? null),
     unitInfo: mergedUnit,
+    unitPriceCheck: unitPriceCheckOf(mergedUnit),
     dietaryTags: Array.from(new Set([...(it.dietaryTags ?? []), ...(detail.dietaryTags ?? [])])),
     loyaltyInfo: it.loyaltyInfo ?? detail.loyaltyInfo,
     shrinkflation:
@@ -1044,7 +1048,7 @@ export async function enrichItemsWithDetails(
         it.postPriceText,
         it.saleStory
       );
-      if (inferred) return { ...it, unitInfo: inferred };
+      if (inferred) return { ...it, unitInfo: inferred, unitPriceCheck: unitPriceCheckOf(inferred) };
     }
     return it;
   });

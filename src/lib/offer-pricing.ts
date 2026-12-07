@@ -212,11 +212,9 @@ export function detectPriceUnit(
     input.saleStory,
     input.disclaimerText
   );
-  if (!info) return null;
-  if (info.rawUnit === "lb" && info.quantity === 1) return "lb";
-  if (info.rawUnit === "g" && !info.packCount && info.quantity === 1000 && info.perLb !== null) return "kg";
-  if (info.rawUnit === "g" && !info.packCount && info.quantity === 100 && info.perLb !== null) return "100g";
-  return null;
+  // Audit déc. 2026 (§4.5) : seulement quand le PRIX est au poids. Un sac de 100 g à 2,99 $ « /ch »
+  // (Pasquier) ou un café de 1 kg est un prix à l'article, pas « 2,99 $/100 g ».
+  return info?.pricedPer ?? null;
 }
 
 function convertAmount(value: number, from: OfferPriceUnit, to: OfferPriceUnit): number {
@@ -390,10 +388,30 @@ export function buildOfferPriceDisplay(
   return base;
 }
 
+/** Prix à l'unité écrit par le détaillant : « 3,99/CH », « 3,99 $ ch. », « ou 3,99 $ l'unité ». */
+const STATED_EACH_RE =
+  /(\d+(?:[.,]\d{1,2}))\s*\$?\s*(?:\/\s*(?:ch|ea|un)\b|\b(?:ch\.|chacun|chaque|l'unit[ée]))/i;
+
+/**
+ * Audit déc. 2026 (§4.5) : Kim Phat « 2 pour 5088,00 $ » alors que le texte dit « 3,99/CH ». Une offre
+ * groupée ne coûte jamais plus de 3 fois le prix à l'unité écrit : c'est un montant mal saisi chez
+ * Flipp, pas un prix. On n'affiche alors aucun prix (« Voir circulaire »).
+ */
+function isAbsurdGroupPrice(input: OfferPricingInput, multiBuy: MultiBuyPricing | null): boolean {
+  if (!multiBuy) return false;
+  const text = joinText([input.postPriceText, input.saleStory, input.description, input.disclaimerText]);
+  const m = text.match(STATED_EACH_RE) ?? text.match(SINGLE_PRICE_RE);
+  if (!m) return false;
+  const each = toNumber(m[1]);
+  return Number.isFinite(each) && each > 0 && multiBuy.total / multiBuy.quantity > each * 3;
+}
+
 export function resolveOfferPricing(input: OfferPricingInput): OfferPricing {
   const amount = parsePositiveAmount(input.rawPrice);
-  const multiBuy = detectMultiBuy(input, amount);
-  const price = multiBuy ? round2(multiBuy.total / multiBuy.quantity) : amount;
+  const detectedMultiBuy = detectMultiBuy(input, amount);
+  const absurd = isAbsurdGroupPrice(input, detectedMultiBuy);
+  const multiBuy = absurd ? null : detectedMultiBuy;
+  const price = absurd ? null : multiBuy ? round2(multiBuy.total / multiBuy.quantity) : amount;
 
   const member = price !== null ? detectMemberPricing(input, price) : null;
   const priceUnit = detectPriceUnit(price, input);

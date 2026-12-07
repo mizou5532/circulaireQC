@@ -7,7 +7,9 @@ import type { FlyerItem, FlyerTrapWarning } from "./types";
  */
 
 type DealLike = Pick<FlyerItem, "price"> &
-  Partial<Pick<FlyerItem, "memberPricing" | "multiBuy" | "unitPriceCheck" | "trapWarnings" | "dietaryTags">>;
+  Partial<
+    Pick<FlyerItem, "memberPricing" | "multiBuy" | "unitPriceCheck" | "unitInfo" | "trapWarnings" | "dietaryTags">
+  >;
 
 /** 🌙 Halal : seulement les produits qui portent le badge Halal (même règle que le Comparer). */
 export function isHalalBadgedDeal(item: Pick<FlyerItem, "dietaryTags">): boolean {
@@ -22,7 +24,7 @@ export function isTrapFreeDeal(item: DealLike): boolean {
   if (item.price === null || item.price === undefined || !(item.price > 0)) return false;
   if (item.memberPricing) return false;
   if (item.multiBuy) return false;
-  if (item.unitPriceCheck === "a_verifier") return false;
+  if (item.unitPriceCheck === "a_verifier" || item.unitInfo?.needsCheck) return false;
   return !(item.trapWarnings ?? []).some(
     (w) => w.type === "member_only" || w.type === "multi_buy_required"
   );

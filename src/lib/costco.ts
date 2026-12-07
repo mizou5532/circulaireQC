@@ -5,6 +5,7 @@ import {
   formatPriceDisplay,
   normalizeProductKey,
   parseNormalizedUnit,
+  unitPriceCheckOf,
 } from "./pricing";
 import { singleFlight } from "./async-tools";
 import { formatInstantRebateLabel } from "./offer-pricing";
@@ -312,6 +313,7 @@ function parseCostcoFigures(
       aisle,
       normalizedKey: normalizeProductKey(parsed.name),
       unitInfo,
+      unitPriceCheck: unitPriceCheckOf(unitInfo),
       discountPercent: parsed.discountPercent,
       isRebateOnly: parsed.isRebateOnly,
       instantRebateAmount: parsed.instantRebateAmount,

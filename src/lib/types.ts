@@ -84,6 +84,13 @@ export interface NormalizedUnitInfo {
   perContainerPrice?: number | null;
   perContainerBadge?: string | null;
   formatSummary?: string | null;
+  /**
+   * Audit déc. 2026 (§4.5) : le PRIX est au poids (« 4,77 $/lb », « 1,49 $/100 g »). Absent quand
+   * l'article a seulement un format (sac de 100 g à 2,99 $ : prix du sac, pas « 2,99 $/100 g »).
+   */
+  pricedPer?: "lb" | "kg" | "100g" | null;
+  /** Audit déc. 2026 (§4.5) : poids ou volume aberrant → « Prix à vérifier », aucun prix unitaire. */
+  needsCheck?: boolean;
 }
 
 export interface FlyerItem {

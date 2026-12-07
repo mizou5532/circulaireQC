@@ -222,9 +222,13 @@ export function analyzeProductAnatomy(input: {
 
   const container = detectContainerType(norm, unitInfo, identity.family);
 
+  // Audit déc. 2026 (§4.5) : un format « Prix à vérifier » (« 102 x 120 g » = 12,24 kg) n'est pas relu
+  // dans le texte : ni « 102 × 120 g », ni « 0,04 $/u. », ni « 12,24 kg » sur la carte.
+  const sizeUnknown = unitInfo?.needsCheck === true;
+
   // Determine pack count & per-container size
-  let packCount = unitInfo?.packCount ?? 1;
-  if (packCount <= 1) {
+  let packCount = sizeUnknown ? 1 : (unitInfo?.packCount ?? 1);
+  if (!sizeUnknown && packCount <= 1) {
     const pkMatch = norm.match(
       /\b(\d{1,3})\s*(?:x|×|canettes?|cannettes?|cans?|bouteilles?|bout\.?|pk|pack|paquets?|roul\.?|rouleaux|capsules?|dosettes?|un\.?|unites?)\b/
     );
@@ -262,6 +266,7 @@ export function analyzeProductAnatomy(input: {
   let perContainerBadge = unitInfo?.perContainerBadge ?? null;
 
   if (
+    !sizeUnknown &&
     perContainerPrice === null &&
     input.price !== null &&
     input.price > 0 &&

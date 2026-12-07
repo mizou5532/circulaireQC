@@ -154,6 +154,105 @@ export function parseNormalizedUnit(
   price: number | null,
   ...textParts: Array<string | null | undefined>
 ): NormalizedUnitInfo | null {
+  const info = parseNormalizedUnitRaw(price, ...textParts);
+  if (!info || price === null) return info;
+  return assessUnitPlausibility(info, price, textParts.filter(Boolean).join(" "));
+}
+
+/**
+ * Audit déc. 2026 (§4.5) : un poids déduit de plus de 5 kg (Babybel « 12,24 kg », café « 18,18 kg »)
+ * ou un prix au 100 g / 100 ml impossible (jambon « 0,01 $/100 g », lait « 104 L ») n'est jamais
+ * affiché comme un vrai prix unitaire : « Prix à vérifier », et aucun chiffre pour trier ou comparer.
+ * Les vrais grands formats écrits en toutes lettres (riz 10 kg, patates 50 lb) restent valides.
+ */
+function assessUnitPlausibility(info: NormalizedUnitInfo, price: number, text: string): NormalizedUnitInfo | null {
+  const deducedByMultiplication = (info.packCount ?? 0) >= 2;
+  const suspect =
+    (info.rawUnit === "g" &&
+      info.quantity > 5000 &&
+      (deducedByMultiplication || (info.per100g !== null && info.per100g < 0.03))) ||
+    (info.rawUnit === "ml" &&
+      (info.quantity > 30000 || (info.per100ml !== null && info.per100ml < 0.01)));
+  if (!suspect) return info;
+  // Hors épicerie (treuil « 4500 lb », bac de rangement « 102 L », sable de déglaçage « 20 kg »), le
+  // poids ou le volume est une capacité, pas un contenu : aucun prix au 100 g, seulement un prix à
+  // l'unité s'il est comptable (« paquet de 10 »). « Prix à vérifier » reste réservé à l'épicerie.
+  const aisle = classifyAisle(text);
+  if (aisle === "Autres" || aisle === "Pharmacie & maison") {
+    return parseCountUnit(price, text.replace(/\u00a0/g, " ").toLowerCase().replace(UNIT_PRICE_AMOUNT_RE, " "));
+  }
+  return {
+    ...info,
+    per100g: null,
+    perLb: null,
+    per100ml: null,
+    perUnit: null,
+    displayBadge: "Prix à vérifier",
+    // Jamais « ~Prix à vérifier » : l'écran ajoute « ~ » devant un prix estimé.
+    isEstimated: false,
+    secondaryBadge: null,
+    packCount: null,
+    containerType: null,
+    perContainerPrice: null,
+    perContainerBadge: null,
+    formatSummary: null,
+    pricedPer: null,
+    needsCheck: true,
+  };
+}
+
+/** Audit déc. 2026 (§4.5) : valeur du champ `unitPriceCheck` d'une offre. */
+export function unitPriceCheckOf(info: NormalizedUnitInfo | null | undefined): "a_verifier" | null {
+  return info?.needsCheck ? "a_verifier" : null;
+}
+
+/** Montants qui sont des PRIX UNITAIRES (« 6,21/100 g », « 11,19 $/kg », « 6,76$ / lb ») : jamais un format. */
+const UNIT_PRICE_AMOUNT_RE =
+  /\d+(?:[.,]\d{1,2})?\s*\$?\s*(?:\/|par|per)\s*(?:kg|lbs?|livres?|100\s*(?:g|ml))\b/g;
+
+/**
+ * « 102/120 g », « 100g / 199g », « 250 ou 300 g », « 1,77/1,89 L », « 1,5/2 kg » : deux formats
+ * possibles, jamais 102 × 120 g ni 77 × 1,89 L.
+ */
+function isAlternativeFormats(first: number, second: number, unit: string): boolean {
+  const lo = Math.min(first, second);
+  const hi = Math.max(first, second);
+  if (unit === "g" || unit === "ml") return lo >= 10 && lo >= hi * 0.25;
+  if (unit === "kg" || unit === "l") return lo >= 0.1 && lo >= hi * 0.25;
+  return false;
+}
+
+/** Fourchette de format : vrai prix unitaire min–max, tri sur le cas le moins favorable (V3.6, QA 2). */
+function buildRangeInfo(price: number, v1: number, v2: number, unit: string): NormalizedUnitInfo | null {
+  const lo = Math.min(v1, v2);
+  const hi = Math.max(v1, v2);
+  const worst = buildFromAmount(price, lo, unit);
+  const best = buildFromAmount(price, hi, unit);
+  if (!worst) return null;
+  if (!best || lo === hi) return { ...worst, isEstimated: true };
+  const unitWord = worst.rawUnit === "ml" ? "100ml" : "100g";
+  const bestVal = worst.rawUnit === "ml" ? best.per100ml : best.per100g;
+  const worstVal = worst.rawUnit === "ml" ? worst.per100ml : worst.per100g;
+  const fmtNum = (n: number | null) => (n === null ? "" : n.toFixed(2).replace(".", ","));
+  const fmtFormat = (n: number) => String(n).replace(".", ",");
+  return {
+    ...worst,
+    isEstimated: true,
+    // « 510/515 ml » : 0,68 $ aux deux bouts, on n'écrit pas « 0,68–0,68 ».
+    displayBadge:
+      bestVal === worstVal
+        ? `${formatCAD(worstVal ?? 0)}/${unitWord}`
+        : `${fmtNum(bestVal)}–${formatCAD(worstVal ?? 0)}/${unitWord}`,
+    secondaryBadge: `format variable ${fmtFormat(lo)}–${fmtFormat(hi)} ${unit === "l" ? "L" : unit}`,
+    // La carte montre « 📦 102–120 g », jamais le seul petit format (« 102 g »).
+    formatSummary: `${fmtFormat(lo)}–${fmtFormat(hi)} ${unit === "l" ? "L" : unit}`,
+  };
+}
+
+function parseNormalizedUnitRaw(
+  price: number | null,
+  ...textParts: Array<string | null | undefined>
+): NormalizedUnitInfo | null {
   if (price === null || price <= 0) return null;
 
   const text = stripRegularPriceMentions(
@@ -189,10 +288,19 @@ export function parseNormalizedUnit(
     !priceIsPerLbByValue &&
     (kgAmounts.some((k) => near(k, price)) || lbAmounts.some((l) => near(l * (1000 / GRAMS_PER_LB), price)));
   // Comptoir (charcuterie, fromages, poissons fumés) : « 4,19 $ le 100 g — 19,01 $/lb ».
+  // Audit déc. 2026 (§4.5) : « 1,10 $ 100G » + « 11.00kg » (jambon Fletcher) = 1,10 $ le 100 g.
+  const per100gAmounts = amountPer("100\\s*g");
+  const kgLabels = Array.from(text.matchAll(/(\d+(?:[.,]\d{1,2})?)\s*\$?\s*kg\b/g))
+    .map((m) => Number.parseFloat(m[1].replace(",", ".")))
+    .filter((n) => Number.isFinite(n) && n > 0);
+  const hundredGramsLabel = /(?:^|[^\d.,])100\s*g\b/.test(text);
   const priceIsPer100gByValue =
     !priceIsPerLbByValue &&
     !priceIsPerKgByValue &&
-    (lbAmounts.some((l) => near(l, price * (GRAMS_PER_LB / 100))) || kgAmounts.some((k) => near(k, price * 10)));
+    (per100gAmounts.some((a) => near(a, price)) ||
+      lbAmounts.some((l) => near(l, price * (GRAMS_PER_LB / 100))) ||
+      kgAmounts.some((k) => near(k, price * 10)) ||
+      (hundredGramsLabel && kgLabels.some((k) => near(k, price * 10))));
   if (priceIsPer100gByValue) {
     const per100g = Math.round(price * 100) / 100;
     const perLb = Math.round((price * (GRAMS_PER_LB / 100)) * 100) / 100;
@@ -205,15 +313,23 @@ export function parseNormalizedUnit(
       perUnit: null,
       displayBadge: `${formatCAD(per100g)}/100g`,
       secondaryBadge: `${formatCAD(perLb)}/lb`,
+      pricedPer: "100g",
     };
   }
   // Un montant « 11,19 $/kg » qui n'est ni le prix ni son équivalent légal parle d'autre chose (autre
   // format, prix régulier mal saisi) : il ne dit rien de l'unité du prix courant. Seuls les jetons
   // d'unité SANS montant (« /lb », « LB », « au kg ») ou les montants qui correspondent comptent.
-  const unitText =
+  // Audit déc. 2026 (§4.5) : idem pour « 2.57-6.21/100 g » (prix unitaire calculé par le détaillant).
+  const unitText = (
     priceIsPerLbByValue || priceIsPerKgByValue
       ? text
-      : text.replace(/\d+(?:[.,]\d{1,2})?\s*\$?\s*(?:\/|par|per)\s*(?:kg|lbs?|livres?)\b/g, " ");
+      : text.replace(/\d+(?:[.,]\d{1,2})?\s*\$?\s*(?:\/|par|per)\s*(?:kg|lbs?|livres?)\b/g, " ")
+  ).replace(/\d+(?:[.,]\d{1,2})?\s*\$?\s*(?:\/|par|per)\s*100\s*g\b/g, " ");
+  // Les formats (poids, volume, nombre) se lisent sans les prix unitaires : « 6.21/100 g » n'est pas
+  // une caisse de 21 × 100 g.
+  // Le montant retiré laisse une coupure : « 16 - 20 PAR LB 1,36 KG » (crevettes) ne devient jamais
+  // une fourchette « 16 – 1,36 kg ».
+  const formatText = text.replace(UNIT_PRICE_AMOUNT_RE, " ; ");
 
   // Direct per-lb pricing (very common for Quebec produce & meat: "3,99 $/lb" or "/lb").
   // V3.5 (P0-4) : Flipp envoie souvent `post_price_text = "LB"` / `"LBS"` SANS barre oblique ;
@@ -237,6 +353,7 @@ export function parseNormalizedUnit(
       perUnit: null,
       displayBadge: `${formatCAD(perLb)}/lb`,
       secondaryBadge: `${formatCAD(per100g)}/100g`,
+      pricedPer: "lb",
     };
   }
 
@@ -253,6 +370,7 @@ export function parseNormalizedUnit(
       perUnit: null,
       displayBadge: `${formatCAD(per100g)}/100g`,
       secondaryBadge: `${formatCAD(perLb)}/lb`,
+      pricedPer: "kg",
     };
   }
 
@@ -269,42 +387,54 @@ export function parseNormalizedUnit(
       perUnit: null,
       displayBadge: `${formatCAD(per100g)}/100g`,
       secondaryBadge: `${formatCAD(perLb)}/lb`,
+      pricedPer: "100g",
     };
   }
 
   // Multipack weight/volume: "6 x 100 g", "12 x 355 ml", "4x125g", "24/355 ml", "24 canettes de 355 ml",
   // "12 bout. 341 ml", "caisse de 24 (355 ml)" — V3.5 (P1-9) + V4 (packCount & $/can. préservés!)
   const multiMass =
-    text.match(
-      /\b(\d{1,3})\s*(x|×|\/|canettes?|cannettes?|cans?|bouteilles?|bout\.?|btl\.?|bottles?|pk|pack|paquets?|emballages?|sachets?|boites?|boîtes?|contenants?|pots?|un\.?)\s*(?:de\s*|of\s*|x\s*|×\s*)?\(?\s*(\d+(?:[.,]\d+)?)\s*(kg|g|ml|l|oz)\b/
+    formatText.match(
+      /(?<![\d.,])\b(\d{1,3})\s*(x|×|\/|canettes?|cannettes?|cans?|bouteilles?|bout\.?|btl\.?|bottles?|pk|pack|paquets?|emballages?|sachets?|boites?|boîtes?|contenants?|pots?|un\.?)\s*(?:de\s*|of\s*|x\s*|×\s*)?\(?\s*(\d+(?:[.,]\d+)?)\s*(kg|g|ml|l|oz)\b/
     ) ??
-    text.match(/\b(caisse|paquet|emballage|boite|boîte)\s*de\s*(\d{1,3})\b[^\d]{0,24}?(\d+(?:[.,]\d+)?)\s*(ml|l|g|kg|oz)\b/);
+    formatText.match(/\b(caisse|paquet|emballage|boite|boîte)\s*de\s*(\d{1,3})\b[^\d]{0,24}?(\d+(?:[.,]\d+)?)\s*(ml|l|g|kg|oz)\b/);
   if (multiMass) {
     const isCaissePattern = /^(caisse|paquet|emballage|boite|boîte)$/i.test(multiMass[1]);
     const mult = Number.parseInt(isCaissePattern ? multiMass[2] : multiMass[1], 10);
     const sepToken = isCaissePattern ? multiMass[1] : multiMass[2];
     const val = Number.parseFloat((isCaissePattern ? multiMass[3] : multiMass[3]).replace(",", "."));
     const unit = isCaissePattern ? multiMass[4] : multiMass[4];
-    if (mult >= 2 && mult <= 120 && val > 0) {
+    // Audit déc. 2026 (§4.5) : « 102/120 g » (Babybel) = 102 g ou 120 g, pas 102 × 120 g = 12,24 kg.
+    // Un entier avant « / » suivi de litres ou de kilos reste un nombre de contenants (« 6/1,5 L »).
+    const alternativeFormats = sepToken === "/" && (unit === "g" || unit === "ml") && isAlternativeFormats(mult, val, unit);
+    if (!alternativeFormats && mult >= 2 && mult <= 120 && val > 0) {
       const built = guardBeveragePlausibility(buildFromAmount(price, mult * val, unit), text);
       if (!built) return null;
       const perContainerPrice = Math.round((price / mult) * 100) / 100;
       const normText = normalizeSearchText(text);
       let containerType = "unité";
       let shortContainer = "u.";
-      if (/canette|cannette|can\b|red bull|monster|rockstar|guru|celsius|bubly|pepsi|coca|coke|sprite|7up|biere|seltzer/.test(normText) && (unit === "ml" || unit === "l")) {
+      // Audit déc. 2026 (§4.5) : des mots entiers seulement. « entrepôt » (Costco) n'est pas un pot,
+      // « bout de côtes » n'est pas une bouteille, « pacanes » n'est pas une canette.
+      const containerText = `${sepToken} ${normText}`;
+      if (
+        // Mots entiers pour « canette » (jamais « pacanes »), début de mot pour les marques (« PepsiCo »).
+        (/\b(?:canettes?|cannettes?|cans?)\b/.test(normText) ||
+          /\b(?:red bull|monster|rockstar|guru|celsius|bubly|pepsi|coca|coke|sprite|7up|biere|seltzer)/.test(normText)) &&
+        (unit === "ml" || unit === "l")
+      ) {
         containerType = "canette";
         shortContainer = "can.";
-      } else if (/bouteille|bout\.?|btl|bottle/.test(`${sepToken} ${normText}`)) {
+      } else if (/^bout/.test(sepToken) || /\b(?:bouteilles?|btl|bottles?)\b/.test(containerText)) {
         containerType = "bouteille";
         shortContainer = "bout.";
-      } else if (/pot|yogourt|yaourt|compote/.test(`${sepToken} ${normText}`)) {
+      } else if (/\b(?:pots?|yogourts?|yaourts?|compotes?)\b/.test(containerText)) {
         containerType = "pot";
         shortContainer = "pot";
-      } else if (/sachet|barre|biscuit|granola/.test(`${sepToken} ${normText}`)) {
+      } else if (/\b(?:sachets?|barres?|biscuits?|granola)\b/.test(containerText)) {
         containerType = "sachet";
         shortContainer = "sach.";
-      } else if (/boite|boîte/.test(`${sepToken} ${normText}`)) {
+      } else if (/\bbo[iî]tes?\b/.test(containerText)) {
         containerType = "boîte";
         shortContainer = "boîte";
       }
@@ -322,34 +452,32 @@ export function parseNormalizedUnit(
   }
 
   // Range weight/volume: e.g. "400 à 454 g" or "400-454g" -> take upper/typical value
-  const rangeMass = text.match(/(\d+(?:[.,]\d+)?)\s*(?:-|à|a)\s*(\d+(?:[.,]\d+)?)\s*(kg|g|ml|l|lb|oz)\b/);
+  // V3.6 (QA 2) : plus de point milieu inventé (« 162–212 g » ≠ 187 g). On affiche la VRAIE
+  // fourchette de prix unitaire (« 1,65–2,15 $/100g ») et on trie sur le cas le moins favorable
+  // (plus petit format = prix unitaire le plus élevé) : l'article n'est jamais avantagé à tort.
+  const rangeMass = formatText.match(/(\d+(?:[.,]\d+)?)\s*(?:-|à|a)\s*(\d+(?:[.,]\d+)?)\s*(kg|g|ml|l|lb|oz)\b/);
   if (rangeMass) {
     const v1 = Number.parseFloat(rangeMass[1].replace(",", "."));
     const v2 = Number.parseFloat(rangeMass[2].replace(",", "."));
-    const unit = rangeMass[3];
-    // V3.6 (QA 2) : plus de point milieu inventé (« 162–212 g » ≠ 187 g). On affiche la VRAIE
-    // fourchette de prix unitaire (« 1,65–2,15 $/100g ») et on trie sur le cas le moins favorable
-    // (plus petit format = prix unitaire le plus élevé) : l'article n'est jamais avantagé à tort.
-    const lo = Math.min(v1, v2);
-    const hi = Math.max(v1, v2);
-    const worst = buildFromAmount(price, lo, unit);
-    const best = buildFromAmount(price, hi, unit);
-    if (!worst) return null;
-    if (!best || lo === hi) return { ...worst, isEstimated: true };
-    const unitWord = worst.rawUnit === "ml" ? "100ml" : "100g";
-    const bestVal = worst.rawUnit === "ml" ? best.per100ml : best.per100g;
-    const worstVal = worst.rawUnit === "ml" ? worst.per100ml : worst.per100g;
-    const fmtNum = (n: number | null) => (n === null ? "" : n.toFixed(2).replace(".", ","));
-    return {
-      ...worst,
-      isEstimated: true,
-      displayBadge: `${fmtNum(bestVal)}–${formatCAD(worstVal ?? 0)}/${unitWord}`,
-      secondaryBadge: `format variable ${String(v1).replace(".", ",")}–${String(v2).replace(".", ",")} ${unit}`,
-    };
+    return buildRangeInfo(price, v1, v2, rangeMass[3]);
+  }
+
+  // Audit déc. 2026 (§4.5) : « 102/120 G », « 100g / 199g », « 250 ou 300 g », « 1,52/2 L » = deux formats.
+  const altMass = formatText.match(
+    /(?<![\d.,])\b(\d+(?:[.,]\d+)?)\s*(kg|g|ml|l)?\s*(?:\/|\bou\b)\s*(\d+(?:[.,]\d+)?)\s*(kg|g|ml|l)\b/
+  );
+  // Lot de produits différents (« CHOCOLAT 400 G OU MERCI 210/250 G ») : le premier format écrit
+  // reste celui qu'on calcule, comme avant ; la paire « a/b » ne compte que si elle vient en premier.
+  const firstSingleIndex = formatText.search(/\b\d+(?:[.,]\d+)?\s*(?:kg|g|ml|l|lb|livres?|oz)\b/);
+  const altComesFirst = altMass !== null && (firstSingleIndex < 0 || (altMass.index ?? 0) <= firstSingleIndex);
+  if (altMass && altComesFirst && (!altMass[2] || altMass[2] === altMass[4])) {
+    const v1 = Number.parseFloat(altMass[1].replace(",", "."));
+    const v2 = Number.parseFloat(altMass[3].replace(",", "."));
+    if (isAlternativeFormats(v1, v2, altMass[4])) return buildRangeInfo(price, v1, v2, altMass[4]);
   }
 
   // Standard weight/volume: e.g. "454 g", "1,5 kg", "2 l", "750 ml", "2 lb"
-  const singleMass = text.match(/\b(\d+(?:[.,]\d+)?)\s*(kg|g|ml|l|lb|livres?|oz)\b/);
+  const singleMass = formatText.match(/\b(\d+(?:[.,]\d+)?)\s*(kg|g|ml|l|lb|livres?|oz)\b/);
   if (singleMass) {
     const val = Number.parseFloat(singleMass[1].replace(",", "."));
     const unit = singleMass[2].startsWith("livre") ? "lb" : singleMass[2];
@@ -358,12 +486,12 @@ export function parseNormalizedUnit(
     }
   }
 
-  return parseCountUnit(price, text);
+  return parseCountUnit(price, formatText);
 }
 
 /** Mots non alimentaires pour lesquels un $/100 g ou $/100 ml n'a aucun sens. */
 const NON_FOOD_UNIT_GUARD =
-  /\b(friteuses?|poeles? (?:a frire|antiadhesives?|en fonte)|chaudrons?|casseroles? (?:en|antiadhesive)|mijoteuses?|bouilloires?|cafetieres?|grille[\s-]?pain|melangeurs?|robots? culinaires?|aspirateurs?|papier hygienique|essuie[\s-]?tout|mouchoirs?|gobelets?|assiettes?|sacs? a (?:ordures|dechets|sandwich)|contenants? (?:alimentaires|hermetiques)|papier aluminium|pellicule plastique|revlon|rimmel|maybelline|l'?oreal|nivea|aveeno|lotions?|shampo?o?ings?|revitalisant|gel douche|savons?|dentifrice|deodorants?|maquillage|cosmetiques?|levres|vernis|parfums? (?:pour|eau de)|eau de (?:toilette|cologne|parfum)|bougies?|guitares?|jouets?|lego)\b/;
+  /\b(friteuses?|poeles? (?:a frire|antiadhesives?|en fonte)|chaudrons?|casseroles? (?:en|antiadhesive)|mijoteuses?|bouilloires?|cafetieres?|grille[\s-]?pain|melangeurs?|robots? culinaires?|aspirateurs?|papier hygienique|essuie[\s-]?tout|mouchoirs?|gobelets?|assiettes?|sacs? a (?:ordures|dechets|sandwich)|contenants? (?:alimentaires|hermetiques)|papier aluminium|pellicule plastique|revlon|rimmel|maybelline|l'?oreal|nivea|aveeno|lotions?|shampo?o?ings?|revitalisant|gel douche|savons?|dentifrice|deodorants?|maquillage|cosmetiques?|levres|vernis|parfums? (?:pour|eau de)|eau de (?:toilette|cologne|parfum)|bougies?|guitares?|jouets?|lego|rangement|poubelles?|glacieres?|treuils?|crics?|sangles?|arrimage|paracordes?|cordes? de (?:remorquage|recuperation)|chariots?|ridoirs?|aimants?|laveuses? a pression|nettoyeurs? de surface|etageres?|cuves? a lavage|bacs? a (?:loquets|fumier)|sapins? (?:artificiels?|floques?|pre[\s-]?illumines?)|sable et sel|deglacants?|lbs?\/po|charge (?:maximale|de travail)|capacite)\b/;
 
 /** Une bière/boisson à plus de 15 $/100 ml = volume de caisse manquant : on refuse le prix unitaire. */
 function guardBeveragePlausibility(
@@ -377,14 +505,79 @@ function guardBeveragePlausibility(
   return info;
 }
 
+const COUNT_TOKENS =
+  "un\\.?|unités?|roul\\.?|rouleaux|sachets?|tranches?|canettes?|cannettes?|cans?|bouteilles?|bout\\.?|capsules?|dosettes?|t[\\s-]?discs?|œufs?|oeufs?|barres?|emballages?|pk|pack|gobelets?|assiettes?|feuilles|mouchoirs|couches|lingettes|sacs|serviettes|brosses|piles|cartouches?";
+
+function containerForCountToken(token: string): { containerType: string; shortContainer: string; pluralWord: string } {
+  if (/^can/.test(token)) return { containerType: "canette", shortContainer: "can.", pluralWord: "canettes" };
+  if (/^bout/.test(token)) return { containerType: "bouteille", shortContainer: "bout.", pluralWord: "bouteilles" };
+  if (/^roul/.test(token)) return { containerType: "rouleau", shortContainer: "roul.", pluralWord: "rouleaux" };
+  if (/^(capsule|dosette|disque)/.test(token)) return { containerType: "capsule", shortContainer: "caps.", pluralWord: "capsules" };
+  if (/^oeuf/.test(token)) return { containerType: "œuf", shortContainer: "œuf", pluralWord: "œufs" };
+  if (/^tranche/.test(token)) return { containerType: "tranche", shortContainer: "tr.", pluralWord: "tranches" };
+  if (/^sachet/.test(token)) return { containerType: "sachet", shortContainer: "sach.", pluralWord: "sachets" };
+  if (/^barre/.test(token)) return { containerType: "barre", shortContainer: "barre", pluralWord: "barres" };
+  return { containerType: "unité", shortContainer: "u.", pluralWord: "unités" };
+}
+
 function parseCountUnit(price: number, text: string): NormalizedUnitInfo | null {
-  // Unit counts: e.g. "12 rouleaux", "18 un.", "24 canettes", "6 muffins", "50 gobelets"
-  const countMatch = text.match(
-    /\b(\d+)\s*(un\.?|unités?|roul\.?|rouleaux|sachets?|tranches?|canettes?|cannettes?|cans?|bouteilles?|bout\.?|capsules?|dosettes?|œufs?|oeufs?|barres?|emballages?|pk|pack|gobelets?|assiettes?|feuilles|mouchoirs|couches|lingettes|sacs|serviettes|brosses|piles)\b/
+  // Audit déc. 2026 (§4.5) : « T-Disc 8-16 un. », « 8 / 16 unités » = deux formats. Le prix par
+  // capsule va de 0,37 $ à 0,75 $ (jamais « 5,96 $/caps. » ni le seul cas favorable) ; on trie sur
+  // le cas le moins favorable, comme pour les poids.
+  const countRange = text.match(
+    new RegExp(`\\b(\\d{1,3})\\s*(?:-|–|à|a|\\/|ou)\\s*(\\d{1,3})\\s*(${COUNT_TOKENS})(?![\\p{L}])`, "u")
   );
-  if (countMatch) {
-    const count = Number.parseInt(countMatch[1], 10);
-    const token = normalizeSearchText(countMatch[2] ?? "");
+  if (countRange) {
+    const lo = Math.min(Number.parseInt(countRange[1], 10), Number.parseInt(countRange[2], 10));
+    const hi = Math.max(Number.parseInt(countRange[1], 10), Number.parseInt(countRange[2], 10));
+    if (lo >= 2 && hi <= 500 && lo < hi) {
+      const worst = Math.round((price / lo) * 100) / 100;
+      const best = Math.round((price / hi) * 100) / 100;
+      const { containerType, shortContainer, pluralWord } = containerForCountToken(
+        normalizeSearchText(countRange[3] ?? "")
+      );
+      const fmtNum = (n: number) => n.toFixed(2).replace(".", ",");
+      return {
+        quantity: lo,
+        rawUnit: "u.",
+        per100g: null,
+        perLb: null,
+        per100ml: null,
+        perUnit: worst,
+        displayBadge: `${fmtNum(best)}–${formatCAD(worst)}/u.`,
+        secondaryBadge: `format variable ${lo}–${hi} ${pluralWord}`,
+        isEstimated: true,
+        packCount: lo,
+        containerType,
+        perContainerPrice: worst,
+        perContainerBadge: `${fmtNum(best)}–${formatCAD(worst)}/${shortContainer}`,
+        formatSummary: `${lo} à ${hi} ${pluralWord}`,
+      };
+    }
+  }
+
+  // Unit counts: e.g. "12 rouleaux", "18 un.", "24 canettes", "6 muffins", "50 gobelets"
+  // Audit déc. 2026 (§4.5) : « paquet de 18 » (rasoirs Gillette Costco : 51,99 $ / 18 = 2,89 $/u.) ;
+  // « 2 x 25 unités » = 50 unités. Un « paquet de N » proposé comme autre choix (« rôtissoire ou
+  // paq. de 6 moules ») ne donne pas de prix à l'unité : le prix vaut aussi pour l'autre article.
+  const packOfCount = text.match(
+    new RegExp(`(?<![\\d.,])\\b(\\d{1,2})\\s*[x×]\\s*(\\d{1,3})\\s*(${COUNT_TOKENS})(?![\\p{L}])`, "u")
+  );
+  // Viandes, poissons, fruits et légumes se vendent souvent au poids : « Paq. de 3 poitrines de poulet »
+  // à 6,34 $ = 6,34 $/lb (Walmart), jamais 2,11 $ la poitrine.
+  const soldByWeightAisle = /^(?:Viandes|Fruits)/.test(classifyAisle(text));
+  const countMatch =
+    text.match(new RegExp(`\\b(\\d+)\\s*(${COUNT_TOKENS})(?![\\p{L}])`, "u")) ??
+    (soldByWeightAisle
+      ? null
+      : text.match(
+          /(?<!\bou\s{1,3})\b(?:paquets?|paq\.?|emballages?)\s+de\s+(\d{1,3})\b(?!\s*(?:[.,]\d+)?\s*(?:kg|g|mg|ml|l|lb|oz|%))/
+        ));
+  if (packOfCount || countMatch) {
+    const count = packOfCount
+      ? Number.parseInt(packOfCount[1], 10) * Number.parseInt(packOfCount[2], 10)
+      : Number.parseInt(countMatch![1], 10);
+    const token = normalizeSearchText((packOfCount ? packOfCount[3] : countMatch![2]) ?? "");
     if (count > 1 && count <= 500) {
       const perUnit = Math.round((price / count) * 100) / 100;
       let containerType = "unité";
@@ -402,7 +595,7 @@ function parseCountUnit(price: number, text: string): NormalizedUnitInfo | null 
         containerType = "rouleau";
         shortContainer = "roul.";
         pluralWord = "rouleaux";
-      } else if (/^(capsule|dosette)/.test(token)) {
+      } else if (/^(capsule|dosette|disque)/.test(token)) {
         containerType = "capsule";
         shortContainer = "caps.";
         pluralWord = "capsules";
@@ -489,7 +682,8 @@ function buildFromAmount(price: number, amount: number, unit: string): Normalize
 }
 
 export function formatPackSizeLabel(unitInfo: NormalizedUnitInfo | null): string | null {
-  if (!unitInfo) return null;
+  // Audit déc. 2026 (§4.5) : jamais le poids aberrant d'un « Prix à vérifier » (« 12,24 kg »).
+  if (!unitInfo || unitInfo.needsCheck) return null;
   if (unitInfo.rawUnit === "lb" && unitInfo.quantity === 1) return "/lb";
   if (unitInfo.rawUnit === "g") {
     if (unitInfo.quantity >= 1000) {
@@ -558,7 +752,35 @@ export function inferStandardQuebecUnitInfo(
     }
   }
 
-  // 2. Fresh carton of eggs (standard Quebec dozen when neither 6/18/24/30 nor egg-based product is mentioned)
+  // 2. Audit déc. 2026 (§4.5) : œufs dont le nombre est écrit (« Calibre gros 18 » chez Bonichoix,
+  // 5,99 $ → 0,33 $/œuf, et non 0,50 $ calculé sur une douzaine supposée).
+  const isFreshEggs =
+    /\boeufs?\b/.test(norm) &&
+    !/\b(chocolat|nouilles|pates|salade|liquide|blancs d|paques|kinder|cadbury|rouleaux|egg roll)\b/.test(norm);
+  const eggCount = isFreshEggs
+    ? norm.match(/\b(6|12|15|18|24|30)\b(?!\s*(?:[.,]\d|g\b|kg\b|ml\b|l\b|lb\b|oz\b|%|\$|x\b))/)
+    : null;
+  if (eggCount && price >= 1.49 && price <= 15) {
+    const count = Number.parseInt(eggCount[1], 10);
+    const perUnit = Math.round((price / count) * 100) / 100;
+    return {
+      quantity: count,
+      rawUnit: "u.",
+      per100g: null,
+      perLb: null,
+      per100ml: null,
+      perUnit,
+      displayBadge: `${formatCAD(perUnit)}/u.`,
+      secondaryBadge: `${count} œufs`,
+      packCount: count,
+      containerType: "œuf",
+      perContainerPrice: perUnit,
+      perContainerBadge: `${formatCAD(perUnit)}/œuf`,
+      formatSummary: `${count} œufs`,
+    };
+  }
+
+  // 3. Fresh carton of eggs (standard Quebec dozen when neither 6/18/24/30 nor egg-based product is mentioned)
   if (
     /\boeufs?\b/.test(norm) &&
     !/\b(chocolat|nouilles|pates|salade|liquide|blancs d|paques|kinder|cadbury|rouleaux|egg roll|6|18|24|30)\b/.test(

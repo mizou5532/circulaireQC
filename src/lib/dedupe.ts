@@ -180,8 +180,10 @@ export function collapsePriceVariants<T extends FlyerItem>(items: T[]): T[] {
 
 /** « aussi 7,99 $ dans ce circulaire » (ou « aussi 7,99 $ et 8,49 $ »). */
 export function priceVariantsLabel(variants: FlyerPriceVariant[] | undefined): string | null {
-  if (!variants || variants.length === 0) return null;
-  const list = variants.map((v) => v.priceDisplay);
+  // Audit déc. 2026 (§4.5) : une variante sans prix (montant illisible chez Flipp) n'ajoute rien.
+  const priced = (variants ?? []).filter((v) => v.price !== null && v.price > 0);
+  if (priced.length === 0) return null;
+  const list = priced.map((v) => v.priceDisplay);
   const joined = list.length === 1 ? list[0] : `${list.slice(0, -1).join(", ")} et ${list[list.length - 1]}`;
   return `Aussi ${joined} dans ce circulaire (autre format ou offre)`;
 }
