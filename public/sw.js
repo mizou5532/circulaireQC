@@ -7,8 +7,13 @@
 //  - /_next/static/* : fichiers à empreinte (immuables) → cache d'abord, sans risque.
 //  - /api/* : réseau d'abord, cache seulement hors ligne (en magasin sans réseau).
 //  - Changer CACHE_VERSION à chaque changement de stratégie purge tous les anciens caches.
-const CACHE_VERSION = "circulaireqc-v4.3.0";
-const STATIC_ASSETS = ["/manifest.json", "/icons/icon-192.png", "/icons/icon-512.png"];
+const CACHE_VERSION = "circulaireqc-v4.4.0";
+const STATIC_ASSETS = [
+  "/manifest.json",
+  "/icons/icon-192.png",
+  "/icons/icon-512.png",
+  "/wasm/zxing_reader.wasm",
+];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -48,8 +53,8 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Fichiers Next.js à empreinte : immuables → cache d'abord.
-  if (url.pathname.startsWith("/_next/static/")) {
+  // Fichiers Next.js à empreinte et moteur WASM auto-hébergé : immuables → cache d'abord.
+  if (url.pathname.startsWith("/_next/static/") || url.pathname.startsWith("/wasm/")) {
     event.respondWith(
       caches.match(request).then(
         (cached) =>

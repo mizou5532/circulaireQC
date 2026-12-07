@@ -595,3 +595,24 @@ body {
 .pb-safe {
   padding-bottom: max(0.65rem, env(safe-area-inset-bottom));
 }
+
+/* Barcode scanner animated viewfinder laser line */
+@keyframes qc-scan-laser {
+  0% {
+    transform: translateY(-38px);
+    opacity: 0.45;
+  }
+  50% {
+    transform: translateY(38px);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(-38px);
+    opacity: 0.45;
+  }
+}
+
+.qc-scan-laser {
+  animation: qc-scan-laser 2.1s ease-in-out infinite;
+}
+

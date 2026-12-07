@@ -1,6 +1,7 @@
 import { matchesQueryIntent, passesFoodGuard } from "./query-relevance";
 import { buildProductAnalytics } from "./analytics";
 import { normalizeAppearance, type UserAppearanceSettings } from "./appearance";
+import { lookupBarcodeAndPromos } from "./barcode-service";
 import {
   enrichFlyerItemsWithDetails,
   fetchFlyerDetail,
@@ -1645,67 +1646,40 @@ export async function executeAiTool(
 
       case "lookup_barcode": {
         const cleanCode = asString(args.code).replace(/[^0-9]/g, "");
-        if (cleanCode.length < 8 || cleanCode.length > 14) {
-          return { ok: false, error: "Code-barres invalide (entre 8 et 14 chiffres requis)." };
+        if (cleanCode.length < 6 || cleanCode.length > 14) {
+          return { ok: false, error: "Code-barres invalide (entre 6 et 14 chiffres requis)." };
         }
         const postalCode = sanitizePostalCode(asString(args.postalCode) || profile.postalCode);
-        const offRes = await fetch(
-          `https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(
-            cleanCode
-          )}.json?fields=product_name_fr,product_name,brands,quantity,image_front_small_url,image_url,labels_tags`,
-          {
-            headers: { "User-Agent": "CirculaireQC-AI/1.0 (https://circulaire-qc.vercel.app)" },
-            signal: AbortSignal.timeout(8000),
-          }
-        );
-        if (!offRes.ok) {
-          return { ok: false, error: "Open Food Facts temporairement indisponible." };
+        const { result, httpStatus } = await lookupBarcodeAndPromos({
+          code: cleanCode,
+          postalCode,
+        });
+        if (!result.found && httpStatus >= 500) {
+          return { ok: false, error: result.error ?? "Base de codes-barres temporairement indisponible." };
         }
-        const offData = (await offRes.json()) as {
-          status?: number;
-          product?: {
-            product_name_fr?: string;
-            product_name?: string;
-            brands?: string;
-            quantity?: string;
-            image_front_small_url?: string;
-            image_url?: string;
-            labels_tags?: string[];
-          };
-        };
-        if (offData.status !== 1 || !offData.product) {
-          return { ok: true, data: { found: false, code: cleanCode, offers: [] } };
-        }
-        const p = offData.product;
-        const productName = (p.product_name_fr || p.product_name || "").trim();
-        const brand = (p.brands || "").split(",")[0]?.trim() || "";
-        const searchTerms = [brand, productName.split(/\s+/).slice(0, 3).join(" ")]
-          .filter(Boolean)
-          .join(" ")
-          .trim();
-        let offers = searchTerms
-          ? await searchFlyerItems(searchTerms, postalCode).catch(() => [])
-          : [];
-        if (offers.length === 0 && productName) {
-          offers = await searchFlyerItems(
-            productName.split(/\s+/).slice(0, 2).join(" "),
-            postalCode
-          ).catch(() => []);
-        }
-        offers.sort((a, b) => (a.price ?? 999) - (b.price ?? 999));
-
         return {
           ok: true,
           data: {
-            found: true,
-            code: cleanCode,
-            product: {
-              name: productName || `Produit ${cleanCode}`,
-              brand,
-              quantity: (p.quantity || "").trim(),
-              isHalalLabeled: (p.labels_tags ?? []).some((t) => t.toLowerCase().includes("halal")),
-            },
-            offers: offers.slice(0, 10).map(summarizeFlyerItem),
+            found: result.found,
+            code: result.code,
+            formattedCode: result.formattedCode,
+            symbology: result.symbology,
+            product: result.product
+              ? {
+                  name: result.product.name,
+                  brand: result.product.brand,
+                  quantity: result.product.quantity,
+                  isHalalLabeled: result.product.isHalalLabeled,
+                  source: result.product.source,
+                }
+              : null,
+            promoVerdict: result.promoVerdict ?? null,
+            offers: result.annotatedOffers.slice(0, 10).map((a) => ({
+              ...summarizeFlyerItem(a.offer),
+              matchLevel: a.matchLevel,
+              timingStatus: a.timingStatus,
+              caution: a.caution,
+            })),
           },
         };
       }

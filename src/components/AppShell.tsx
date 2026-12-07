@@ -2771,19 +2771,54 @@ export function AppShell() {
         onClose={() => setPriceMatchProof(null)}
       />
 
-      {/* Barcode Scanner Modal — protégé par un coupe-circuit local (V3.5 P0-1) */}
+      {/* Barcode Scanner Modal — protégé par un coupe-circuit local (V3.5 P0-1 + V4.4) */}
       <ErrorBoundary label="Scanner code-barres" onClose={() => setScannerOpen(false)}>
       <BarcodeScannerModal
         open={scannerOpen}
         postalCode={profile.postalCode}
         priceMatchStore={profile.priceMatchStore}
+        shoppingListItems={activeList.items}
         isWatched={isWatchedProduct}
         onClose={() => setScannerOpen(false)}
         onAddToList={handleAddToList}
+        onAddUnpricedProduct={(scanned) => {
+          updateActiveListItems((items) => [
+            {
+              id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+              name: scanned.name,
+              merchant: scanned.brand || "Produit scanné",
+              flyerId: null,
+              flyerItemId: null,
+              price: null,
+              originalPrice: null,
+              unitBadge: null,
+              quantity: 1,
+              aisle: scanned.aisle,
+              checked: false,
+              isPriceMatch: false,
+              priceMatchTargetStore: null,
+              cutoutImageUrl: scanned.imageUrl,
+              validFrom: null,
+              validTo: null,
+              saleStory: null,
+              notes: `Code-barres : ${scanned.barcode}`,
+              createdAt: new Date().toISOString(),
+            },
+            ...items,
+          ]);
+          showToast(`Ajouté sans prix à « ${activeList.name} »`);
+        }}
+        onToggleListItemChecked={listHandlers.onToggleChecked}
         onToggleWatch={handleToggleWatchProduct}
         onOpenPriceMatch={(proof) => {
           setScannerOpen(false);
           setPriceMatchProof(proof);
+        }}
+        onOpenInFlyer={(offer) => void openOfferInFlyer(offer)}
+        onOpenInCompare={(q) => {
+          setCompareQuery(q);
+          setCompareResetNonce((n) => n + 1);
+          navigateToTab("comparer");
         }}
       />
       </ErrorBoundary>
