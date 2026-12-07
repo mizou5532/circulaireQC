@@ -2,7 +2,8 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { formatPackSizeLabel, inferStandardQuebecUnitInfo, parseNormalizedUnit } from "../pricing";
 import { analyzeProductAnatomy } from "../product-anatomy";
-import { resolveItemPricing } from "../flipp";
+import { mergeItemWithDetail, resolveItemPricing, type EnrichedItemDetail } from "../flipp";
+import type { FlyerItem } from "../types";
 import { priceVariantsLabel } from "../dedupe";
 
 /**
@@ -226,6 +227,16 @@ describe("Audit §4.5 — contenants inventés", () => {
     assert.ok(u);
     assert.match(u.perContainerBadge ?? "", /\/pot$/);
   });
+
+  it("Super C « bout 12/341 ml » (abréviation sans point) garde « /bout. »", () => {
+    const u = parseNormalizedUnit(
+      17.99,
+      "cooler léger Casal Domingo | Casal Domingo cooler light",
+      "saveurs mélangées, cause, bout 12/341 ml"
+    );
+    assert.ok(u);
+    assert.equal(u.perContainerBadge, money("1,50 $/bout."));
+  });
 });
 
 describe("Audit §4.5 — poids ou volume aberrant : « Prix à vérifier »", () => {
@@ -332,6 +343,58 @@ describe("Audit §4.5 — « 1,52/2 L » = deux formats, jamais 52 × 2 L", () =
   });
 });
 
+describe("Audit §4.5 — formats écrits à la québécoise (fiches détaillées réelles)", () => {
+  it("Super C « 2/100 g » = 2 paquets de 100 g : 4,50 $/100g (jamais « 2 $ le 100 g »)", () => {
+    const u = parseNormalizedUnit(9, "prosciutto classique Irrésistible", "à l'italienne, 2/100 g");
+    assert.ok(u);
+    assert.equal(u.displayBadge, money("4,50 $/100g"));
+    assert.equal(u.packCount, 2);
+  });
+
+  it("Adonis iögo « 16/100 g » à 6,47 $ : 0,40 $/100g et 0,40 $/pot", () => {
+    const u = parseNormalizedUnit(6.47, "yogourt iögo", "16/100 g");
+    assert.ok(u);
+    assert.equal(u.displayBadge, money("0,40 $/100g"));
+    assert.equal(u.perContainerBadge, money("0,40 $/pot"));
+  });
+
+  it("Tigre Géant « Emb. de 6 à 342 g » : 0,58 $/100g comme l'écrit le magasin (pas une fourchette 6–342 g)", () => {
+    const u = parseNormalizedUnit(1.97, "Muffins anglais Giant Value", "Emb. de 6 à 342 g #567923 0.58/100 g", "CH.");
+    assert.ok(u);
+    assert.equal(u.displayBadge, money("0,58 $/100g"));
+  });
+
+  it("« BACON, 65 - 500 G » reste une vraie fourchette (jamais le seul cas favorable)", () => {
+    const u = parseNormalizedUnit(8.99, "BACON, 65 - 500 G OU SAUCISSES DE PORC ET DE BŒUF", "CERTAINES VARIÉTÉS");
+    assert.ok(u);
+    assert.equal(u.displayBadge, money("1,80–13,83 $/100g"));
+  });
+
+  it("Metro papier hygiénique « 12 rouleaux doubles … 88-126 un. » : prix par rouleau (premier compte écrit)", () => {
+    const u = parseNormalizedUnit(
+      7.99,
+      "PAPIER HYGIÉNIQUE SELECTION | SELECTION BATHROOM TISSUE",
+      "12 rouleaux doubles, 8 rouleaux triples, papiers mouchoirs 6/88-126 un., choix varié reg. de 8,49 à 8,99"
+    );
+    assert.ok(u);
+    assert.equal(u.perContainerBadge, money("0,67 $/roul."));
+  });
+
+  it("Costco « rouleaux Jumbo, 30 × 185 feuilles » : 30 rouleaux (1,10 $/roul.), jamais 185 « unités »", () => {
+    const u = parseNormalizedUnit(32.99, "Charmin Ultra Doux - Papier hygiénique rouleaux Jumbo, 30 × 185 feuilles");
+    assert.ok(u);
+    assert.equal(u.quantity, 30);
+    assert.equal(u.perContainerBadge, money("1,10 $/roul."));
+  });
+
+  it("une vraie caisse « 30 x 350 G » à 60 $ garde son prix (0,57 $/100g, 2,00 $/boîte)", () => {
+    const u = parseNormalizedUnit(60, "宏源番石榴糖", "30 x 350 G", "boite");
+    assert.ok(u);
+    assert.notEqual(u.needsCheck, true);
+    assert.equal(u.displayBadge, money("0,57 $/100g"));
+  });
+});
+
 describe("Audit §4.5 — hors épicerie, une capacité n'est pas un contenu", () => {
   it("treuil « 8500 lb », bac « 74 L », sable « 20 KG » : aucun prix au 100 g, rien « à vérifier »", () => {
     for (const [price, name] of [
@@ -373,6 +436,38 @@ describe("Audit §4.5 — Kim Phat : prix aberrants de Flipp", () => {
     });
     assert.equal(pricing.price, null);
     assert.equal(pricing.priceDisplay, "Voir circulaire");
+  });
+
+  it("fiche détaillée : le « 5088 $ » rejeté ne revient pas par le prix brut du circulaire", () => {
+    const detailPricing = resolveItemPricing({
+      name: "GALETTES À LA PÂTE DE HARICOT VERT",
+      merchant: "Kim Phat",
+      rawPrice: "5088.00",
+      prePriceText: "2 POUR",
+      description: "KIM PHAT 6 MCX - 240 G 3,99/CH PANCAKES WITH GREEN BEANS",
+    });
+    assert.equal(detailPricing.priceRejected, true);
+    const listing = {
+      id: 1058231868,
+      name: "GALETTES À LA PÂTE DE HARICOT VERT",
+      merchant: "Kim Phat",
+      price: 5088,
+      priceDisplay: money("5088,00 $"),
+      originalPrice: null,
+      discountPercent: null,
+      description: null,
+      unitInfo: null,
+    } as unknown as FlyerItem;
+    const detail = {
+      id: 1058231868,
+      name: "GALETTES À LA PÂTE DE HARICOT VERT",
+      description: "KIM PHAT 6 MCX - 240 G 3,99/CH PANCAKES WITH GREEN BEANS",
+      ...detailPricing,
+      unitInfo: null,
+    } as unknown as EnrichedItemDetail;
+    const merged = mergeItemWithDetail(listing, detail);
+    assert.equal(merged.price, null);
+    assert.equal(merged.priceDisplay, "Voir circulaire");
   });
 
   it("le vrai « 2 pour 6,99 $ » des mêmes galettes reste juste", () => {

@@ -167,10 +167,13 @@ export function parseNormalizedUnit(
  */
 function assessUnitPlausibility(info: NormalizedUnitInfo, price: number, text: string): NormalizedUnitInfo | null {
   const deducedByMultiplication = (info.packCount ?? 0) >= 2;
+  // Un poids obtenu en multipliant (« 102 x 120 g ») n'est suspect que si le prix au 100 g devient
+  // impossible : une vraie caisse « 30 x 350 G » à 60 $ (0,57 $/100 g) reste juste.
   const suspect =
     (info.rawUnit === "g" &&
       info.quantity > 5000 &&
-      (deducedByMultiplication || (info.per100g !== null && info.per100g < 0.03))) ||
+      info.per100g !== null &&
+      (info.per100g < 0.03 || (deducedByMultiplication && info.per100g < 0.15))) ||
     (info.rawUnit === "ml" &&
       (info.quantity > 30000 || (info.per100ml !== null && info.per100ml < 0.01)));
   if (!suspect) return info;
@@ -206,9 +209,13 @@ export function unitPriceCheckOf(info: NormalizedUnitInfo | null | undefined): "
   return info?.needsCheck ? "a_verifier" : null;
 }
 
-/** Montants qui sont des PRIX UNITAIRES (« 6,21/100 g », « 11,19 $/kg », « 6,76$ / lb ») : jamais un format. */
+/**
+ * Montants qui sont des PRIX UNITAIRES (« 6,21/100 g », « 11,19 $/kg », « 6,76$ / lb ») : jamais un
+ * format. Un prix a des cents ou un « $ » : « 2/100 g » (2 paquets de 100 g) et « 20 PAR LB »
+ * (calibre de crevettes) n'en sont pas.
+ */
 const UNIT_PRICE_AMOUNT_RE =
-  /\d+(?:[.,]\d{1,2})?\s*\$?\s*(?:\/|par|per)\s*(?:kg|lbs?|livres?|100\s*(?:g|ml))\b/g;
+  /(?:\d+[.,]\d{1,2}\s*\$?|\d+\s*\$)\s*(?:\/|par|per)\s*(?:kg|lbs?|livres?|100\s*(?:g|ml))\b/g;
 
 /**
  * « 102/120 g », « 100g / 199g », « 250 ou 300 g », « 1,77/1,89 L », « 1,5/2 kg » : deux formats
@@ -289,7 +296,12 @@ function parseNormalizedUnitRaw(
     (kgAmounts.some((k) => near(k, price)) || lbAmounts.some((l) => near(l * (1000 / GRAMS_PER_LB), price)));
   // Comptoir (charcuterie, fromages, poissons fumés) : « 4,19 $ le 100 g — 19,01 $/lb ».
   // Audit déc. 2026 (§4.5) : « 1,10 $ 100G » + « 11.00kg » (jambon Fletcher) = 1,10 $ le 100 g.
-  const per100gAmounts = amountPer("100\\s*g");
+  // « 2/100 g » = 2 paquets de 100 g, pas « 2 $ le 100 g » : un prix au 100 g a des cents ou un « $ ».
+  const per100gAmounts = Array.from(
+    text.matchAll(/(\d+[.,]\d{1,2}|\d+(?=\s*\$))\s*\$?\s*(?:\/|par|per)\s*100\s*g\b/g)
+  )
+    .map((m) => Number.parseFloat(m[1].replace(",", ".")))
+    .filter((n) => Number.isFinite(n) && n > 0);
   const kgLabels = Array.from(text.matchAll(/(\d+(?:[.,]\d{1,2})?)\s*\$?\s*kg\b/g))
     .map((m) => Number.parseFloat(m[1].replace(",", ".")))
     .filter((n) => Number.isFinite(n) && n > 0);
@@ -425,7 +437,11 @@ function parseNormalizedUnitRaw(
       ) {
         containerType = "canette";
         shortContainer = "can.";
-      } else if (/^bout/.test(sepToken) || /\b(?:bouteilles?|btl|bottles?)\b/.test(containerText)) {
+      } else if (
+        /^bout/.test(sepToken) ||
+        // « bout 12/341 ml » (abréviation suivie d'un nombre) est une bouteille ; « bout de côtes » non.
+        /\b(?:bouteilles?|btl|bottles?)\b|\bbout\b\.?(?=\s*\d)/.test(containerText)
+      ) {
         containerType = "bouteille";
         shortContainer = "bout.";
       } else if (/\b(?:pots?|yogourts?|yaourts?|compotes?)\b/.test(containerText)) {
@@ -459,7 +475,10 @@ function parseNormalizedUnitRaw(
   if (rangeMass) {
     const v1 = Number.parseFloat(rangeMass[1].replace(",", "."));
     const v2 = Number.parseFloat(rangeMass[2].replace(",", "."));
-    return buildRangeInfo(price, v1, v2, rangeMass[3]);
+    // Audit déc. 2026 (§4.5) : « Emb. de 6 à 342 g » = 6 muffins pour 342 g. Un format de moins de
+    // 10 g n'existe pas : ce n'est pas une fourchette, on lit le format suivant (342 g).
+    const range = buildRangeInfo(price, v1, v2, rangeMass[3]);
+    if (range) return range;
   }
 
   // Audit déc. 2026 (§4.5) : « 102/120 G », « 100g / 199g », « 250 ou 300 g », « 1,52/2 L » = deux formats.
@@ -491,7 +510,7 @@ function parseNormalizedUnitRaw(
 
 /** Mots non alimentaires pour lesquels un $/100 g ou $/100 ml n'a aucun sens. */
 const NON_FOOD_UNIT_GUARD =
-  /\b(friteuses?|poeles? (?:a frire|antiadhesives?|en fonte)|chaudrons?|casseroles? (?:en|antiadhesive)|mijoteuses?|bouilloires?|cafetieres?|grille[\s-]?pain|melangeurs?|robots? culinaires?|aspirateurs?|papier hygienique|essuie[\s-]?tout|mouchoirs?|gobelets?|assiettes?|sacs? a (?:ordures|dechets|sandwich)|contenants? (?:alimentaires|hermetiques)|papier aluminium|pellicule plastique|revlon|rimmel|maybelline|l'?oreal|nivea|aveeno|lotions?|shampo?o?ings?|revitalisant|gel douche|savons?|dentifrice|deodorants?|maquillage|cosmetiques?|levres|vernis|parfums? (?:pour|eau de)|eau de (?:toilette|cologne|parfum)|bougies?|guitares?|jouets?|lego|rangement|poubelles?|glacieres?|treuils?|crics?|sangles?|arrimage|paracordes?|cordes? de (?:remorquage|recuperation)|chariots?|ridoirs?|aimants?|laveuses? a pression|nettoyeurs? de surface|etageres?|cuves? a lavage|bacs? a (?:loquets|fumier)|sapins? (?:artificiels?|floques?|pre[\s-]?illumines?)|sable et sel|deglacants?|lbs?\/po|charge (?:maximale|de travail)|capacite)\b/;
+  /\b(friteuses?|poeles? (?:a frire|antiadhesives?|en fonte)|chaudrons?|casseroles? (?:en|antiadhesive)|mijoteuses?|bouilloires?|cafetieres?|grille[\s-]?pain|melangeurs?|robots? culinaires?|aspirateurs?|papier hygienique|essuie[\s-]?tout|mouchoirs?|gobelets?|assiettes?|sacs? a (?:ordures|dechets|sandwich)|contenants? (?:alimentaires|hermetiques)|papier aluminium|pellicule plastique|revlon|rimmel|maybelline|l'?oreal|nivea|aveeno|lotions?|shampo?o?ings?|revitalisant|gel douche|savons?|dentifrice|deodorants?|maquillage|cosmetiques?|levres|vernis|parfums? (?:pour|eau de)|eau de (?:toilette|cologne|parfum)|bougies?|guitares?|jouets?|lego|rangement|poubelles?|glacieres?|treuils?|crics?|sangles?|arrimage|paracordes?|cordes? de (?:remorquage|recuperation)|chariots?|ridoirs?|aimants?|laveuses? a pression|nettoyeurs? de surface|etageres?|cuves? a lavage|bacs? a (?:loquets|fumier)|sapins? (?:artificiels?|floques?|pre[\s-]?illumines?)|sable et sel|deglacants?|lbs?\/po|charge (?:maximale|de travail)|capacite|plaques? de poids|halteres?)\b/;
 
 /** Une bière/boisson à plus de 15 $/100 ml = volume de caisse manquant : on refuse le prix unitaire. */
 function guardBeveragePlausibility(
@@ -527,7 +546,11 @@ function parseCountUnit(price: number, text: string): NormalizedUnitInfo | null 
   const countRange = text.match(
     new RegExp(`\\b(\\d{1,3})\\s*(?:-|–|à|a|\\/|ou)\\s*(\\d{1,3})\\s*(${COUNT_TOKENS})(?![\\p{L}])`, "u")
   );
-  if (countRange) {
+  // Le premier compte écrit l'emporte : « 12 rouleaux doubles … 88-126 feuilles » = 12 rouleaux,
+  // pas 88 à 126 feuilles.
+  const firstCount = text.match(new RegExp(`\\b\\d+\\s*(?:${COUNT_TOKENS})(?![\\p{L}])`, "u"));
+  const rangeComesFirst = countRange !== null && (firstCount?.index ?? Infinity) >= (countRange.index ?? 0);
+  if (countRange && rangeComesFirst) {
     const lo = Math.min(Number.parseInt(countRange[1], 10), Number.parseInt(countRange[2], 10));
     const hi = Math.max(Number.parseInt(countRange[1], 10), Number.parseInt(countRange[2], 10));
     if (lo >= 2 && hi <= 500 && lo < hi) {
@@ -574,10 +597,19 @@ function parseCountUnit(price: number, text: string): NormalizedUnitInfo | null 
           /(?<!\bou\s{1,3})\b(?:paquets?|paq\.?|emballages?)\s+de\s+(\d{1,3})\b(?!\s*(?:[.,]\d+)?\s*(?:kg|g|mg|ml|l|lb|oz|%))/
         ));
   if (packOfCount || countMatch) {
+    // « rouleaux Jumbo, 30 × 185 feuilles » = 30 rouleaux de 185 feuilles : on compte les rouleaux.
+    const rollsOfSheets =
+      packOfCount !== null &&
+      /^feuille/.test(normalizeSearchText(packOfCount[3] ?? "")) &&
+      /\b(?:rouleaux|roul)\b/.test(normalizeSearchText(text));
     const count = packOfCount
-      ? Number.parseInt(packOfCount[1], 10) * Number.parseInt(packOfCount[2], 10)
+      ? rollsOfSheets
+        ? Number.parseInt(packOfCount[1], 10)
+        : Number.parseInt(packOfCount[1], 10) * Number.parseInt(packOfCount[2], 10)
       : Number.parseInt(countMatch![1], 10);
-    const token = normalizeSearchText((packOfCount ? packOfCount[3] : countMatch![2]) ?? "");
+    const token = rollsOfSheets
+      ? "rouleaux"
+      : normalizeSearchText((packOfCount ? packOfCount[3] : countMatch![2]) ?? "");
     if (count > 1 && count <= 500) {
       const perUnit = Math.round((price / count) * 100) / 100;
       let containerType = "unité";

@@ -153,6 +153,8 @@ export interface ResolvedItemPricing {
   memberPricing: FlyerMemberPricing | null;
   multiBuy: FlyerMultiBuy | null;
   priceUnit: FlyerItem["priceUnit"];
+  /** Montant présent mais rejeté (offre groupée aberrante) : « Voir circulaire », jamais l'ancien prix. */
+  priceRejected: boolean;
 }
 
 export function resolveItemPricing(input: OfferPricingInput): ResolvedItemPricing {
@@ -171,6 +173,7 @@ export function resolveItemPricing(input: OfferPricingInput): ResolvedItemPricin
     memberPricing: pricing.member,
     multiBuy: pricing.multiBuy,
     priceUnit: pricing.priceUnit,
+    priceRejected: pricing.priceRejected,
   };
 }
 
@@ -760,6 +763,8 @@ export interface EnrichedItemDetail {
   memberPricing: FlyerMemberPricing | null;
   multiBuy: FlyerMultiBuy | null;
   priceUnit: FlyerItem["priceUnit"];
+  /** Audit déc. 2026 (§4.5) : le détail a rejeté le montant (« 2 pour 5088 $ ») : on n'en garde aucun. */
+  priceRejected?: boolean;
   cutoutImageUrl: string | null;
   validFrom: string | null;
   validTo: string | null;
@@ -878,6 +883,7 @@ export async function fetchItemDetail(
     discountPercent: pricing.discountPercent,
     memberPricing: pricing.memberPricing,
     multiBuy: pricing.multiBuy,
+    priceRejected: pricing.priceRejected,
     priceUnit: pricing.priceUnit,
     cutoutImageUrl: normalizeHttpsUrl(it.cutout_image_url),
     validFrom: it.valid_from ?? null,
@@ -922,7 +928,9 @@ export async function fetchItemDetail(
  * un prix, c'est SON calcul qui fait foi, pour que la carte, le badge et la fiche disent la même chose.
  */
 export function mergeItemWithDetail(it: FlyerItem, detail: EnrichedItemDetail): FlyerItem {
-  const useDetailPricing = detail.price !== null;
+  // Un prix rejeté par le détail (« 2 pour 5088 $ » contre « 3,99/CH ») reste rejeté : jamais le
+  // montant brut du circulaire à sa place.
+  const useDetailPricing = detail.price !== null || detail.priceRejected === true;
   const price = useDetailPricing ? detail.price : it.price;
   const mergedDescription = detail.description ?? it.description;
   const mergedBrand = detail.brand ?? it.brand;

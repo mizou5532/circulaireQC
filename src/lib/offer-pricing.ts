@@ -61,6 +61,11 @@ export interface OfferPricing {
   member: MemberPricing | null;
   multiBuy: MultiBuyPricing | null;
   priceDisplay: string;
+  /**
+   * Audit déc. 2026 (§4.5) : vrai quand un montant existait mais a été rejeté (Kim Phat « 2 pour
+   * 5088 $ » contre « 3,99/CH ») : le prix du circulaire ne doit pas revenir par la porte arrière.
+   */
+  priceRejected: boolean;
 }
 
 function round2(n: number): number {
@@ -452,6 +457,7 @@ export function resolveOfferPricing(input: OfferPricingInput): OfferPricing {
       { price, priceUnit, member, multiBuy },
       input.saleStory
     ),
+    priceRejected: absurd,
   };
 }
 
