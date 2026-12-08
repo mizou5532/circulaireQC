@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { Activity, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ArrowRight,
@@ -50,7 +51,7 @@ import {
   cleanProductTitle,
   suggestFavoriteCategory,
 } from "@/lib/product-anatomy";
-import { mergeHydratedProfiles } from "@/lib/profile-sync";
+import { familySyncIntervalMs, mergeHydratedProfiles } from "@/lib/profile-sync";
 import { computeListMetrics, listCounterTitle } from "@/lib/shopping-helpers";
 import type {
   AiAccessConfig,
@@ -73,7 +74,6 @@ import {
   parseNavUrlParams,
   type NavTab,
 } from "@/lib/url-nav";
-import { BarcodeScannerModal } from "./BarcodeScannerModal";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { prefetchPromos, shouldPrefetchPromos } from "@/lib/promos-prefetch";
 import { dedupeFavoriteMerchants, describeFlyerRefresh } from "@/lib/dedupe";
@@ -84,7 +84,7 @@ import { CompareView } from "./CompareView";
 import { resolveOfferTiming } from "@/lib/offer-timing";
 import { FavoritesView } from "./FavoritesView";
 import { FlyerGrid } from "./FlyerGrid";
-import { FlyerViewer, type FlyerFocusRequest } from "./FlyerViewer";
+import type { FlyerFocusRequest } from "./FlyerViewer";
 import { OfferQuickLook } from "./OfferQuickLook";
 import {
   describeFlyerForReturn,
@@ -94,15 +94,12 @@ import {
   type OfferPeek,
   type QuickLookSnapshot,
 } from "@/lib/offer-navigation";
-import { LoyaltyWalletModal } from "./LoyaltyWalletModal";
 import { PlannerView } from "./PlannerView";
 import { PriceMatchSheet, type PriceMatchProofData } from "./PriceMatchSheet";
-import { ProductModal } from "./ProductModal";
 import { PromosView } from "./PromosView";
 import { RecordsStrip } from "./RecordsStrip";
-import { SettingsModal, type SettingsSectionId } from "./SettingsModal";
+import type { SettingsSectionId } from "./SettingsModal";
 import { ShoppingListView, type ItemCouponPatch } from "./ShoppingListView";
-import { SplitFlyerView } from "./SplitFlyerView";
 import { TopDealsStrip } from "./TopDealsStrip";
 
 const STORAGE_KEY = "circulaireqc_profile_v1";
@@ -213,6 +210,48 @@ function mergeProfileDefaults(raw: Partial<UserProfileState>): UserProfileState 
   };
 }
 
+/**
+ * Audit déc. 2026 (PERF-7) : les grosses fenêtres (scanneur, réglages, fiche produit, portefeuille)
+ * et le lecteur de circulaire sont chargés à part, seulement quand on en a besoin : la première page
+ * télécharge et analyse beaucoup moins de code. Ils sont préchargés pendant un temps mort après
+ * l'ouverture, pour que la première ouverture reste instantanée.
+ */
+const loadBarcodeScanner = () => import("./BarcodeScannerModal").then((m) => m.BarcodeScannerModal);
+const loadSettingsModal = () => import("./SettingsModal").then((m) => m.SettingsModal);
+const loadProductModal = () => import("./ProductModal").then((m) => m.ProductModal);
+const loadLoyaltyWallet = () => import("./LoyaltyWalletModal").then((m) => m.LoyaltyWalletModal);
+const loadFlyerViewer = () => import("./FlyerViewer").then((m) => m.FlyerViewer);
+const loadSplitFlyerView = () => import("./SplitFlyerView").then((m) => m.SplitFlyerView);
+const BarcodeScannerModal = dynamic(loadBarcodeScanner, { ssr: false });
+const SettingsModal = dynamic(loadSettingsModal, { ssr: false });
+const ProductModal = dynamic(loadProductModal, { ssr: false });
+const LoyaltyWalletModal = dynamic(loadLoyaltyWallet, { ssr: false });
+const FlyerViewer = dynamic(loadFlyerViewer, { ssr: false, loading: () => <LazyViewLoading /> });
+const SplitFlyerView = dynamic(loadSplitFlyerView, { ssr: false, loading: () => <LazyViewLoading /> });
+const LAZY_PRELOADS = [
+  loadFlyerViewer,
+  loadProductModal,
+  loadSettingsModal,
+  loadSplitFlyerView,
+  loadLoyaltyWallet,
+  loadBarcodeScanner,
+];
+
+function LazyViewLoading() {
+  return (
+    <div role="status" className="flex min-h-[40vh] items-center justify-center text-sm font-bold text-[#535C57]">
+      Ouverture du circulaire…
+    </div>
+  );
+}
+
+/** Vrai dès que `flag` a été vrai une fois : la fenêtre reste montée ensuite (même comportement qu'avant). */
+function useLatched(flag: boolean): boolean {
+  const [latched, setLatched] = useState(flag);
+  if (flag && !latched) setLatched(true);
+  return latched || flag;
+}
+
 export function AppShell() {
   const [profile, setProfile] = useState<UserProfileState>(defaultProfile);
   const [hydrated, setHydrated] = useState(false);
@@ -267,6 +306,32 @@ export function AppShell() {
   const [settingsSection, setSettingsSection] = useState<SettingsSectionId>("theme");
   const [scannerOpen, setScannerOpen] = useState(false);
   const [walletOpen, setWalletOpen] = useState(false);
+  const productModalMounted = useLatched(selectedItem !== null);
+  const settingsMounted = useLatched(settingsOpen);
+  const scannerMounted = useLatched(scannerOpen);
+  const walletMounted = useLatched(walletOpen);
+  // PERF-7 : préchargement discret des fenêtres séparées, une à la fois, pendant les temps morts.
+  useEffect(() => {
+    let cancelled = false;
+    const idle = (cb: () => void) =>
+      typeof window.requestIdleCallback === "function"
+        ? window.requestIdleCallback(cb, { timeout: 4000 })
+        : window.setTimeout(cb, 1500);
+    const next = (i: number) => {
+      if (cancelled || i >= LAZY_PRELOADS.length) return;
+      idle(() => {
+        if (cancelled) return;
+        void LAZY_PRELOADS[i]()
+          .catch(() => undefined)
+          .finally(() => next(i + 1));
+      });
+    };
+    const start = window.setTimeout(() => next(0), 2500);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(start);
+    };
+  }, []);
   const [toast, setToast] = useState<string | null>(null);
   // V4 : préférences de navigation/zoom du circulaire propres à CET appareil (jamais synchronisées au Cloud)
   const [deviceNavPrefs, setDeviceNavPrefs] = useState<FlyerDeviceNavPrefs>(
@@ -914,15 +979,30 @@ export function AppShell() {
   }, [profile, hydrated, sendProfilePut]);
 
   // Real-time Family Collaborative Sync polling (#9)
+  // Audit déc. 2026 (PERF-9) : 6 s sur « Ma liste », 30 s ailleurs, et une vérification immédiate au
+  // retour dans l'appli ; le serveur ne renvoie le profil complet que s'il a changé (`since`).
   useEffect(() => {
     if (!hydrated || !profile.familySyncEnabled || !profile.syncCode) return;
 
-    const interval = setInterval(async () => {
+    let checking = false;
+    const check = async () => {
       if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+      if (checking) return;
+      checking = true;
       try {
-        const res = await fetch(`/api/profile?code=${encodeURIComponent(profile.syncCode)}`);
+        const since = serverBaseUpdatedAtRef.current ?? "";
+        const res = await fetch(
+          `/api/profile?code=${encodeURIComponent(profile.syncCode)}${
+            since ? `&since=${encodeURIComponent(since)}` : ""
+          }`
+        );
         if (!res.ok) return;
-        const data = (await res.json()) as { exists?: boolean; profile?: UserProfileState };
+        const data = (await res.json()) as {
+          exists?: boolean;
+          unchanged?: boolean;
+          profile?: UserProfileState;
+        };
+        if (data.unchanged) return;
         if (
           data.exists &&
           data.profile &&
@@ -949,11 +1029,23 @@ export function AppShell() {
         }
       } catch {
         // ignore offline polling errors
+      } finally {
+        checking = false;
       }
-    }, 6000);
+    };
 
-    return () => clearInterval(interval);
-  }, [hydrated, profile.familySyncEnabled, profile.syncCode]);
+    const interval = setInterval(() => void check(), familySyncIntervalMs(activeTab));
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void check();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onVisible);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", onVisible);
+    };
+  }, [hydrated, profile.familySyncEnabled, profile.syncCode, activeTab]);
 
   // V3.6 (QA 1) : dernier état connu, pour expliquer ce qui a changé après « Actualiser »
   const flyersRef = useRef<FlyerSummary[]>([]);
@@ -2848,6 +2940,7 @@ export function AppShell() {
       )}
 
       {/* Product Analytics Modal */}
+      {productModalMounted && (
       <ErrorBoundary label="Fiche produit" onClose={() => setSelectedItem(null)}>
       <ProductModal
         key={selectedItem?.id ?? "none"}
@@ -2881,6 +2974,7 @@ export function AppShell() {
         onOpenInFlyer={(offer) => void openOfferInFlyer(offer)}
       />
       </ErrorBoundary>
+      )}
 
       {/* V4.3 : Aperçu d'offre universel (photo, format, pourquoi cette suggestion, saut au circulaire) */}
       <ErrorBoundary label="Aperçu de l'offre" onClose={() => setQuickLook(null)}>
@@ -2924,6 +3018,7 @@ export function AppShell() {
       />
 
       {/* Barcode Scanner Modal — protégé par un coupe-circuit local (V3.5 P0-1 + V4.4) */}
+      {scannerMounted && (
       <ErrorBoundary label="Scanner code-barres" onClose={() => setScannerOpen(false)}>
       <BarcodeScannerModal
         open={scannerOpen}
@@ -2974,8 +3069,10 @@ export function AppShell() {
         }}
       />
       </ErrorBoundary>
+      )}
 
       {/* Loyalty Cards Wallet Modal (#9) */}
+      {walletMounted && (
       <LoyaltyWalletModal
         open={walletOpen}
         syncLinked={Boolean(profile.syncLinkedAt)}
@@ -2996,8 +3093,10 @@ export function AppShell() {
           showToast("Carte retirée du portefeuille");
         }}
       />
+      )}
 
       {/* Comprehensive Settings & Personalization Modal */}
+      {settingsMounted && (
       <SettingsModal
         key={settingsOpen ? `open-${settingsSection}` : "closed"}
         open={settingsOpen}
@@ -3195,6 +3294,7 @@ export function AppShell() {
           }
         }}
       />
+      )}
 
       {/* Subtle Toast */}
       {toast && (

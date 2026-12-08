@@ -550,6 +550,8 @@ export function ProductModal({
               {item.merchantLogo && (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
+                  loading="lazy"
+                  decoding="async"
                   src={item.merchantLogo}
                   alt={item.merchant}
                   className="h-5 w-5 rounded object-contain border border-[#EFEAE0] bg-white p-0.5"
@@ -697,6 +699,8 @@ export function ProductModal({
               {item.cutoutImageUrl ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
+                  loading="lazy"
+                  decoding="async"
                   src={item.cutoutImageUrl}
                   alt={item.name}
                   className="max-h-full max-w-full object-contain"
@@ -1126,6 +1130,8 @@ export function ProductModal({
                             {offer.merchantLogo && (
                               // eslint-disable-next-line @next/next/no-img-element
                               <img
+                                loading="lazy"
+                                decoding="async"
                                 src={offer.merchantLogo}
                                 alt={offer.merchant}
                                 className="h-4 w-4 object-contain"

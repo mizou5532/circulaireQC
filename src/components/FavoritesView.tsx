@@ -2156,6 +2156,8 @@ export function FavoritesView({
                               return hdLogo ? (
                                 // eslint-disable-next-line @next/next/no-img-element
                                 <img
+                                  loading="lazy"
+                                  decoding="async"
                                   src={hdLogo}
                                   alt={fav.merchantName}
                                   className="max-h-full max-w-full object-contain"
@@ -2486,6 +2488,8 @@ export function FavoritesView({
                 {pickerBanner.merchantLogo && (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
+                    loading="lazy"
+                    decoding="async"
                     src={pickerBanner.merchantLogo}
                     alt={pickerBanner.merchantName}
                     className="h-9 w-16 object-contain"

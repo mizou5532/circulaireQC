@@ -37,3 +37,20 @@ test("la marque « PAS AFFICHÉ » n'est pas une marque", () => {
   assert.equal(cleanFlyerBrand("PAS DU tout"), "PAS DU tout");
   assert.equal(cleanFlyerBrand("Que Pasa"), "Que Pasa");
 });
+
+import { parseNormalizedUnit } from "../pricing";
+import { resolveItemPricing } from "../flipp";
+
+test("oranges Tigre Géant : « CH. » mais « 0.29/100 g » = 1,32 $/lb, donc prix à la livre", () => {
+  const desc = "3 lb Produit de l'Afrique du Sud, #1291160, 0.29/100 g";
+  const unit = parseNormalizedUnit(1.32, "oranges sans pépins en sac", desc, "CH.");
+  assert.equal(unit?.pricedPer, "lb");
+  assert.equal(unit?.per100g, 0.29);
+  const r = resolveItemPricing({ name: "oranges sans pépins en sac", rawPrice: "1.32", postPriceText: "CH.", description: desc });
+  assert.equal(r.priceDisplay.replace(/\s/g, " "), "1,32 $/lb");
+});
+
+test("un sac de 1 lb vendu à l'unité reste à l'unité (lecture ambiguë écartée)", () => {
+  const unit = parseNormalizedUnit(1.32, "carottes", "sac de 1 lb, 0.29/100 g", "CH.");
+  assert.notEqual(unit?.pricedPer, "lb");
+});

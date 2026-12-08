@@ -768,6 +768,8 @@ export function FlyerGrid({
                   <div className="qc-keep-light h-11 w-16 rounded-xl border border-[#EFEAE0] bg-white p-1.5 flex items-center justify-center shrink-0">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
+                      loading="lazy"
+                      decoding="async"
                       src={pickingGroup.merchantLogo}
                       alt={pickingGroup.merchant}
                       className="max-h-full max-w-full object-contain"

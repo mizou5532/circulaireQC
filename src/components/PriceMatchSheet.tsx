@@ -87,6 +87,8 @@ export function PriceMatchSheet({ proof, targetStore, onClose }: PriceMatchSheet
           {proof.cutoutImageUrl ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
+              loading="lazy"
+              decoding="async"
               src={proof.cutoutImageUrl}
               alt={proof.name}
               className="max-h-full max-w-full object-contain"

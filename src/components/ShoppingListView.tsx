@@ -1005,6 +1005,8 @@ export function ShoppingListView({
                         {it.cutoutImageUrl && !compact && (
                           // eslint-disable-next-line @next/next/no-img-element
                           <img
+                            loading="lazy"
+                            decoding="async"
                             src={it.cutoutImageUrl}
                             alt={it.name}
                             className="h-14 w-14 rounded-lg object-contain bg-white border border-[#EFEAE0] p-1 shrink-0"

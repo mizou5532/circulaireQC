@@ -113,3 +113,10 @@ Une entrée : `## AAAA-MM-JJ HH:MM — titre`, puis 2 à 5 lignes.
 - §9.5 : bouton de sortie du Mode Complet (AppShell), « Plan du site » au pied de page, texte de l'optimiseur juste (`tripOptimizerProofText`). Écran partagé : non reproduit, preuve dans DECISIONS.
 - §5.4 : `classifyAisle` (pricing.ts) ; `buildSelectableBanners` (dedupe.ts) ; `promoChainKey` (promos-engine.ts) ; garde non alimentaire (food-guard.ts) ; suffixe de prix nettoyé et `cleanFlyerBrand` (flyer-title.ts).
 - Preuves : 570/570 ; balayage des rayons 168/2 784 relus ; navigateur 1024/1280/1440 : bouton de sortie visible sans débordement, message, 7 liens au pied, 1 seule Club Entrepôt sur 94 bannières, aucun doublon, pas de figurines dans les Aubaines.
+
+## 2026-12-08 05:32 — PERF-5, 7, 8, 9 et prix « CH. » à la livre
+- PERF-5 : `singleFlight` + `cacheHeadersFor` sur /api/records et /api/deals (test qui balaie les 5 routes publiques).
+- PERF-7 : next/dynamic dans AppShell (6 composants), préchargement au repos, `useLatched` ; 412 → 334 Ko gzip au démarrage.
+- PERF-8 : `useProgressiveList` (lib/progressive-list.ts) dans PromosView ; loading="lazy" sur 32 images.
+- PERF-9 : `familySyncIntervalMs`, `profileChangedSince` (profile-sync.ts), paramètre `since` de /api/profile.
+- Preuves : 584/584 ; navigateur 1280 et 375 sombre : réglages, portefeuille, scanneur, lecteur, fiche produit s'ouvrent ; catalogue 63 cartes au départ puis 303 en défilant, compteur « 477 offres » ; profil inchangé = 90 octets.

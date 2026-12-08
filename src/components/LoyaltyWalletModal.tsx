@@ -364,6 +364,8 @@ export function LoyaltyWalletModal({
               qrDataUrl ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
+                  loading="lazy"
+                  decoding="async"
                   src={qrDataUrl}
                   alt={`Code QR ${activeCard.label}`}
                   className="h-56 w-56 object-contain bg-white"
@@ -377,6 +379,8 @@ export function LoyaltyWalletModal({
               <div className="w-full bg-white py-2">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
+                  loading="lazy"
+                  decoding="async"
                   src={barcodeSvgDataUrl.dataUrl}
                   alt={`Code-barres ${activeCard.label}`}
                   className="w-full h-28 sm:h-36 object-fill bg-white"

@@ -58,6 +58,7 @@ import {
 } from "@/lib/promos-view";
 import { getFoodEmoji, resolveHighResBannerLogo } from "@/lib/search-taxonomy";
 import { formatCAD, searchTextMatches } from "@/lib/pricing";
+import { useProgressiveList } from "@/lib/progressive-list";
 import type {
   FavoriteMerchant,
   FavoriteProduct,
@@ -197,6 +198,8 @@ function PodiumDealCard({
               {item.merchantLogo && (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
+                  loading="lazy"
+                  decoding="async"
                   src={item.merchantLogo}
                   alt={item.merchant}
                   className="h-4 max-w-[54px] object-contain shrink-0"
@@ -391,6 +394,8 @@ function PromoDealCard({
           {item.merchantLogo ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
+              loading="lazy"
+              decoding="async"
               src={item.merchantLogo}
               alt={item.merchant}
               className="h-4 max-w-[64px] object-contain"
@@ -926,6 +931,16 @@ export function PromosView({
     searchQuery.trim().length < 2 &&
     surprises.length >= 3;
   const gridItems = showPodium ? surprises.slice(3) : activeItems;
+  // PERF-8 : le catalogue complet (~460 cartes) s'affiche par tranches de 60 ; le compteur garde le total.
+  const {
+    visible: visibleGridItems,
+    remaining: hiddenGridCount,
+    showMore: showMoreGridItems,
+    sentinelRef: gridSentinelRef,
+  } = useProgressiveList(
+    gridItems,
+    [aspect, selectedBanner ?? "", showAllGreat, timingFilter, sortBy, searchQuery.trim(), halalOnly, favoritesOnly, noTrapsOnly].join("|")
+  );
 
   const selectedBannerFlyer = useMemo(() => {
     if (!selectedBanner || !flyers.length) return null;
@@ -1331,6 +1346,8 @@ export function PromosView({
                     {b.logo && (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img
+                        loading="lazy"
+                        decoding="async"
                         src={b.logo}
                         alt={b.merchant}
                         className="h-3.5 max-w-[36px] object-contain"
@@ -1409,6 +1426,8 @@ export function PromosView({
                         {deal.cutoutImageUrl ? (
                           // eslint-disable-next-line @next/next/no-img-element
                           <img
+                            loading="lazy"
+                            decoding="async"
                             src={deal.cutoutImageUrl}
                             alt={deal.name}
                             className="max-h-full max-w-full object-contain"
@@ -1495,6 +1514,8 @@ export function PromosView({
                           {spot.logo ? (
                             // eslint-disable-next-line @next/next/no-img-element
                             <img
+                              loading="lazy"
+                              decoding="async"
                               src={spot.logo}
                               alt={spot.merchant}
                               className="max-h-full max-w-full object-contain"
@@ -1683,6 +1704,8 @@ export function PromosView({
                   {b.merchantLogo ? (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img
+                      loading="lazy"
+                      decoding="async"
                       src={b.merchantLogo}
                       alt={b.merchant}
                       className="max-h-8 max-w-[130px] object-contain"
@@ -1715,6 +1738,8 @@ export function PromosView({
                   {resolveHighResBannerLogo(selectedBanner, null) ? (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img
+                      loading="lazy"
+                      decoding="async"
                       src={resolveHighResBannerLogo(selectedBanner, null)!}
                       alt={selectedBanner}
                       className="max-h-full max-w-full object-contain"
@@ -1835,7 +1860,7 @@ export function PromosView({
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
-                {gridItems.map((item) => (
+                {visibleGridItems.map((item) => (
                   <PromoDealCard
                     key={`${item.merchant}-${item.id}`}
                     item={item}
@@ -1852,6 +1877,17 @@ export function PromosView({
                   />
                 ))}
               </div>
+              {hiddenGridCount > 0 && (
+                <div ref={gridSentinelRef} className="flex justify-center pt-1">
+                  <button
+                    type="button"
+                    onClick={showMoreGridItems}
+                    className="rounded-full border border-[#114B3C]/30 bg-white px-4 py-2 text-xs font-bold text-[#114B3C] hover:bg-[#F3FAF7] cursor-pointer"
+                  >
+                    Afficher plus d&apos;aubaines ({hiddenGridCount} de plus)
+                  </button>
+                </div>
+              )}
             </section>
           ) : activeItems.length === 0 ? (
             <div className="qc-card p-8 text-center space-y-2 bg-white">

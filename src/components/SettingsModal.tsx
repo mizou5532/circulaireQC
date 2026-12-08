@@ -1628,6 +1628,8 @@ export function SettingsModal({
                       <div className="qc-keep-light shrink-0 rounded-xl bg-white p-2 border border-[#D4EAE2] shadow-xs">
                         {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img
+                          loading="lazy"
+                          decoding="async"
                           src={qrDataUrl}
                           alt={`QR code de synchro ${profile.syncCode}`}
                           className="h-28 w-28"

@@ -187,6 +187,8 @@ export function FlyerInspectorPanel({
           {item.cutoutImageUrl && !imgFailed ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
+              loading="lazy"
+              decoding="async"
               src={item.cutoutImageUrl}
               alt={item.name}
               onError={() => setImgFailed(true)}
@@ -451,6 +453,8 @@ export function FlyerInspectorPanel({
                         {logo && (
                           // eslint-disable-next-line @next/next/no-img-element
                           <img
+                            loading="lazy"
+                            decoding="async"
                             src={logo}
                             alt=""
                             className="absolute -bottom-1 -right-1 h-5 w-5 rounded-md border border-[#EFEAE0] bg-white object-contain p-0.5"

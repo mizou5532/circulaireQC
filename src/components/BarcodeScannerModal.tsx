@@ -1265,6 +1265,8 @@ export function BarcodeScannerModal({
                       {result.product.imageUrl && failedImageUrl !== result.product.imageUrl ? (
                         // eslint-disable-next-line @next/next/no-img-element
                         <img
+                          loading="lazy"
+                          decoding="async"
                           src={result.product.imageUrl}
                           alt={result.product.name}
                           onError={() => setFailedImageUrl(result.product?.imageUrl ?? null)}

@@ -407,6 +407,8 @@ export function FavoritePhotoPickerModal({
                   <div className="qc-keep-light h-24 w-24 rounded-xl border border-[#E5DFD3] bg-white p-1.5 flex items-center justify-center shrink-0">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
+                      loading="lazy"
+                      decoding="async"
                       src={pastedPreview}
                       alt="Aperçu importé"
                       className="max-h-full max-w-full object-contain"
@@ -542,6 +544,8 @@ export function FavoritePhotoPickerModal({
                     <div className="qc-keep-light flex h-16 w-full items-center justify-center rounded-lg bg-white overflow-hidden">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
+                        loading="lazy"
+                        decoding="async"
                         src={item.dataUrl}
                         alt={item.label}
                         className="max-h-full max-w-full object-contain transition group-hover:scale-105"

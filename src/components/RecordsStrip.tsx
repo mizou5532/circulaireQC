@@ -286,6 +286,8 @@ export function RecordsStrip({
                       {it.merchantLogo && (
                         // eslint-disable-next-line @next/next/no-img-element
                         <img
+                          loading="lazy"
+                          decoding="async"
                           src={it.merchantLogo}
                           alt=""
                           className="h-3.5 w-3.5 object-contain shrink-0"

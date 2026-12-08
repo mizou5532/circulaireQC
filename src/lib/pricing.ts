@@ -297,8 +297,20 @@ function parseNormalizedUnitRaw(
   const near = (a: number, b: number) => Math.abs(a - b) <= Math.max(0.015, 0.006 * Math.max(a, b));
   const kgAmounts = amountPer("kg");
   const lbAmounts = amountPer("(?:lbs?|livres?)");
+  // Audit déc. 2026 (hors rapport) : « oranges en sac 1,32 $ CH. — 3 lb, 0.29/100 g » : 0,29 $/100 g est
+  // exactement 1,32 $/lb, donc le prix est à la livre malgré « CH. ». Écart d'arrondi seulement (½ ¢),
+  // et jamais pour un emballage d'une livre (là, « l'unité » et « la livre » donnent le même prix).
+  const statedPer100g = Array.from(
+    text.matchAll(/(\d+[.,]\d{2})\s*\$?\s*(?:\/|par|per)\s*100\s*g\b/g)
+  ).map((m) => Number.parseFloat(m[1].replace(",", ".")));
+  const onePoundPack = /(?:^|[^\d.,])(?:1\s*(?:lb|livre)|45[0-9]\s*g)\b/.test(text);
+  const per100gSaysPerLb =
+    !onePoundPack &&
+    statedPer100g.some((a) => Math.abs(a - price * (100 / GRAMS_PER_LB)) <= 0.006);
   const priceIsPerLbByValue =
-    kgAmounts.some((k) => near(k, price * (1000 / GRAMS_PER_LB))) || lbAmounts.some((l) => near(l, price));
+    kgAmounts.some((k) => near(k, price * (1000 / GRAMS_PER_LB))) ||
+    lbAmounts.some((l) => near(l, price)) ||
+    per100gSaysPerLb;
   const priceIsPerKgByValue =
     !priceIsPerLbByValue &&
     (kgAmounts.some((k) => near(k, price)) || lbAmounts.some((l) => near(l * (1000 / GRAMS_PER_LB), price)));

@@ -13,6 +13,8 @@ import {
   recordPriceSnapshotsStore,
 } from "@/lib/storage";
 import type { FlyerItem, WeeklyRecordsResponse } from "@/lib/types";
+import { singleFlight } from "@/lib/async-tools";
+import { cacheHeadersFor } from "@/lib/http-cache";
 import { liveOfferRefresher, recordCandidateFromSnapshot, selectWeeklyRecords } from "@/lib/weekly-strips";
 
 export const dynamic = "force-dynamic";
@@ -72,75 +74,16 @@ export async function GET(request: NextRequest) {
           .filter(Boolean)
       : undefined;
 
-    await ensureSeeded(postalCode);
-
-    const { activeRows, historyByKey } = await getWeeklyRecordCandidatesStore({
-      postalCode,
-      merchants,
-      limit: 650,
-    });
-
-    // Build normalized FlyerItem pool from DB active snapshots
-    const itemPool = new Map<number, FlyerItem>();
-    for (const r of activeRows) {
-      if (!Number.isFinite(r.price) || r.price <= 0) continue;
-
-      const combinedText = `${r.product_name} ${r.sale_story ?? ""}`;
-      if (halalOnly && containsPorkOrAlcohol(combinedText)) continue;
-
-      const baseItem = recordCandidateFromSnapshot(r);
-      if (halalOnly && !(baseItem.dietaryTags ?? []).includes("halal")) continue;
-
-      if (!itemPool.has(baseItem.id)) {
-        itemPool.set(baseItem.id, baseItem);
-      }
-    }
-
-    // In Halal mode, enrich with live Halal search items (strictly excluding pork/alcohol)
-    if (halalOnly) {
-      const [halalLive, zabihaLive] = await Promise.all([
-        searchFlyerItems("halal", postalCode).catch(() => []),
-        searchFlyerItems("zabiha", postalCode).catch(() => []),
-      ]);
-      const merchantAllowedSet = merchants?.length
-        ? new Set(merchants.map((m) => m.toLowerCase()))
-        : null;
-
-      for (const live of [...halalLive, ...zabihaLive]) {
-        if (live.price === null || live.price <= 0) continue;
-        if (containsPorkOrAlcohol(`${live.name} ${live.description ?? ""} ${live.saleStory ?? ""}`)) {
-          continue;
-        }
-        if (merchantAllowedSet && !merchantAllowedSet.has(live.merchant.toLowerCase())) {
-          continue;
-        }
-        if (!itemPool.has(live.id)) {
-          itemPool.set(live.id, {
-            ...live,
-            dietaryTags: Array.from(new Set([...(live.dietaryTags ?? []), "halal"])),
-          });
-        }
-      }
-    }
-
-    // Audit déc. 2026 (§4 partout) : les records sont relus avec le détail Flipp avant d'être montrés
-    // (condition membre, « 3 pour 5 $ », prix à la livre) ; le libellé reprend le rabais de la fiche.
-    const { historicalLows, rareDiscounts } = await selectWeeklyRecords(
-      Array.from(itemPool.values()),
-      historyByKey,
-      liveOfferRefresher(postalCode)
+    // Audit déc. 2026 (PERF-5) : un même calcul déjà en cours est partagé (pas deux reconstructions
+    // pour deux visiteurs), et une réponse complète est gardée par le CDN pour que tout le monde voie
+    // les mêmes records. Une recherche Halal qui échoue rend la réponse partielle : jamais mise en cache.
+    const flightKey = `records:${postalCode}:${halalOnly ? 1 : 0}:${(merchants ?? []).join(",").toLowerCase()}`;
+    const { payload, complete } = await singleFlight(flightKey, () =>
+      buildRecords(postalCode, halalOnly, merchants)
     );
-
-    const payload: WeeklyRecordsResponse = {
-      postalCode,
-      halalOnly,
-      historicalLows,
-      rareDiscounts,
-      totalAnalyzed: itemPool.size,
-      backend: getStorageBackend(),
-    };
-
-    return NextResponse.json(payload);
+    return NextResponse.json(payload, {
+      headers: cacheHeadersFor(complete, { sMaxAge: 600, staleWhileRevalidate: 3600 }),
+    });
   } catch (error) {
     console.error("[API /records]", error);
     return NextResponse.json(
@@ -148,4 +91,87 @@ export async function GET(request: NextRequest) {
       { status: 500 }
     );
   }
+}
+
+async function buildRecords(
+  postalCode: string,
+  halalOnly: boolean,
+  merchants: string[] | undefined
+): Promise<{ payload: WeeklyRecordsResponse; complete: boolean }> {
+  let complete = true;
+  await ensureSeeded(postalCode);
+
+  const { activeRows, historyByKey } = await getWeeklyRecordCandidatesStore({
+    postalCode,
+    merchants,
+    limit: 650,
+  });
+
+  // Build normalized FlyerItem pool from DB active snapshots
+  const itemPool = new Map<number, FlyerItem>();
+  for (const r of activeRows) {
+    if (!Number.isFinite(r.price) || r.price <= 0) continue;
+
+    const combinedText = `${r.product_name} ${r.sale_story ?? ""}`;
+    if (halalOnly && containsPorkOrAlcohol(combinedText)) continue;
+
+    const baseItem = recordCandidateFromSnapshot(r);
+    if (halalOnly && !(baseItem.dietaryTags ?? []).includes("halal")) continue;
+
+    if (!itemPool.has(baseItem.id)) {
+      itemPool.set(baseItem.id, baseItem);
+    }
+  }
+
+  // In Halal mode, enrich with live Halal search items (strictly excluding pork/alcohol)
+  if (halalOnly) {
+    const [halalLive, zabihaLive] = await Promise.all([
+      searchFlyerItems("halal", postalCode).catch(() => {
+        complete = false;
+        return [] as FlyerItem[];
+      }),
+      searchFlyerItems("zabiha", postalCode).catch(() => {
+        complete = false;
+        return [] as FlyerItem[];
+      }),
+    ]);
+    const merchantAllowedSet = merchants?.length
+      ? new Set(merchants.map((m) => m.toLowerCase()))
+      : null;
+
+    for (const live of [...halalLive, ...zabihaLive]) {
+      if (live.price === null || live.price <= 0) continue;
+      if (containsPorkOrAlcohol(`${live.name} ${live.description ?? ""} ${live.saleStory ?? ""}`)) {
+        continue;
+      }
+      if (merchantAllowedSet && !merchantAllowedSet.has(live.merchant.toLowerCase())) {
+        continue;
+      }
+      if (!itemPool.has(live.id)) {
+        itemPool.set(live.id, {
+          ...live,
+          dietaryTags: Array.from(new Set([...(live.dietaryTags ?? []), "halal"])),
+        });
+      }
+    }
+  }
+
+  // Audit déc. 2026 (§4 partout) : les records sont relus avec le détail Flipp avant d'être montrés
+  // (condition membre, « 3 pour 5 $ », prix à la livre) ; le libellé reprend le rabais de la fiche.
+  const { historicalLows, rareDiscounts } = await selectWeeklyRecords(
+    Array.from(itemPool.values()),
+    historyByKey,
+    liveOfferRefresher(postalCode)
+  );
+
+  const payload: WeeklyRecordsResponse = {
+    postalCode,
+    halalOnly,
+    historicalLows,
+    rareDiscounts,
+    totalAnalyzed: itemPool.size,
+    backend: getStorageBackend(),
+  };
+
+  return { payload, complete };
 }

@@ -307,7 +307,7 @@ export function OfferQuickLook({
             <div className="qc-keep-light flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#EFEAE0] bg-white p-1">
               {logo ? (
                 // eslint-disable-next-line @next/next/no-img-element
-                <img src={logo} alt="" className="max-h-full max-w-full object-contain" />
+                <img loading="lazy" decoding="async" src={logo} alt="" className="max-h-full max-w-full object-contain" />
               ) : (
                 <span className="text-sm">🏪</span>
               )}
@@ -381,6 +381,8 @@ export function OfferQuickLook({
                 {imgOk ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
+                    loading="lazy"
+                    decoding="async"
                     key={offer.cutoutImageUrl ?? offer.key}
                     src={offer.cutoutImageUrl ?? ""}
                     alt={offer.name}

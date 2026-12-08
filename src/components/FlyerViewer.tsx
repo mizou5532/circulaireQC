@@ -808,6 +808,8 @@ export function FlyerViewer({
                       {flyer.merchantLogo && (
                         // eslint-disable-next-line @next/next/no-img-element
                         <img
+                          loading="lazy"
+                          decoding="async"
                           src={flyer.merchantLogo}
                           alt={flyer.merchant}
                           className="h-7 w-7 rounded-lg object-contain border border-[#EFEAE0] bg-white p-0.5 shrink-0"

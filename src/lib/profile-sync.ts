@@ -167,3 +167,25 @@ export function mergeHydratedProfiles(
     favoriteProducts: mergedFavorites,
   };
 }
+
+/**
+ * Audit déc. 2026 (PERF-9) : synchro famille plus légère.
+ * - Sur « Ma liste » (là où on coche à deux en magasin), on vérifie toujours toutes les 6 s ;
+ *   ailleurs, toutes les 30 s, et tout de suite quand on revient dans l'appli.
+ * - Le serveur ne renvoie le profil complet que s'il a changé depuis la dernière version connue.
+ */
+export const FAMILY_SYNC_LIST_MS = 6000;
+export const FAMILY_SYNC_IDLE_MS = 30000;
+
+export function familySyncIntervalMs(activeTab: string): number {
+  return activeTab === "liste" ? FAMILY_SYNC_LIST_MS : FAMILY_SYNC_IDLE_MS;
+}
+
+/** Vrai si le profil enregistré est plus récent que la version `since` que l'appareil connaît déjà. */
+export function profileChangedSince(storedUpdatedAt: string | null | undefined, since: string | null | undefined): boolean {
+  if (!since) return true;
+  const known = Date.parse(since);
+  const stored = Date.parse(storedUpdatedAt ?? "");
+  if (!Number.isFinite(known) || !Number.isFinite(stored)) return true;
+  return stored > known;
+}

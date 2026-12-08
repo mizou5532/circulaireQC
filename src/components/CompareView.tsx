@@ -818,6 +818,8 @@ export function CompareView({
                         {b.logo && (
                           // eslint-disable-next-line @next/next/no-img-element
                           <img
+                            loading="lazy"
+                            decoding="async"
                             src={b.logo}
                             alt=""
                             className="h-4 w-4 rounded-xs object-contain bg-white p-0.5"
@@ -1358,6 +1360,8 @@ export function CompareView({
                       {it.merchantLogo && (
                         // eslint-disable-next-line @next/next/no-img-element
                         <img
+                          loading="lazy"
+                          decoding="async"
                           src={it.merchantLogo}
                           alt=""
                           className="h-4 w-4 rounded-xs object-contain"
@@ -1662,6 +1666,8 @@ export function CompareView({
                         {it.merchantLogo && (
                           // eslint-disable-next-line @next/next/no-img-element
                           <img
+                            loading="lazy"
+                            decoding="async"
                             src={it.merchantLogo}
                             alt=""
                             className="h-4 w-4 rounded-xs object-contain"

@@ -6,6 +6,7 @@ import {
   upsertUserProfileStore,
 } from "@/lib/storage";
 import type { UserProfileState } from "@/lib/types";
+import { profileChangedSince } from "@/lib/profile-sync";
 
 export const dynamic = "force-dynamic";
 
@@ -31,7 +32,20 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  return NextResponse.json({ exists: true, profile, backend: getStorageBackend() });
+  // Audit déc. 2026 (PERF-9) : l'appareil dit quelle version il a déjà ; si rien n'a changé, on
+  // répond en quelques octets au lieu de renvoyer tout le profil.
+  const since = request.nextUrl.searchParams.get("since");
+  if (since && !profileChangedSince(profile.updatedAt, since)) {
+    return NextResponse.json(
+      { exists: true, unchanged: true, updatedAt: profile.updatedAt, backend: getStorageBackend() },
+      { headers: { "Cache-Control": "no-store" } }
+    );
+  }
+
+  return NextResponse.json(
+    { exists: true, profile, backend: getStorageBackend() },
+    { headers: { "Cache-Control": "no-store" } }
+  );
 }
 
 export async function PUT(request: NextRequest) {
