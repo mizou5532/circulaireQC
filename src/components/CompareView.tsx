@@ -39,6 +39,7 @@ import {
   type RefinementStep,
 } from "@/lib/search-taxonomy";
 import { getMonthlyQcHighlights } from "@/lib/seasonality-qc";
+import { readStrictRelevance, writeStrictRelevance } from "@/lib/compare-prefs";
 import { merchantCanonicalKey } from "@/lib/product-matcher";
 import { isNonFoodMerchant } from "@/lib/food-guard";
 import { addToListLabel, isPriceMatchEligible, isUnpricedItem } from "@/lib/item-actions";
@@ -187,7 +188,8 @@ export function CompareView({
   // V4 : filtre temporel intelligent (masque automatiquement les offres limitées expirées ex. fin de semaine Pharmaprix)
   const [timingFilter, setTimingFilter] = useState<OfferTimingFilter>(defaultTimingFilter);
   const [showExpired, setShowExpired] = useState(false);
-  const [strictRelevance, setStrictRelevance] = useState(true);
+  // Audit déc. 2026 (§7.6) : le réglage reste tel que laissé (cet appareil).
+  const [strictRelevance, setStrictRelevance] = useState(() => readStrictRelevance());
   const [refinements, setRefinements] = useState<RefinementSelections>({});
   const [layoutMode, setLayoutMode] = useState<"cards" | "rows">("cards");
 
@@ -976,13 +978,20 @@ export function CompareView({
           {rawItems.length > 0 && (
             <button
               type="button"
-              onClick={() => setStrictRelevance((v) => !v)}
+              onClick={() => {
+                const next = !strictRelevance;
+                setStrictRelevance(next);
+                writeStrictRelevance(next);
+              }}
+              aria-pressed={strictRelevance}
               className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
                 strictRelevance
                   ? "bg-[#E6F2EE] text-[#114B3C] border border-[#B6DDD0]"
                   : "bg-[#FAF8F4] text-[#535C57] border border-[#E5DFD3]"
               }`}
-              title="Filtre automatiquement les articles hors-sujet (ex. nourriture pour animaux, bouillons)"
+              title={`Filtre automatiquement les articles hors-sujet (ex. nourriture pour animaux, bouillons). Réglage gardé sur cet appareil.${
+                strictRelevance && excludedByRelevance > 0 ? ` ${excludedByRelevance} article(s) retiré(s).` : ""
+              }`}
             >
               <Sparkles className="h-3 w-3" />
               Précision stricte {strictRelevance ? "ON" : "OFF"}

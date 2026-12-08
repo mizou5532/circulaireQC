@@ -52,7 +52,12 @@ Une entrée : `## AAAA-MM-JJ HH:MM — titre`, puis 2 à 5 lignes.
 - Correctif : `planner-engine.ts` (portée certifiée / par nature, mention), `api/planner`, `ai-tools.ts`, `PlannerView.tsx` (mention, recalcul), `query-relevance.ts` + `api/search` (halal = filtre) ; `globals.css` (encadré « En saison » en sombre).
 - Preuves : 8 tests nouveaux ; Chromium à 1280 clair et 390 sombre : lait + œufs + bœuf haché, Mode Halal activé → bœuf haché Adonis halal au lieu de Mayrand, 3 lignes sur 3 avec 🌙 ; « bœuf haché halal » → bœuf haché Adonis ; lint 0/0, types OK, 486/486 tests.
 
-## 2026-12-08 01:13 — Audit §7.4 : pertinence et couverture de la recherche
+## 2026-12-08 01:00 — Audit §7.4 : pertinence et couverture de la recherche
 - Causes : Flipp ne renvoie les laits Natrel / PurFiltre qu'avec « milk » ; lot « lait … ou au chocolat » classé « autre » ; œuf mystère EB Games pris pour des œufs ; « filtré » déclenchait l'étiquette café « Moulu ».
 - Correctif : `query-relevance.ts` (recherches complémentaires par produit), `api/search`, `product-matcher.ts` (lots de lait), `food-guard.ts` (œufs-jouets, EB Games), `search-taxonomy.ts` (étiquettes de café).
 - Preuves : 7 tests nouveaux ; Chromium 1280 clair et 375 sombre : « œufs » 0 jouet, nº 1 = vrais œufs ; « lait » 12 offres (4 Natrel, 3 PurFiltre) ; menus de bannières = cartes affichées pour 6 recherches ; en-tête = carte nº 1 pour 8/8 ; lint 0/0, types OK, 493/493 tests.
+
+## 2026-12-08 01:02 — Audit §7.6 : « Précision stricte » gardée
+- Cause : l'état démarrait toujours à ON.
+- Correctif : nouveau `compare-prefs.ts` (lecture / écriture sur l'appareil), `CompareView.tsx`.
+- Preuves : 3 tests nouveaux ; Chromium : OFF (22 offres) → rechargement → toujours OFF (22 offres) → ON → rechargement → ON (12 offres, -10) ; lint 0/0, types OK, 496/496 tests.
