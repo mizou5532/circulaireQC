@@ -74,6 +74,7 @@ import {
 } from "@/lib/url-nav";
 import { BarcodeScannerModal } from "./BarcodeScannerModal";
 import { ErrorBoundary } from "./ErrorBoundary";
+import { prefetchPromos, shouldPrefetchPromos } from "@/lib/promos-prefetch";
 import { dedupeFavoriteMerchants, describeFlyerRefresh } from "@/lib/dedupe";
 import { isPriceMatchEligible, isUnpricedItem } from "@/lib/item-actions";
 import { merchantCanonicalKey } from "@/lib/product-matcher";
@@ -1045,6 +1046,27 @@ export function AppShell() {
       cancelled = true;
     };
   }, [hydrated, profile.postalCode]);
+
+  // Audit déc. 2026 (PERF-4) : une fois les circulaires affichés et le navigateur au repos, les
+  // Aubaines sont préparées en arrière-plan (≈ 140 Ko compressés) : l'onglet s'ouvre tout de suite.
+  // Jamais en « économie de données » ni sur un réseau lent.
+  useEffect(() => {
+    if (!hydrated || flyersLoading || activeTab === "promos") return;
+    const connection = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } })
+      .connection;
+    if (!shouldPrefetchPromos(connection)) return;
+    const run = () => void prefetchPromos(profile.postalCode);
+    const w = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (w.requestIdleCallback) {
+      const id = w.requestIdleCallback(run, { timeout: 4000 });
+      return () => w.cancelIdleCallback?.(id);
+    }
+    const t = window.setTimeout(run, 2500);
+    return () => window.clearTimeout(t);
+  }, [hydrated, flyersLoading, activeTab, profile.postalCode]);
 
   const updateProfile = useCallback(
     (updater: (prev: UserProfileState) => UserProfileState) => {

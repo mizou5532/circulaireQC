@@ -32,7 +32,8 @@ import {
 import { selectAlertMatches } from "@/lib/alert-matching";
 import type { DefaultPromosSortId } from "@/lib/appearance";
 import { offerPeekFromFlyerItem, type OfferPeek } from "@/lib/offer-navigation";
-import { getClientCache, getStaleClientCache, setClientCache } from "@/lib/client-cache";
+import { getClientCache, getStaleClientCache } from "@/lib/client-cache";
+import { fetchPromosReport, promosCacheKey, storePromosReport } from "@/lib/promos-prefetch";
 import { isHalalBadgedDeal } from "@/lib/deal-filters";
 import { resolveFavoriteComparisonPlan } from "@/lib/favorite-filters";
 import { classifyFlyerSchedule, resolveOfferTiming } from "@/lib/offer-timing";
@@ -596,7 +597,7 @@ export function PromosView({
 
   // Audit déc. 2026 (§3.1, §7.2, §7.3) : un seul rapport par secteur ; 🌙 Halal et « Sans pièges »
   // filtrent ce même rapport sur l'appareil (instantané, toujours un sous-ensemble).
-  const cacheKey = `promos:v43:${postalCode}:${favNamesParam}`;
+  const cacheKey = promosCacheKey(postalCode, favNamesParam);
   void cacheTick;
   // Le dernier rapport reçu reste affiché quand le cache expire : jamais d'écran vide en pleine visite.
   const data =
@@ -616,21 +617,12 @@ export function PromosView({
     if (existing && existing.complete !== false && !forcedRefresh && !forcedRetry) return;
 
     let cancelled = false;
-    const qs = new URLSearchParams({
-      postalCode,
-      ...(favNamesParam ? { merchants: favNamesParam } : {}),
-      ...(forcedRefresh ? { refresh: "1" } : {}),
-    });
-
-    fetch(`/api/promos?${qs.toString()}`)
-      .then((res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return res.json() as Promise<WeeklyPromosResponse>;
-      })
+    // PERF-4 : partage la demande déjà lancée en arrière-plan depuis l'accueil, s'il y en a une.
+    fetchPromosReport(postalCode, favNamesParam, forcedRefresh)
       .then((payload) => {
         if (cancelled) return;
         // Un résultat incomplet n'est gardé qu'une minute : le prochain passage réessaie.
-        setClientCache(cacheKey, payload, payload.complete === false ? 60_000 : undefined);
+        storePromosReport(cacheKey, payload);
         rememberPromos(cacheKey, payload);
         setErrorMsg(null);
         setCacheTick((t) => t + 1);

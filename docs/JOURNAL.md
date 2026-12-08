@@ -86,3 +86,8 @@ Une entrée : `## AAAA-MM-JJ HH:MM — titre`, puis 2 à 5 lignes.
 - Cause : `public/sw.js` ignorait les images Flipp (le CDN des images de produits n'envoie aucune consigne de cache) et redemandait chaque API au réseau ; hors ligne, une adresse avec « ?tab=… » échouait.
 - Correctif : `public/sw.js` (`classifyRequest`, cache d'images borné, API servie si < 60 s, repli hors ligne sur la page gardée).
 - Preuves : 3 tests nouveaux (règles évaluées dans un bac à sable) ; Chromium 1280 clair et 375 sombre : 11-12 images gardées, 2e appel d'API en 4 ms depuis le cache, rechargement HORS LIGNE du Comparer : 12 offres et toutes les images affichées ; 510/510.
+
+## 2026-12-08 01:40 — PERF-4 : Aubaines à froid
+- Mesure : rapport à froid 4,9 s sur le serveur local (1,3 Mo, 143 Ko compressés), puis 0,03 s.
+- Correctif : `promos-prefetch.ts` (demande partagée, préchargement), `PromosView.tsx`, `AppShell.tsx` (préchargement au repos).
+- Preuves : 4 tests nouveaux ; serveur redémarré + navigateur neuf : Aubaines touchées 7 s après l'accueil → affichées en 1,0 s sans squelette (1 seul appel) ; touchées après 1,5 s → 2,9 s de squelette (1 seul appel partagé) ; 514/514.
