@@ -42,9 +42,8 @@ import {
 import { getMonthlyQcHighlights } from "@/lib/seasonality-qc";
 import { readStrictRelevance, writeStrictRelevance } from "@/lib/compare-prefs";
 import { merchantCanonicalKey } from "@/lib/product-matcher";
-import { isNonFoodMerchant } from "@/lib/food-guard";
 import { addToListLabel, isPriceMatchEligible, isUnpricedItem, defaultFavoriteTarget } from "@/lib/item-actions";
-import { priceVariantsLabel } from "@/lib/dedupe";
+import { buildSelectableBanners, priceVariantsLabel } from "@/lib/dedupe";
 import {
   COMPARE_SORT_OPTIONS,
   cheapestOfferSummary,
@@ -298,41 +297,10 @@ export function CompareView({
   };
 
   // All selectable Quebec banners for the custom filter creator (flyers + current results + favorites)
-  const allSelectableBanners = useMemo(() => {
-    const map = new Map<string, { name: string; logo: string | null; isMajor: boolean }>();
-    for (const f of flyers) {
-      if (!map.has(f.merchant)) {
-        map.set(f.merchant, {
-          name: f.merchant,
-          logo: f.merchantLogo,
-          isMajor: f.isMajorQuebecGrocery,
-        });
-      }
-    }
-    for (const fav of favoriteMerchants) {
-      if (!map.has(fav.merchantName)) {
-        map.set(fav.merchantName, {
-          name: fav.merchantName,
-          logo: fav.merchantLogo,
-          isMajor: true,
-        });
-      }
-    }
-    for (const it of rawItems) {
-      if (isNonFoodMerchant(it.merchant)) continue;
-      if (!map.has(it.merchant)) {
-        map.set(it.merchant, {
-          name: it.merchant,
-          logo: it.merchantLogo ?? null,
-          isMajor: false,
-        });
-      }
-    }
-    return Array.from(map.values()).sort((a, b) => {
-      if (a.isMajor !== b.isMajor) return a.isMajor ? -1 : 1;
-      return a.name.localeCompare(b.name, "fr-CA");
-    });
-  }, [flyers, favoriteMerchants, rawItems]);
+  const allSelectableBanners = useMemo(
+    () => buildSelectableBanners(flyers, favoriteMerchants, rawItems),
+    [flyers, favoriteMerchants, rawItems]
+  );
 
   const favoriteMerchantNamesSet = useMemo(
     () => new Set(favoriteMerchants.map((m) => merchantCanonicalKey(m.merchantName))),

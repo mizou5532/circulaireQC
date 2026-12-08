@@ -79,6 +79,18 @@ function applyCase(sample: string, replacement: string): string {
   return replacement;
 }
 
+/**
+ * Audit déc. 2026 (§5.4) : certains magasins remplissent la marque avec un mot de remplissage
+ * (« PAS AFFICHÉ », « N/A »). Ce n'est pas une marque : on la traite comme absente.
+ */
+export function cleanFlyerBrand(brand: string | null | undefined): string | null {
+  const fixed = fixRetailerTypos(brand ?? null);
+  if (!fixed) return null;
+  const key = fixed.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+  if (/^(?:pas|non) affiche$|^n\/?a$|^aucune?(?: marque)?$|^sans marque$|^-+$/.test(key)) return null;
+  return fixed;
+}
+
 export function fixRetailerTypos(text: string): string;
 export function fixRetailerTypos(text: string | null): string | null;
 export function fixRetailerTypos(text: string | null): string | null {

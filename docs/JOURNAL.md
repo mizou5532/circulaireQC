@@ -108,3 +108,8 @@ Une entrée : `## AAAA-MM-JJ HH:MM — titre`, puis 2 à 5 lignes.
 - Correctif : `isOnlyMentionedIn` (alert-matching.ts) ; nouveau `favorite-signal.ts` ; FavoritesView (état « Recherche… », filtre « Cible atteinte », jauge sur les offres listées) ; messages d'ajout/retrait (AppShell).
 - Représentant : déjà déterministe (tri prix → note → numéro) ; prouvé par un test (ordre inversé = même gagnant) et dans le navigateur (retrait d'un autre favori : Sheng Tai 1,68 $/lb reste en tête).
 - Preuves : 18 tests nouveaux ; balayage de 50 recherches réelles (146/2 623 écartées, relues) ; navigateur 1280 px : framboises 13 offres sans bûche ni eau ni thé, « Bon rabais » au-dessus de la cible 1,88 $, « Recherche… » pendant 5 s de latence, pas de « (0) ».
+
+## 2026-12-08 05:19 — §9.5 interface et §5.4 rayons, doublons
+- §9.5 : bouton de sortie du Mode Complet (AppShell), « Plan du site » au pied de page, texte de l'optimiseur juste (`tripOptimizerProofText`). Écran partagé : non reproduit, preuve dans DECISIONS.
+- §5.4 : `classifyAisle` (pricing.ts) ; `buildSelectableBanners` (dedupe.ts) ; `promoChainKey` (promos-engine.ts) ; garde non alimentaire (food-guard.ts) ; suffixe de prix nettoyé et `cleanFlyerBrand` (flyer-title.ts).
+- Preuves : 570/570 ; balayage des rayons 168/2 784 relus ; navigateur 1024/1280/1440 : bouton de sortie visible sans débordement, message, 7 liens au pied, 1 seule Club Entrepôt sur 94 bannières, aucun doublon, pas de figurines dans les Aubaines.

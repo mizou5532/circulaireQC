@@ -14,7 +14,7 @@ import {
   parseNormalizedUnit,
 } from "./pricing";
 import { offerScore10 } from "./offer-score";
-import { canonicalizeQuebecMerchant } from "./product-matcher";
+import { canonicalizeQuebecMerchant, merchantCanonicalKey } from "./product-matcher";
 import { resolveHighResBannerLogo } from "./search-taxonomy";
 import { getProductSeasonality } from "./seasonality-qc";
 import {
@@ -266,6 +266,17 @@ function liveItemToCandidateRow(it: FlyerItem): UnifiedCandidateRow {
   };
 }
 
+/**
+ * Audit déc. 2026 (§5.4) — Chaîne d'une bannière pour retirer les doublons des Aubaines : Familiprix,
+ * Familiprix Extra, Clinique et Santé publient le même circulaire (Cascades Fluff ×3, Kraft ×2,
+ * Maxwell House ×2). Les autres bannières restent distinctes (Bonichoix ≠ Tradition).
+ */
+export function promoChainKey(merchant: string): string {
+  const key = merchantCanonicalKey(merchant);
+  if (/^familiprix\b/.test(key)) return "familiprix";
+  return key;
+}
+
 export function buildWeeklyPromosReport(params: {
   postalCode: string;
   halalOnly: boolean;
@@ -339,7 +350,7 @@ export function buildWeeklyPromosReport(params: {
     // Separate active vs upcoming circular weeks in dedup key so Wednesday has BOTH weeks intact!
     const vfMs = row.valid_from ? Date.parse(row.valid_from) : NaN;
     const weekSlot = !Number.isNaN(vfMs) && vfMs > now.getTime() + 6 * 3600 * 1000 ? "up" : "act";
-    const dedupKey = `${canonicalMerchant.toLowerCase()}|${weekSlot}|${row.normalized_key}`;
+    const dedupKey = `${promoChainKey(row.merchant_name)}|${weekSlot}|${row.normalized_key}`;
     if (seenKeys.has(dedupKey)) continue;
     seenKeys.add(dedupKey);
 

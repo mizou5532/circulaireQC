@@ -102,7 +102,15 @@ export function formatPriceDisplay(
     return "Voir circulaire";
   }
   const base = formatCAD(price);
-  const rawPost = (postText ?? "").trim();
+  // Audit déc. 2026 (§5.4) : « 2,99 $ |CHQ » recopiait un bout de mise en page du magasin. On retire
+  // la barre « | », les renvois de bas de page (†), un « $ » ou un « + » orphelins, et « .lb » vaut « /lb ».
+  const rawPost = (postText ?? "")
+    .replace(/[|†]/g, " ")
+    .trim()
+    .replace(/^\$\s*(?=$|\+)/, "")
+    .replace(/^\+\s*$/, "")
+    .replace(/^\.\s*(?=lbs?\b)/i, "/")
+    .trim();
   if (rawPost) {
     // Normalize verbose suffixes like "/lb - 16,51$/kg" or "LBS" -> "/lb"
     if (/^\/?\s*(?:lb|lbs|livre|livres)\b/i.test(rawPost) || /\/\s*(?:lb|lbs)\b/i.test(rawPost)) {
@@ -111,7 +119,7 @@ export function formatPriceDisplay(
     if (/^\/?\s*kg\b/i.test(rawPost) || /\/\s*kg\b/i.test(rawPost)) {
       return `${base}/kg`;
     }
-    if (/^\/?\s*(?:ch\.?|ea\.?|un\.?|unité)\b/i.test(rawPost)) {
+    if (/^\/?\s*(?:ch\.?|chq\.?|ea\.?|un\.?|unité)(?=$|[\s.])/i.test(rawPost)) {
       return `${base}/ch.`;
     }
     // Audit déc. 2026 (§4.1) : « 9,59 $ -16,80$ » (vins de 9,59 $ à 16,80 $) ressemblait à un prix
@@ -875,12 +883,12 @@ export function extractSearchQueryFromName(name: string): string {
  * dans des pizzas, ketchups, beurres, sauces et… chaussettes orange !).
  */
 const AISLE_NON_FOOD =
-  /\b(papier (?:hygienique|essuie|mouchoir)|essuie[\s-]?tout|mouchoirs?|detergents?|lessive|assouplissant|javellisant|savons?|shampo?o?ings?|revitalisant|dentifrice|brosses? a dents|couches?|lingettes|nettoyants?|tide|cascade|charmin|cashmere|royale|vitamines?|tylenol|advil|medicaments?|pharmacie|deodorants?|antisudorifique|eau de javel|eau de toilette|eau de cologne|creme hydratante|lotions?|beaute|maquillage|cosmetiques?|levres|rouge a levres|vernis|buckley|rasoirs?|serviettes? (?:hygieniques|sanitaires)|tampons|piles|ampoules?|sacs? a (?:ordures|dechets)|papier aluminium|pellicule plastique|gobelets?|assiettes? (?:en papier|jetables?)|ustensiles|chaussettes|pyjamas?|t-shirts?|chandails?|manteaux?|tuques?|bottes|lego|duplo|play[\s-]?doh|pate a modeler|jouets?|poupees?|peluches?|casse[\s-]?tetes?|moulins? a (?:cafe|epices|poivre)|cafetieres?|machines? a (?:cafe|espresso)|friteuses?|poeles? (?:a frire|antiadhesives?)|chaudrons?|mijoteuses?|grille[\s-]?pain|bouilloires?|melangeurs?|litiere|nourriture pour (?:chats?|chiens?)|bougies?|guitares?|outils?|perceuses?|chaines? zinguees?)\b/;
+  /\b(papier (?:hygienique|essuie|mouchoir)|essuie[\s-]?tout|mouchoirs?|detergents?|lessive|assouplissant|javellisant|savons?|shampo?o?ings?|revitalisant|dentifrice|brosses? a dents|couches?|lingettes|nettoyants?|tide|cascade|charmin|cashmere|royale|vitamines?|tylenol|advil|medicaments?|pharmacie|deodorants?|antisudorifique|eau de javel|eau de toilette|eau de cologne|creme hydratante|creme ceramique|tirtir|serums?|lotions?|beaute|maquillage|cosmetiques?|levres|rouge a levres|vernis|buckley|rasoirs?|serviettes? (?:hygieniques|sanitaires)|tampons|piles|ampoules?|sacs? a (?:ordures|dechets)|papier aluminium|pellicule plastique|gobelets?|assiettes? (?:en papier|jetables?)|ustensiles|chaussettes|pyjamas?|t-shirts?|chandails?|manteaux?|tuques?|bottes|lego|duplo|play[\s-]?doh|pate a modeler|jouets?|figurines?(?! (?:en|de|au) chocolat)|funko|jeux? de societe|poupees?|peluches?|casse[\s-]?tetes?|moulins? a (?:cafe|epices|poivre)|cafetieres?|machines? a (?:cafe|espresso)|friteuses?|poeles? (?:a frire|antiadhesives?)|chaudrons?|mijoteuses?|grille[\s-]?pain|bouilloires?|melangeurs?|litiere|nourriture pour (?:chats?|chiens?)|bougies?|guitares?|outils?|perceuses?|chaines? zinguees?)\b/;
 const AISLE_FROZEN =
-  /\b(surgelee?s?|congelee?s?|creme glacee|creme glacees|sorbets?|cornets? glaces?|batonnets? glaces?|frites|pizza|pizzas|pepites|nuggets|legumes surgeles|gaufres surgelees|pogos?|repas surgeles)\b/;
+  /\b(surgelee?s?|congelee?s?|frozen|ice cream|creme glacee|creme glacees|sorbets?|cornets? glaces?|batonnets? glaces?|frites|pizza|pizzas|pepites|nuggets|legumes surgeles|gaufres surgelees|pogos?|repas surgeles)\b/;
 const AISLE_ICED_DRINK = /\b(cafe glace|the glace|boissons? glacees?|cafe froid|latte glace)\b/;
 const AISLE_PANTRY =
-  /\b(ketchup|moutarde|mayonnaise|relish|vinaigrettes?|vinaigre|sauces?|soupes?|bouillons?|pates alimentaires|pates|spaghettis?|macaronis?|riz|farine|sucre|huiles?|cereales?|gruau|avoine|confitures?|beurre d'?arachides?|tartinades?|nutella|miel|sirops?|croustilles?|chips|craquelins?|biscuits?|barres? (?:granola|tendres|de cereales|proteinees?)|granola|chocolats?|bonbons?|noix|amandes|arachides|haricots?|conserves?|en conserve|epices?|assaisonnements?|ramen|nouilles|salsa|olives|cornichons|thon en conserve|mais souffle|popcorn|pouding|jell-?o|melange a gateau)\b/;
+  /\b(laits? de coco|cremes? de coco|laits? concentre|ketchup|moutarde|mayonnaise|relish|vinaigrettes?|vinaigre|sauces?|soupes?|bouillons?|pates alimentaires|pates|spaghettis?|macaronis?|riz|farine|sucre|huiles?|cereales?|gruau|avoine|confitures?|beurre d'?arachides?|tartinades?|nutella|miel|sirops?|croustilles?|chips|craquelins?|biscuits?|barres? (?:granola|tendres|de cereales|proteinees?)|granola|chocolats?|bonbons?|noix|amandes|arachides|haricots?|conserves?|en conserve|epices?|assaisonnements?|ramen|nouilles|salsa|olives|cornichons|thon en conserve|mais souffle|popcorn|pouding|jell-?o|melange a gateau)\b/;
 const AISLE_DRINKS =
   /\b(jus|eau|eaux|cola|pepsi|coca|boissons?|cafe|cafes|the (?:vert|noir|glace|chai|earl grey|orange pekoe|en sachets)|thes|tisanes?|red rose|lipton|salada|tetley|bieres?|vins?|limonade|kombucha|soda|gatorade|energisante?s?|lait d'amande|lait d'avoine|boisson vegetale|oasis|tropicana|red bull|capsules? de cafe|k-cup)\b/;
 const AISLE_DAIRY =
@@ -893,12 +901,26 @@ const AISLE_PRODUCE =
   /\b(pommes?|bananes?|fraises?|bleuets?|framboises?|mures?|raisins?|oranges?|clementines?|mandarines?|citrons?|limes?|avocats?|tomates?|laitues?|salades?|carottes?|brocolis?|choux?|chou-fleur|concombres?|mini-concombres?|poivrons?|oignons?|ail|patates?|pommes? de terre|champignons?|celeris?|epinards?|melons?|cantaloups?|ananas|mangues?|poires?|peches?|nectarines?|courges?|courgettes?|zucchinis?|legumes?|fruits?|kiwis?|cerises?|asperges|haricots verts|raspberries|blackberries|strawberries|blueberries)\b/;
 
 export function classifyAisle(name: string, description?: string | null): GroceryAisle {
-  const t = normalizeSearchText(`${name} ${description ?? ""}`);
+  // Audit déc. 2026 (§5.4) : « veau de lait » n'est pas du lait ; « melon d'eau » n'est pas de l'eau.
+  const t = normalizeSearchText(`${name} ${description ?? ""}`)
+    .replace(/[’]/g, "'")
+    .replace(/\b(veau|agneau|cochon|porcelet) de lait\b/g, "$1")
+    .replace(/\bmelons? d'eau\b/g, "melon");
   if (!t) return "Autres";
 
   if (AISLE_NON_FOOD.test(t)) return "Pharmacie & maison";
   if (AISLE_ICED_DRINK.test(t)) return "Boissons";
+  // Bûche de Noël : dessert de boulangerie (glacée : surgelés), jamais « Fruits & légumes ».
+  if (/\bbuch(?:e|ette)s?\b/.test(t) && !/\bbuches? (?:de bois|d'allumage|ecologiques?)\b/.test(t)) {
+    return /\bbuch(?:e|ette)s? glacee?s?\b|\bcreme glacee\b/.test(t) || AISLE_FROZEN.test(t) ? "Surgelés" : "Boulangerie";
+  }
   if (AISLE_FROZEN.test(t) && !/\b(jus|cafe|the)\b/.test(t)) return "Surgelés";
+  // Quiche fraîche : plat préparé, pas « Fruits & légumes » même « aux épinards ».
+  if (/\bquiches?\b/.test(t)) return "Autres";
+  // Lait (y compris au chocolat) : rayon laitier, pas garde-manger ; « chocolat au lait » reste une friandise.
+  if (/^(?:[a-z'-]+ )?laits?\b(?! (?:de coco|d'amande|d'avoine|de soya|de riz|vegetal|concentre))/.test(t)) {
+    return "Produits laitiers & œufs";
+  }
   // Beurre (y compris beurre à l'ail) avant le garde-manger, sauf beurre d'arachide / biscuits au beurre…
   if (
     /\bbeurres?\b/.test(t) &&

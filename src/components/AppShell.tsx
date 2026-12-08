@@ -20,6 +20,7 @@ import {
   Sparkles,
   Star,
   X,
+  Minimize2,
 } from "lucide-react";
 import {
   APPEARANCE_STORAGE_KEY,
@@ -1817,6 +1818,29 @@ export function AppShell() {
                   );
                 })}
 
+                {/* Audit déc. 2026 (§9.5) : le Mode Complet avait un bouton d'entrée (menu Plus) mais aucun
+                    bouton visible de sortie (seulement Réglages > Disposition). */}
+                {!isEpure && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      updateProfile((prev) => ({
+                        ...prev,
+                        appearance: normalizeAppearance({
+                          ...normalizeAppearance(prev.appearance),
+                          uiMode: "epure",
+                        }),
+                      }));
+                      showToast("Barre allégée activée (Planificateur et Budget dans le menu Plus)");
+                    }}
+                    title="Revenir à la barre allégée (5 onglets + menu Plus)"
+                    aria-label="Revenir à la barre allégée"
+                    className="inline-flex items-center justify-center rounded-lg px-2 py-1.5 text-[#535C57] hover:text-[#181C1A] hover:bg-white/80 transition cursor-pointer"
+                  >
+                    <Minimize2 className="h-3.5 w-3.5" />
+                  </button>
+                )}
+
                 {isEpure && (
                   <div className="relative" ref={moreMenuRef}>
                     <button
@@ -2571,7 +2595,34 @@ export function AppShell() {
         </div>
 
         {/* Transparence & indépendance (anti-faux-positif Safe Browsing) */}
-        <footer className="mt-8 border-t border-[#E5DFD3] pt-4 pb-2 text-[11px] text-[#7F8782] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+        <footer className="mt-8 border-t border-[#E5DFD3] pt-4 pb-2 text-[11px] text-[#7F8782] space-y-3">
+          {/* Audit déc. 2026 (§9.5) : le pied de page n'avait aucun lien de navigation. */}
+          <nav aria-label="Plan du site" className="flex flex-wrap gap-x-4 gap-y-1.5">
+            {(
+              [
+                ["circulaires", "Circulaires"],
+                ["promos", "Aubaines"],
+                ["favoris", "Favoris"],
+                ["comparer", "Comparer"],
+                ["planificateur", "Planificateur"],
+                ["liste", "Ma liste"],
+                ["budget", "Budget"],
+              ] as Array<[NavTab, string]>
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => navigateToTab(id)}
+                aria-current={activeTab === id ? "page" : undefined}
+                className={`font-bold hover:text-[#114B3C] hover:underline cursor-pointer ${
+                  activeTab === id ? "text-[#114B3C]" : "text-[#535C57]"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </nav>
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
           <p className="leading-relaxed">
             <strong className="text-[#535C57]">CirculaireQC</strong> est un outil personnel et
             indépendant de consultation et de comparaison des circulaires d&apos;épicerie au Québec.
@@ -2581,6 +2632,7 @@ export function AppShell() {
           <p className="shrink-0 text-[#535C57] font-medium">
             Aucun mot de passe, NIP ni renseignement bancaire demandé.
           </p>
+          </div>
         </footer>
       </main>
 

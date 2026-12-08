@@ -1,7 +1,7 @@
 import { isNonFoodMerchant } from "./food-guard";
 import { formatQuebecFlyerTitle } from "./flyer-title";
 import { normalizeSearchText } from "./pricing";
-import { merchantCanonicalKey } from "./product-matcher";
+import { canonicalizeQuebecMerchant, merchantCanonicalKey } from "./product-matcher";
 import type { FavoriteMerchant, FlyerItem, FlyerPriceVariant, FlyerSummary } from "./types";
 
 /**
@@ -257,5 +257,44 @@ export function buildFlyerOptions(
       label,
       group: isNonFoodMerchant(f.merchant) ? "Autres commerces" : "Épiceries",
     };
+  });
+}
+
+export interface SelectableBanner {
+  name: string;
+  logo: string | null;
+  isMajor: boolean;
+}
+
+/**
+ * Audit déc. 2026 (§5.4) — Bannières du créateur de filtre magasins (Comparer) : une seule entrée par
+ * bannière canonique. Avant, « Club Entrepôt et Wholesale Club » (circulaire) et « Club Entrepôt »
+ * (offres, favoris) donnaient 2 cases pour le même magasin (94 entrées = 93 + doublon).
+ */
+export function buildSelectableBanners(
+  flyers: Array<Pick<FlyerSummary, "merchant" | "merchantLogo" | "isMajorQuebecGrocery">>,
+  favorites: Array<Pick<FavoriteMerchant, "merchantName" | "merchantLogo">>,
+  items: Array<Pick<FlyerItem, "merchant"> & { merchantLogo?: string | null }>
+): SelectableBanner[] {
+  const map = new Map<string, SelectableBanner>();
+  const add = (merchant: string, logo: string | null, isMajor: boolean) => {
+    const key = merchantCanonicalKey(merchant);
+    const existing = map.get(key);
+    if (existing) {
+      existing.isMajor ||= isMajor;
+      existing.logo ??= logo;
+      return;
+    }
+    map.set(key, { name: canonicalizeQuebecMerchant(merchant), logo, isMajor });
+  };
+  for (const f of flyers) add(f.merchant, f.merchantLogo ?? null, f.isMajorQuebecGrocery);
+  for (const fav of favorites) add(fav.merchantName, fav.merchantLogo ?? null, true);
+  for (const it of items) {
+    if (isNonFoodMerchant(it.merchant)) continue;
+    add(it.merchant, it.merchantLogo ?? null, false);
+  }
+  return Array.from(map.values()).sort((a, b) => {
+    if (a.isMajor !== b.isMajor) return a.isMajor ? -1 : 1;
+    return a.name.localeCompare(b.name, "fr-CA");
   });
 }

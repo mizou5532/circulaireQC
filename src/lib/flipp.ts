@@ -1,6 +1,6 @@
 import { collapsePriceVariants, dedupeFlyerItems, sortFlyerItemsStable } from "./dedupe";
 import { pageForItemCenter } from "./flyer-pages";
-import { fixRetailerTypos, formatQuebecFlyerTitle } from "./flyer-title";
+import { cleanFlyerBrand, fixRetailerTypos, formatQuebecFlyerTitle } from "./flyer-title";
 import { canonicalizeQuebecMerchant } from "./product-matcher";
 import {
   fetchCostcoFlyerDetail,
@@ -456,7 +456,7 @@ export async function fetchFlyerDetail(
         merchantId: flyer.merchantId,
         merchantLogo: flyer.merchantLogo,
         name,
-        brand: fixRetailerTypos(it.brand ?? null),
+        brand: cleanFlyerBrand(it.brand),
         description: fixRetailerTypos(it.description ?? null),
         saleStory: fixRetailerTypos(it.sale_story ?? null),
         price,
@@ -869,7 +869,7 @@ export async function fetchItemDetail(
   const enriched: EnrichedItemDetail = {
     id: it.id ?? itemId,
     name,
-    brand: fixRetailerTypos(it.brand ?? null),
+    brand: cleanFlyerBrand(it.brand),
     description: fixRetailerTypos(it.description ?? null),
     disclaimerText: it.disclaimer_text ?? null,
     saleStory: fixRetailerTypos(it.sale_story ?? null),

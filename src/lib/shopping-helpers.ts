@@ -301,3 +301,16 @@ export function listCounterTitle(listName: string, remaining: number, total: num
   const t = Math.max(r, Math.round(total));
   return `« ${listName} » : ${r} article${r > 1 ? "s" : ""} à acheter sur ${t}`;
 }
+
+/**
+ * Audit déc. 2026 (§9.5) — Phrase de l'optimiseur de tournée. Elle suit EXACTEMENT le compte de
+ * l'onglet « Imbattables (N) » : avant, « N || bannières − 1 » annonçait « 1 preuve Imbattable »
+ * alors que l'onglet disait 0.
+ */
+export function tripOptimizerProofText(priceMatchCount: number, store: string): string {
+  if (priceMatchCount <= 0) {
+    return `Aucun article n'est encore marqué « Imbattable » : marque les offres des autres bannières pour les présenter à la caisse chez ${store}.`;
+  }
+  const proofs = `${priceMatchCount} ${priceMatchCount > 1 ? "preuves" : "preuve"} Imbattable`;
+  return `Présente tes ${proofs} en plein écran à la caisse chez ${store}.`;
+}

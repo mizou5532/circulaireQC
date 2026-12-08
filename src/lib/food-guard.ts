@@ -183,6 +183,11 @@ const NON_FOOD_PRODUCT_RE = new RegExp(
     // Audit déc. 2026 (§7.4) : œufs-jouets (« œuf mystère Minions par Tubbz », œuf interactif Yoshi…)
     "oeufs? (?:mysteres?|surprises?|interactifs?)",
     "tubbz",
+    // Audit déc. 2026 (hors rapport) : figurines « Pop! » de Walmart dans les Vedettes « alimentaire seulement »
+    // (« figurines en chocolat » restent de la nourriture).
+    "figurines?(?! (?:en|de|au) chocolat)",
+    "funko",
+    "jeux? de societe",
     "poupees?",
     "peluches?",
     "casse[\\s-]?tetes?",

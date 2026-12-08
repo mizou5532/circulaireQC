@@ -42,6 +42,7 @@ import {
   normalizeAisleOrder,
   reorderAisleOrder,
   sortAisleGroups,
+  tripOptimizerProofText,
 } from "@/lib/shopping-helpers";
 import type { GroceryAisle, ShoppingListCollection, ShoppingListItem } from "@/lib/types";
 import type { PriceMatchProofData } from "./PriceMatchSheet";
@@ -904,14 +905,8 @@ export function ShoppingListView({
           <p className="text-xs text-[#2D4F44] leading-relaxed">
             Cette liste couvre <strong>{stats.distinctOriginalStores} bannières</strong>. Au lieu de
             faire {stats.distinctOriginalStores} arrêts, tu peux faire un seul arrêt chez{" "}
-            <strong>{priceMatchStore}</strong> et présenter tes{" "}
-            <strong>
-              {(() => {
-                const n = stats.priceMatchCount || stats.distinctOriginalStores - 1;
-                return `${n} ${n > 1 ? "preuves" : "preuve"} Imbattable`;
-              })()}
-            </strong>{" "}
-            en plein écran directement à la caisse !
+            <strong>{priceMatchStore}</strong>.{" "}
+            {tripOptimizerProofText(stats.priceMatchCount, priceMatchStore)}
           </p>
           <div className="flex flex-wrap gap-1.5 pt-1">
             {stats.storeBreakdown.map((s) => (
