@@ -9,7 +9,13 @@ import {
 } from "@/lib/flipp";
 import { sortFlyerItemsStable } from "@/lib/dedupe";
 import { cacheHeadersFor } from "@/lib/http-cache";
-import { halalAttributeBaseQuery, keepHalalBadged, passesFoodGuard } from "@/lib/query-relevance";
+import {
+  halalAttributeBaseQuery,
+  intentExtraSearches,
+  isStrictlyRelevantToQuery,
+  keepHalalBadged,
+  passesFoodGuard,
+} from "@/lib/query-relevance";
 import { recordPriceSnapshotsStore } from "@/lib/storage";
 import type { FlyerItem } from "@/lib/types";
 
@@ -86,11 +92,28 @@ async function runSearch(q: string, label: string, broad: boolean, postalCode: s
   // Audit déc. 2026 (§7.1) : « halal » tapé = le filtre 🌙 Halal. On cherche aussi sans le mot (le bœuf
   // haché Adonis est badgé sans « halal » dans son nom) et on ne garde que les offres badgées.
   const halalBase = halalAttributeBaseQuery(q);
-  const [search, baseSearch] = await Promise.all([
+  // Audit déc. 2026 (§7.4) : recherches complémentaires des produits courants (« lait » → « milk »…).
+  const extras = intentExtraSearches(q);
+  const [search, baseSearch, ...extraSearches] = await Promise.all([
     searchFlyerItemsWithStatus(q, postalCode),
     halalBase ? searchFlyerItemsWithStatus(halalBase, postalCode) : Promise.resolve(null),
+    ...extras.map((eq) =>
+      searchFlyerItemsWithStatus(eq, postalCode).catch(() => ({ items: [] as FlyerItem[], complete: false, truncated: null }))
+    ),
   ]);
-  const merged = baseSearch ? keepHalalBadged([search.items, baseSearch.items]) : search.items;
+  const extraItems = extraSearches.flatMap((r) => r.items).filter((it) => isStrictlyRelevantToQuery(it, q));
+  const seenKeys = new Set(search.items.map((it) => `${it.flyerId}:${it.id}`));
+  const withExtras = [
+    ...search.items,
+    ...extraItems.filter((it) => {
+      const key = `${it.flyerId}:${it.id}`;
+      if (seenKeys.has(key)) return false;
+      seenKeys.add(key);
+      return true;
+    }),
+  ];
+  const extrasComplete = extraSearches.every((r) => r.complete);
+  const merged = baseSearch ? keepHalalBadged([withExtras, baseSearch.items]) : withExtras;
   const rawItems = merged.filter((it) => passesFoodGuard(it, q));
   const enrichment = await enrichItemsWithDetails(rawItems, postalCode, { maxItems: MAX_DETAILED_RESULTS });
   const incompleteCount = enrichment.failedCount;
@@ -99,7 +122,7 @@ async function runSearch(q: string, label: string, broad: boolean, postalCode: s
     query: q,
     postalCode,
     items,
-    complete: search.complete && (baseSearch?.complete ?? true) && incompleteCount === 0,
+    complete: search.complete && (baseSearch?.complete ?? true) && extrasComplete && incompleteCount === 0,
     incompleteCount,
     truncated: search.truncated ?? baseSearch?.truncated ?? null,
   };

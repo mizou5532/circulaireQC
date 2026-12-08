@@ -31,6 +31,11 @@ interface QueryIntent {
    * « shao mai poulet/porc », « duo haché porc et bœuf ») des recherches de viande pure.
    */
   noPork?: boolean;
+  /**
+   * Audit déc. 2026 (§7.4) : recherches Flipp à faire EN PLUS de la requête. La recherche Flipp « lait »
+   * ne renvoie pas les laits Natrel finement filtré ni PurFiltre (ils sortent avec « milk »).
+   */
+  extraSearches?: string[];
 }
 
 const CHICKEN_FAMILIES: ProductFamily[] = [
@@ -60,6 +65,7 @@ const QUERY_INTENTS: QueryIntent[] = [
     test: /^lait(?: (?:2 ?%?|1 ?%?|3[.,]25 ?%?|ecreme|entier|partiellement ecreme))?$/,
     families: ["milk_dairy"],
     excludes: /\b(lait de beurre|babeurre|buttermilk|lait's go)\b/,
+    extraSearches: ["milk", "lait finement filtre", "lait purfiltre"],
   },
   {
     id: "bread",
@@ -134,6 +140,11 @@ const QUERY_INTENTS: QueryIntent[] = [
   { id: "sparkling_water", test: /^eau petillante$/, families: ["sparkling_water"] },
   { id: "soft_drink", test: /^boissons? gazeuses?$/, families: ["soft_drink"] },
 ];
+
+/** Recherches Flipp complémentaires d'une requête à intention connue (vide sinon). */
+export function intentExtraSearches(query: string): string[] {
+  return detectQueryIntent(query)?.extraSearches ?? [];
+}
 
 export function detectQueryIntent(query: string): QueryIntent | null {
   const q = normalizeSearchText(query).replace(/[’]/g, "'").replace(/\s+/g, " ").trim();

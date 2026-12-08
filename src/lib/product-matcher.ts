@@ -559,6 +559,17 @@ const CHICKEN_WORD_RE =
 const CHICKEN_NOT_RAW_RE =
   /\b(bouillon|soupe|broth|soup|ramen|nouilles|sauce|chat|chien|cat|dog|epice|assaisonnement|tourtiere|pate au poulet|pizza|poutine|lasagne|salade|burrito|wrap|empanada|dumpling|gyoza|samosa)\b/;
 
+/**
+ * Texte d'une offre de lait où l'option « au chocolat » d'un lot est retirée : « lait ou lait au
+ * chocolat » et « Lait sans lactose écrémé, 1 %, 2 % … ou au chocolat Natrel » restent du lait
+ * (audit déc. 2026, §7.4 : le lait Natrel sans lactose était classé « autre »).
+ */
+function milkLotText(full: string, title: string): string {
+  let t = full.replace(/\blait\s+ou\s+lait\s+au\s+chocolat\b/g, "lait");
+  if (/^\s*lait\b/.test(title)) t = t.replace(/\bou\s+(?:lait\s+)?au\s+chocolat\b/g, " ");
+  return t;
+}
+
 function classifyFamilyCore(input: ProductMatchInput): FamilyCore {
   const minimal = makeMinimalFlyerItem(input);
   const attrs = classifyItemAttributes(minimal);
@@ -758,9 +769,9 @@ function classifyFamilyCore(input: ProductMatchInput): FamilyCore {
   } else if (
     /\blait\b/.test(title) &&
     !/\b(nutella|tartinades?|noisettes?|cacao|lait de poule|eggnog|parmigiano|parmesan|reggiano|pecorino|au lait de (?:vache|brebis|chevre)|chocolat au lait|condense|evapore|poudre|coco|amande|avoine|soya|soja|creme|beurre|fromage|yogourt|pain|biscuits?|savon|lotion|corps|frappe|frappes|aromatise|aromatises|fouette|milkshake|cafe|latte|fraise|vanille|bebe|maternise|preparation pour nourrissons)\b/.test(
-      full.replace(/\blait\s+ou\s+lait\s+au\s+chocolat\b/g, "lait")
+      milkLotText(full, title)
     ) &&
-    (!/\bchocolat\b/.test(full.replace(/\blait\s+ou\s+lait\s+au\s+chocolat\b/g, "lait")))
+    (!/\bchocolat\b/.test(milkLotText(full, title)))
   ) {
     family = "milk_dairy";
   }

@@ -530,7 +530,12 @@ export function classifyItemAttributes(item: FlyerItem): ItemClassification {
 
   // 7. Coffee form — le titre d'abord : « CAFÉ EN GRAINS » dont la description mentionne aussi
   // « capsules K-Cup » reste du café en grains (audit déc. 2026 §5.1).
+  // Audit déc. 2026 : seulement pour du café (« lait finement filtré » n'est pas du café « moulu »,
+  // ni le « pain aux grains » du café « en grains »).
+  const isCoffeeItem =
+    /\b(cafes?|coffee|espresso|expresso|k-cup|kcup|nespresso|keurig|tassimo|folgers|maxwell house|nabob|van houtte|starbucks|tim hortons|lavazza|kicking horse|mccafe|melitta|second cup|illy|kauai|baristas?)\b/.test(full);
   const coffeeFormOf = (t: string): ItemClassification["coffeeForm"] => {
+    if (!isCoffeeItem) return null;
     if (/\b(capsule|capsules|k-cup|kcup|dosette|nespresso|keurig|tassimo)\b/.test(t)) return "pods";
     if (/\b(grain|grains|whole bean)\b/.test(t)) return "beans";
     if (/\b(instantane|instant)\b/.test(t)) return "instant";

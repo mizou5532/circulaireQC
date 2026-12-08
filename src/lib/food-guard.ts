@@ -37,6 +37,8 @@ const NON_FOOD_MERCHANT_PATTERNS: RegExp[] = [
   /\bl'?equipeur\b/,
   /\bmark'?s\b/,
   /\bmichaels\b/,
+  /\beb games\b/,
+  /\bgamestop\b/,
   /\bpeavey mart\b/,
   /\bla source\b/,
   /\bthe source\b/,
@@ -178,6 +180,9 @@ const NON_FOOD_PRODUCT_RE = new RegExp(
     "play[\\s-]?doh",
     "pate a modeler",
     "jouets?",
+    // Audit déc. 2026 (§7.4) : œufs-jouets (« œuf mystère Minions par Tubbz », œuf interactif Yoshi…)
+    "oeufs? (?:mysteres?|surprises?|interactifs?)",
+    "tubbz",
     "poupees?",
     "peluches?",
     "casse[\\s-]?tetes?",
