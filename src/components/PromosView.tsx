@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { defaultFavoriteTarget } from "@/lib/item-actions";
 import { useResettableState } from "@/lib/use-resettable-state";
 import {
   MapPin,
@@ -1783,7 +1784,7 @@ export function PromosView({
                     }
                     onAdd={() => onAddToList(item)}
                     onToggleWatch={
-                      onToggleWatch ? () => onToggleWatch(item, item.price) : undefined
+                      onToggleWatch ? () => onToggleWatch(item, defaultFavoriteTarget(item)) : undefined
                     }
                   />
                 ))}
@@ -1846,7 +1847,7 @@ export function PromosView({
                     }
                     onAdd={() => onAddToList(item)}
                     onToggleWatch={
-                      onToggleWatch ? () => onToggleWatch(item, item.price) : undefined
+                      onToggleWatch ? () => onToggleWatch(item, defaultFavoriteTarget(item)) : undefined
                     }
                   />
                 ))}

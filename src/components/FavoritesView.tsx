@@ -52,7 +52,7 @@ import {
   type OfferTimingInfo,
 } from "@/lib/offer-timing";
 import { formatCAD, normalizeSearchText } from "@/lib/pricing";
-import { summaryForShownOffers } from "@/lib/listed-offers";
+import { gaugePercentInRange, listedPriceRange, summaryForShownOffers } from "@/lib/listed-offers";
 import { analyticsCacheKey, analyticsRequestParams } from "@/lib/analytics-request";
 import { formatScore10, offerScore10 } from "@/lib/offer-score";
 import {
@@ -683,24 +683,23 @@ export function FavoritesView({
     }
   };
 
-  // Compute refined gauge position using analytics if loaded
+  // Audit déc. 2026 (§9.1) : Bas / Méd. / Haut et la jauge = EXACTEMENT les offres listées dans
+  // la fiche (avant : l'historique d'un seul produit, ex. bleuets 1,97 / 1,97 / 1,97 $ pour
+  // 13 offres listées de 1,97 à 14,49 $).
+  const selectedRadar = useMemo(
+    () => listedPriceRange(displayedSelectedOffers.map((o) => o.item)),
+    [displayedSelectedOffers]
+  );
   const selectedGaugePct = useMemo(() => {
     if (!activeRow) return 50;
-    if (
-      selectedAnalytics &&
-      selectedAnalytics.currentPrice !== null &&
-      selectedAnalytics.minPrice !== null &&
-      selectedAnalytics.maxPrice !== null &&
-      selectedAnalytics.maxPrice > selectedAnalytics.minPrice
-    ) {
-      const pct =
-        ((selectedAnalytics.currentPrice - selectedAnalytics.minPrice) /
-          (selectedAnalytics.maxPrice - selectedAnalytics.minPrice)) *
-        100;
-      return Math.max(4, Math.min(96, Math.round(pct)));
-    }
-    return activeRow.gaugePct;
-  }, [activeRow, selectedAnalytics]);
+    const best = activeRow.best?.item;
+    const pct = gaugePercentInRange(
+      best && !best.isRebateOnly ? best.price : null,
+      selectedRadar.minPrice,
+      selectedRadar.maxPrice
+    );
+    return pct ?? activeRow.gaugePct;
+  }, [activeRow, selectedRadar]);
 
   // Reusable Full Detail Card (#1) for Desktop right pane & Mobile sheet
   const renderDetailCard = (row: EvaluatedWatchRow) => {
@@ -1378,17 +1377,22 @@ export function FavoritesView({
               />
             </div>
 
-            <div className="flex justify-between text-[10px] font-mono text-[#7F8782]">
+            <div className="flex justify-between text-[10px] font-mono text-[#7F8782]" data-testid="radar-stats">
               <span>
-                Bas {selectedAnalytics?.minPrice ? formatCAD(selectedAnalytics.minPrice) : "—"}
+                Bas {selectedRadar.minPrice !== null ? formatCAD(selectedRadar.minPrice) : "—"}
               </span>
               <span>
-                Méd. {selectedAnalytics?.medianPrice ? formatCAD(selectedAnalytics.medianPrice) : "—"}
+                Méd. {selectedRadar.medianPrice !== null ? formatCAD(selectedRadar.medianPrice) : "—"}
               </span>
               <span>
-                Haut {selectedAnalytics?.maxPrice ? formatCAD(selectedAnalytics.maxPrice) : "—"}
+                Haut {selectedRadar.maxPrice !== null ? formatCAD(selectedRadar.maxPrice) : "—"}
               </span>
             </div>
+            <p className="text-[10px] text-[#7F8782]">
+              {selectedRadar.count > 0
+                ? `Sur les ${selectedRadar.count} offre${selectedRadar.count > 1 ? "s" : ""} listée${selectedRadar.count > 1 ? "s" : ""} ci-dessous.`
+                : "Aucune offre avec un prix listée."}
+            </p>
 
             <p className="text-[11px] font-semibold text-[#535C57] leading-snug">
               {selectedAnalytics && bestSelectedOffer
@@ -1705,7 +1709,10 @@ export function FavoritesView({
 
                     <div className="flex items-center gap-2 shrink-0">
                       <div className="text-right">
-                        <div className="font-mono text-base font-black text-[#D94E28] tabular-nums">
+                        <div
+                          className="font-mono text-base font-black text-[#D94E28] tabular-nums"
+                          data-offer-price={offer.item.isRebateOnly ? "" : (offer.item.price ?? "")}
+                        >
                           {offer.item.priceDisplay}
                         </div>
                         <div className="font-mono text-[10px] font-bold text-[#535C57]">

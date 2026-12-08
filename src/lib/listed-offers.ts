@@ -148,3 +148,29 @@ export function summaryForShownOffers(
   const cheaper = cheaperListedOffer(ref, shown);
   return cheaper ? cheaperElsewhereSentence(ref, cheaper) : "Offre dans la norme des circulaires actuels au Québec.";
 }
+
+/**
+ * Audit déc. 2026 (§9.1) — Radar Prix des favoris : « Bas », « Méd. » et « Haut » calculés sur
+ * EXACTEMENT les offres listées dans la fiche (toutes tailles confondues, comme la liste), et non
+ * plus sur l'historique d'un seul produit. Les offres sans prix (rabais seul) ne comptent pas.
+ */
+export function listedPriceRange(
+  listed: { price: number | null; isRebateOnly?: boolean }[]
+): { count: number; minPrice: number | null; medianPrice: number | null; maxPrice: number | null } {
+  const prices = listed
+    .filter(isPriced)
+    .map((o) => o.price as number)
+    .sort((a, b) => a - b);
+  const n = prices.length;
+  if (!n) return { count: 0, minPrice: null, medianPrice: null, maxPrice: null };
+  const mid = Math.floor(n / 2);
+  const median = n % 2 ? prices[mid] : Math.round(((prices[mid - 1] + prices[mid]) / 2) * 100) / 100;
+  return { count: n, minPrice: prices[0], medianPrice: median, maxPrice: prices[n - 1] };
+}
+
+/** Position (4 à 96 %) d'un prix dans la fourchette des offres listées ; `null` sans fourchette. */
+export function gaugePercentInRange(price: number | null, min: number | null, max: number | null): number | null {
+  if (price === null || min === null || max === null || !(max > min)) return null;
+  const pct = ((price - min) / (max - min)) * 100;
+  return Math.max(4, Math.min(96, Math.round(pct)));
+}

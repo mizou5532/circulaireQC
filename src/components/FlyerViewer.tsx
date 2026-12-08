@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { defaultFavoriteTarget } from "@/lib/item-actions";
 import {
   ArrowLeft,
   BarChart3,
@@ -1717,10 +1718,7 @@ export function FlyerViewer({
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              onToggleWatch(
-                                it,
-                                it.price !== null ? Math.round(it.price * 0.95 * 100) / 100 : null
-                              );
+                              onToggleWatch(it, defaultFavoriteTarget(it));
                             }}
                             aria-label={watched ? "Déjà suivi" : "Suivre dans Mes Favoris"}
                             className={`absolute top-2 right-2 rounded-lg p-1.5 border transition cursor-pointer ${

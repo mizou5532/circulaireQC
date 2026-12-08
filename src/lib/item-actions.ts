@@ -36,3 +36,13 @@ export function addToListLabel(item: ActionItem, added: boolean, compact = false
   if (isUnpricedItem(item)) return "+ Rappel";
   return compact ? "+ Liste" : "Ajouter";
 }
+
+/**
+ * Audit déc. 2026 (§9.2) — UNE règle pour la cible d'un nouveau favori, peu importe l'écran :
+ * le prix de l'offre au moment de l'ajout (avant : −5 % depuis la grille d'un circulaire,
+ * l'inspecteur et l'aperçu ; prix exact depuis le Comparer et les Aubaines). Sans prix (rabais
+ * seul, « Voir circulaire ») : pas de cible. La fiche produit permet de taper sa propre cible.
+ */
+export function defaultFavoriteTarget(item: Pick<FlyerItem, "price"> & Partial<Pick<FlyerItem, "isRebateOnly">>): number | null {
+  return isUnpricedItem(item) ? null : item.price;
+}

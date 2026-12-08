@@ -2,9 +2,9 @@
 projet: CirculaireQC
 statut: en cours
 avancement: 95
-derniere_etape: §8.3 fini — dates Costco cohérentes (période du titre, articles dans la période, offres périmées retirées)
-prochaine_etape: §9.1 (Radar), §9.2 (cible des favoris), §9.3, §9.5, puis §5.4, PERF-5/7/8/9 et la batterie §13
-mis_a_jour: 2026-12-08 01:45
+derniere_etape: §9.1 et §9.2 finis — Radar sur les offres listées, une seule règle de cible des favoris
+prochaine_etape: §9.3 (appariement et signaux des favoris), §9.5, puis §5.4, PERF-5/7/8/9 et la batterie §13
+mis_a_jour: 2026-12-08 01:51
 par: Claude Code (nuage)
 liens:
   - Site: https://circulaire-qc.vercel.app/
@@ -12,8 +12,8 @@ liens:
 
 ## En cours
 Correction du rapport d'audit combiné du 7 déc. 2026, section par section, sur la branche `claude/affectionate-cori-bfrtgf` (pas encore sur `main`, donc pas encore en ligne).
-- Fait : §3 au complet ; §4.1 à 4.5 et §4.6 en partie ; §5.1 à 5.3 ; §6 au complet ; §7 au complet ; §9.4 ; §8 au complet ; PERF-1 à 4 ; PERF-6 ; PERF-5 en partie.
-- Reste : §5.4, §9.1-9.3 et 9.5, §11 (PERF-5, 7 à 9), batterie §13 et bilan final.
+- Fait : §3 au complet ; §4.1 à 4.5 et §4.6 en partie ; §5.1 à 5.3 ; §6 au complet ; §7 au complet ; §9.1, 9.2, 9.4 ; §8 au complet ; PERF-1 à 4 ; PERF-6 ; PERF-5 en partie.
+- Reste : §5.4, §9.3 et 9.5, §11 (PERF-5, 7 à 9), batterie §13 et bilan final.
 - Hors rapport à corriger : figurines « Pop! » dans les Vedettes.
 
 ## Où en est le projet

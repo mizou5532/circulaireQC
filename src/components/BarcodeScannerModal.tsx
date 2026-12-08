@@ -56,7 +56,7 @@ import {
   cleanBarcodeDigits,
   normalizeBarcodeForLookup,
 } from "@/lib/barcode-utils";
-import { isPriceMatchEligible } from "@/lib/item-actions";
+import { isPriceMatchEligible, defaultFavoriteTarget } from "@/lib/item-actions";
 import { offerPeekFromFlyerItem, type OfferPeek } from "@/lib/offer-navigation";
 import { classifyAisle, formatCAD, normalizeProductKey } from "@/lib/pricing";
 import type { FlyerItem, GroceryAisle, ShoppingListItem } from "@/lib/types";
@@ -773,7 +773,7 @@ export function BarcodeScannerModal({
           {onToggleWatch && (
             <button
               type="button"
-              onClick={() => onToggleWatch(offer, offer.price)}
+              onClick={() => onToggleWatch(offer, defaultFavoriteTarget(offer))}
               aria-label={
                 watched
                   ? `Retirer ${offer.name} des favoris`

@@ -15,7 +15,7 @@ import {
   X,
 } from "lucide-react";
 import { getClientCache, setClientCache } from "@/lib/client-cache";
-import { isPriceMatchEligible, isUnpricedItem } from "@/lib/item-actions";
+import { isPriceMatchEligible, isUnpricedItem, defaultFavoriteTarget } from "@/lib/item-actions";
 import { resolveOfferTiming } from "@/lib/offer-timing";
 import { listedOfferStats, summaryForShownOffers } from "@/lib/listed-offers";
 import { formatCAD } from "@/lib/pricing";
@@ -216,10 +216,7 @@ export function FlyerInspectorPanel({
               <button
                 type="button"
                 onClick={() =>
-                  onToggleWatch(
-                    item,
-                    item.price !== null ? Math.round(item.price * 0.95 * 100) / 100 : null
-                  )
+                  onToggleWatch(item, defaultFavoriteTarget(item))
                 }
                 aria-label={watched ? "Déjà suivi dans Mes Favoris" : "Suivre dans Mes Favoris"}
                 className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-bold transition cursor-pointer ${

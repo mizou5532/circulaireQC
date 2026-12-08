@@ -43,7 +43,7 @@ import { getMonthlyQcHighlights } from "@/lib/seasonality-qc";
 import { readStrictRelevance, writeStrictRelevance } from "@/lib/compare-prefs";
 import { merchantCanonicalKey } from "@/lib/product-matcher";
 import { isNonFoodMerchant } from "@/lib/food-guard";
-import { addToListLabel, isPriceMatchEligible, isUnpricedItem } from "@/lib/item-actions";
+import { addToListLabel, isPriceMatchEligible, isUnpricedItem, defaultFavoriteTarget } from "@/lib/item-actions";
 import { priceVariantsLabel } from "@/lib/dedupe";
 import {
   COMPARE_SORT_OPTIONS,
@@ -1594,7 +1594,7 @@ export function CompareView({
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
-                          onToggleWatch(it, it.price);
+                          onToggleWatch(it, defaultFavoriteTarget(it));
                         }}
                         className={`inline-flex items-center justify-center rounded-xl border p-2 transition cursor-pointer ${
                           watched
@@ -1803,7 +1803,7 @@ export function CompareView({
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
-                          onToggleWatch(it, it.price);
+                          onToggleWatch(it, defaultFavoriteTarget(it));
                         }}
                         aria-label={watched ? `Retirer ${it.name} des favoris` : `Suivre ${it.name} dans mes favoris`}
                         className={`rounded-lg border p-1.5 transition cursor-pointer ${

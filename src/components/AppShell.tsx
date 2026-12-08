@@ -1506,7 +1506,7 @@ export function AppShell() {
       }));
       showToast(
         targetPrice
-          ? `⭐ Suivi dans Mes Favoris : ${query} ≤ ${formatCAD(targetPrice)}`
+          ? `⭐ Suivi dans Mes Favoris : ${query} — cible ≤ ${formatCAD(targetPrice)} (le prix de cette offre ; modifiable dans Favoris)`
           : `⭐ Suivi dans Mes Favoris (${query}) !`
       );
     },

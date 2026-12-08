@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { defaultFavoriteTarget } from "@/lib/item-actions";
 import { createPortal } from "react-dom";
 import {
   BarChart3,
@@ -701,10 +702,7 @@ export function OfferQuickLook({
             <button
               type="button"
               onClick={() =>
-                onToggleWatch(
-                  offerPeekToFlyerItem(offer),
-                  offer.price !== null ? Math.round(offer.price * 0.95 * 100) / 100 : null
-                )
+                onToggleWatch(offerPeekToFlyerItem(offer), defaultFavoriteTarget(offerPeekToFlyerItem(offer)))
               }
               className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition cursor-pointer ${
                 watched
