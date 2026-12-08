@@ -36,3 +36,8 @@ Une entrée : `## AAAA-MM-JJ HH:MM — titre`, puis 2 à 5 lignes.
 - Cause : en-tête de 378 px de contenu (mot « CirculaireQC » + 4 boutons) sur des écrans de 320 et 375 px ; mode Complet : 7 onglets écrits trop larges sous 1440 px ; rangée de boutons des cartes du Comparer trop large à 320 px.
 - Correctifs : `AppShell.tsx` (mot caché sous 390 px, onglets inactifs en icône sous 1440 px en mode Complet), `CompareView.tsx` (rangée qui passe à la ligne sous 360 px), `globals.css` (encadrés ambre en sombre).
 - Preuves : Chromium, largeur de page = largeur d'écran dans les 5 onglets à 320, 375, 1024 et 1280 px, et en mode Complet à 1024, 1280 et 1440 px ; captures vues en clair et en sombre ; lint 0/0, types OK, 444/444 tests.
+
+## 2026-12-08 01:40 — Audit §6.2 : « Meilleur prix » au prix unitaire
+- Cause : l'en-tête prenait le prix total le plus bas du format majoritaire ; le tri « Prix croissant » comparait des $/lb à des prix à la pièce ; la pastille « #1 Meilleur » suivait la 1re carte de n'importe quel tri.
+- Correctif : `compare-sort.ts` (tri « Meilleur prix unitaire », offres au choix détectées, sections), `CompareView.tsx` (en-tête = 1re carte, intertitres, pastille), `SettingsModal.tsx` (libellé).
+- Preuves : 19 tests nouveaux (vraies offres de la semaine) ; Chromium, 8 recherches de référence : en-tête = carte nº 1 pour 8/8 (beurre Metro 0,98 $/100 g, lait MarchesTAU 0,42 $/100 ml, Red Bull Walmart 0,85 $/100 ml, poulet 1,68 $/lb, poulet halal 1,95 $/lb) ; captures 320, 390, 1280 clair et sombre ; lint 0/0, types OK, 463/463 tests.

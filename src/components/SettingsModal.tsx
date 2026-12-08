@@ -1535,7 +1535,7 @@ export function SettingsModal({
                       <div className="grid grid-cols-2 gap-1.5">
                         {(
                           [
-                            { id: "price", label: "Prix bas" },
+                            { id: "price", label: "Meilleur prix" },
                             { id: "unit", label: "$/100g-ml" },
                             { id: "score", label: "Note /10" },
                             { id: "discount", label: "Rabais %" },

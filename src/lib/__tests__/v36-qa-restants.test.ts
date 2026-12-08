@@ -104,8 +104,12 @@ describe("V3.6 — QA 2 : fiche & comparateur honnêtes", () => {
     ];
     const best = cheapestOfferSummary(items);
     assert.ok(best);
-    assert.equal(best.soldByWeight, false); // majorité d'emballages : on compare les emballages
-    assert.equal(best.item.id, 3);
+    // Audit déc. 2026 (§6.2) : tout se compare au 100 g ; « Beurre A » 0,58 $/100 g est le meilleur
+    // prix (avant : le format majoritaire gagnait, au prix total — ce que le rapport rejette).
+    // L'intention de V3.6 reste : son prix est montré avec son unité, jamais « 2,63 $ ».
+    assert.equal(best.item.id, 1);
+    assert.equal(best.soldByWeight, true);
+    assert.equal(best.label, items[0].priceDisplay); // « 2,63 $/lb »
     const weightOnly = cheapestOfferSummary([items[0]]);
     assert.equal(weightOnly?.label, "2,63 $/lb");
   });

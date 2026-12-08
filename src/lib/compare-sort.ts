@@ -5,8 +5,10 @@ import type { FlyerItem, NormalizedUnitInfo } from "./types";
 /**
  * V3.5 (P0-2) — Tri du Comparateur sans mélange d'unités.
  *
- * - `"price"` : un article vendu AU POIDS (« 1,99 $/100 g », « 2,09 $/lb », « 8,80 $/kg ») est
- *   comparé sur son équivalent `$/lb` (1,99 $/100 g = 9,03 $/lb ne passe JAMAIS devant 2,09 $/lb).
+ * - `"price"` (par défaut) : « Meilleur prix » au prix unitaire (audit déc. 2026, §6.2). Le format
+ *   le plus courant des résultats d'abord (au poids, au volume ou à l'unité), du moins cher au plus
+ *   cher au 100 g / 100 ml / unité ; les offres « au choix » de formats différents après les offres
+ *   claires ; puis les autres formats ; puis les offres sans prix unitaire, au prix affiché.
  * - `"unit"` : regroupe d'abord les offres comparables dans la même dimension (poids `$/100g`,
  *   puis volume `$/100ml`, puis `$/unité`, puis sans format) avant de trier par valeur.
  * - `"discount"` : plus gros rabais %.
@@ -15,7 +17,7 @@ import type { FlyerItem, NormalizedUnitInfo } from "./types";
 export type CompareSortKey = "price" | "unit" | "discount" | "score";
 
 export const COMPARE_SORT_OPTIONS: Array<{ value: CompareSortKey; label: string }> = [
-  { value: "price", label: "Trier : Prix croissant" },
+  { value: "price", label: "Trier : Meilleur prix unitaire" },
   { value: "unit", label: "Trier : Prix au 100 g / 100 ml" },
   { value: "score", label: "Trier : Meilleure note (/10)" },
   { value: "discount", label: "Trier : Plus gros rabais %" },
@@ -62,28 +64,116 @@ export function unitSortGroupLabel(rank: number): string {
   return "Sans prix unitaire (format non indiqué) — non comparables au 100 g";
 }
 
+/** Rang de dimension (0 poids, 1 volume, 2 unité, 3 sans format) et libellé de la valeur unitaire. */
+function unitValueLabel(rank: number, value: number): string | null {
+  if (!Number.isFinite(value)) return null;
+  if (rank === 0) return `${formatCAD(value)}/100 g`;
+  if (rank === 1) return `${formatCAD(value)}/100 ml`;
+  if (rank === 2) return `${formatCAD(value)}/u.`;
+  return null;
+}
+
+const SIZE_RE = /(\d+(?:[.,]\d+)?)\s*(kg|g|ml|l|lb)\b/gi;
+const SIZE_RANGE_RE = /\d+(?:[.,]\d+)?\s*(?:-|–|à|ou)\s*\d+(?:[.,]\d+)?\s*(?:kg|g|ml|l|lb)\b/i;
+const OPTION_RE = /\s(?:ou|or)\s/i;
+
 /**
- * V3.6 (QA 2) : « Meilleur prix » du Comparateur sans jamais présenter un prix à la livre comme
- * un prix total. Si l'offre la moins chère est vendue au poids, le libellé garde son unité
- * (« 2,63 $/lb »). Les deux familles (au poids / à l'emballage) ne sont jamais comparées entre elles :
- * on retient la famille majoritaire, puis la moins chère de cette famille.
+ * Audit déc. 2026 (§6.2) : offre « au choix » dont le prix unitaire dépend du produit choisi
+ * (« MONSTER (473 mL) ou RED BULL (355 mL) » à 3,00 $ = 0,63 ou 0,85 $/100 ml ; « râpé 300 ou
+ * 320 g OU Philadelphia 250 g »). Il faut un « ou » ET plusieurs formats (ou une fourchette) :
+ * « POMMES GALA OU MCINTOSH 3 lb » a un seul format, « 700-750 G » sans « ou » est un poids variable
+ * du même produit.
  */
-export function cheapestOfferSummary<T extends Pick<FlyerItem, "price" | "unitInfo" | "priceDisplay" | "merchant">>(
-  items: T[]
-): { item: T; label: string; soldByWeight: boolean } | null {
-  const priced = items.filter((i) => i.price !== null && Number.isFinite(i.price) && (i.price ?? 0) > 0);
+export function hasAmbiguousUnitPrice(item: Pick<FlyerItem, "name">): boolean {
+  const name = item.name ?? "";
+  if (!OPTION_RE.test(name)) return false;
+  if (SIZE_RANGE_RE.test(name)) return true;
+  const sizes = new Set<number>();
+  for (const m of name.matchAll(SIZE_RE)) {
+    const n = Number(m[1].replace(",", "."));
+    const u = m[2].toLowerCase();
+    const base = u === "kg" || u === "l" ? n * 1000 : u === "lb" ? n * 453.592 : n;
+    sizes.add(Math.round(base));
+  }
+  return sizes.size >= 2;
+}
+
+type PricedItem = Pick<FlyerItem, "price" | "unitInfo">;
+
+function hasPrice(i: PricedItem): boolean {
+  return i.price !== null && Number.isFinite(i.price) && (i.price ?? 0) > 0;
+}
+
+/**
+ * Audit déc. 2026 (§6.2) : le format le plus courant parmi les offres qui ont un prix unitaire
+ * (0 poids, 1 volume, 2 unité ; égalité → le plus petit rang). -1 si aucune n'en a.
+ */
+export function primaryUnitRank(items: PricedItem[]): number {
+  const counts = [0, 0, 0];
+  for (const it of items) {
+    if (!hasPrice(it)) continue;
+    const r = unitSortKey(it.unitInfo).rank;
+    if (r < 3) counts[r] += 1;
+  }
+  const max = Math.max(...counts);
+  return max === 0 ? -1 : counts.indexOf(max);
+}
+
+/** Section d'une offre dans le tri « Meilleur prix » (sert aussi aux intertitres de l'écran). */
+export interface BestPriceSection {
+  /** Ordre de la section : plus petit = plus haut dans la liste. */
+  order: number;
+  label: string;
+}
+
+export function bestPriceSection(item: PricedItem & Pick<FlyerItem, "name">, primaryRank: number): BestPriceSection {
+  if (!hasPrice(item)) return { order: 99, label: "Sans prix (à vérifier en magasin)" };
+  const rank = unitSortKey(item.unitInfo).rank;
+  if (rank === 3) return { order: 90, label: unitSortGroupLabel(3) };
+  const base = rank === primaryRank ? 0 : 10 + rank * 2;
+  if (hasAmbiguousUnitPrice(item)) {
+    return { order: base + 1, label: `${unitSortGroupLabel(rank)} — au choix : le prix unitaire dépend du produit choisi` };
+  }
+  return { order: base, label: unitSortGroupLabel(rank) };
+}
+
+function sortBestPrice<T extends PricedItem & Pick<FlyerItem, "name" | "id">>(items: T[]): T[] {
+  const primary = primaryUnitRank(items);
+  const keyed = items.map((it) => ({
+    it,
+    section: bestPriceSection(it, primary).order,
+    unit: unitSortKey(it.unitInfo).value,
+    price: comparablePriceForSort(it),
+  }));
+  keyed.sort(
+    (a, b) =>
+      a.section - b.section ||
+      (Number.isFinite(a.unit) && Number.isFinite(b.unit) ? a.unit - b.unit : 0) ||
+      nullsLast(a.price, b.price) ||
+      a.it.id - b.it.id
+  );
+  return keyed.map((k) => k.it);
+}
+
+/**
+ * « Meilleur prix » du Comparateur = la carte nº 1 du tri par défaut (audit déc. 2026, §6.2) :
+ * le meilleur prix unitaire du format le plus courant. `label` reprend le prix de la carte tel
+ * qu'affiché (jamais un $/lb présenté comme un total) ; `unitLabel` donne son prix unitaire quand
+ * le prix affiché n'est pas déjà un prix au poids.
+ */
+export function cheapestOfferSummary<
+  T extends Pick<FlyerItem, "id" | "name" | "price" | "unitInfo" | "priceDisplay" | "merchant">,
+>(items: T[]): { item: T; label: string; unitLabel: string | null; soldByWeight: boolean } | null {
+  const priced = items.filter(hasPrice);
   if (!priced.length) return null;
-  const byWeight = priced.filter((i) => isSoldByWeight(i.unitInfo) && i.unitInfo?.perLb);
-  const byPack = priced.filter((i) => !(isSoldByWeight(i.unitInfo) && i.unitInfo?.perLb));
-  const useWeight = byWeight.length > byPack.length;
-  const pool = useWeight ? byWeight : byPack;
-  const best = [...pool].sort((a, b) => (comparablePriceForSort(a) ?? 0) - (comparablePriceForSort(b) ?? 0))[0];
-  const label = useWeight
-    ? `${formatCAD(best.unitInfo!.perLb!)}/lb`
-    : best.priceDisplay && /\d/.test(best.priceDisplay)
-      ? best.priceDisplay
-      : formatCAD(best.price!);
-  return { item: best, label, soldByWeight: useWeight };
+  const best = sortBestPrice(priced)[0];
+  const soldByWeight = isSoldByWeight(best.unitInfo);
+  const label = best.priceDisplay && /\d/.test(best.priceDisplay) ? best.priceDisplay : formatCAD(best.price!);
+  const key = unitSortKey(best.unitInfo);
+  // Seulement quand le prix affiché n'est pas déjà un prix au poids (« 1,68 $/lb ») : un sac de 1 kg
+  // à 14,99 $ montre « · 1,50 $/100 g ».
+  const unitLabel = /\/\s*(lb|kg|100\s*g)\b/i.test(label) ? null : unitValueLabel(key.rank, key.value);
+  return { item: best, label, unitLabel, soldByWeight };
 }
 
 /** Les résultats mélangent-ils du vendu au poids et des emballages fixes ? (bandeau d'aide) */
@@ -100,7 +190,7 @@ export function hasMixedPricingBases(items: Array<Pick<FlyerItem, "price" | "uni
 }
 
 type SortableItem = ScorableOffer &
-  Pick<FlyerItem, "id" | "price" | "unitInfo" | "discountPercent">;
+  Pick<FlyerItem, "id" | "name" | "price" | "unitInfo" | "discountPercent">;
 
 function nullsLast(a: number | null, b: number | null): number {
   if (a === null && b === null) return 0;
@@ -119,6 +209,8 @@ export function sortCompareItems<T extends SortableItem>(items: T[], sortBy: Com
     }
     return s;
   };
+
+  if (sortBy === "price") return sortBestPrice(items);
 
   return [...items].sort((a, b) => {
     if (sortBy === "unit") {

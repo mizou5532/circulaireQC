@@ -48,7 +48,8 @@ import {
   cheapestOfferSummary,
   unitSortGroupLabel,
   unitSortKey,
-  hasMixedPricingBases,
+  bestPriceSection,
+  primaryUnitRank,
   sortCompareItems,
   type CompareSortKey,
 } from "@/lib/compare-sort";
@@ -414,11 +415,30 @@ export function CompareView({
     }
   };
 
-  const mixedPricingBases = useMemo(() => hasMixedPricingBases(refinedItems), [refinedItems]);
+  // Audit déc. 2026 (§6.2) : sections du tri « Meilleur prix » (format le plus courant d'abord).
+  const primaryRank = useMemo(() => primaryUnitRank(refinedItems), [refinedItems]);
+  const bestPriceSections = useMemo(
+    () => (sortBy === "price" ? sortedItems.map((it) => bestPriceSection(it, primaryRank)) : []),
+    [sortBy, sortedItems, primaryRank]
+  );
+  const showBestPriceSections = useMemo(
+    () => new Set(bestPriceSections.map((sec) => sec.order)).size > 1,
+    [bestPriceSections]
+  );
 
   // V3.6 (QA 6) : en tri « Prix au 100 g », un intertitre sépare chaque dimension (poids, volume,
   // unité, sans format) pour que les offres sans prix unitaire ne semblent pas « les plus chères ».
   const unitGroupHeader = (i: number) => {
+    if (sortBy === "price") {
+      if (!showBestPriceSections) return null;
+      const sec = bestPriceSections[i];
+      if (!sec || (i > 0 && bestPriceSections[i - 1]?.order === sec.order)) return null;
+      return (
+        <div className="col-span-full pt-1 text-[11px] font-extrabold uppercase tracking-wide text-[#7F8782]">
+          {sec.label}
+        </div>
+      );
+    }
     if (sortBy !== "unit") return null;
     const rank = unitSortKey(sortedItems[i]?.unitInfo).rank;
     const prevRank = i > 0 ? unitSortKey(sortedItems[i - 1]?.unitInfo).rank : -1;
@@ -431,7 +451,8 @@ export function CompareView({
   };
 
   // V3.6 (QA 2) : jamais un prix /lb présenté comme un prix total.
-  const cheapest = useMemo(() => cheapestOfferSummary(sortedItems), [sortedItems]);
+  // Audit déc. 2026 (§6.2) : = la 1re carte du tri par défaut, quel que soit le tri choisi.
+  const cheapest = useMemo(() => cheapestOfferSummary(refinedItems), [refinedItems]);
 
   const activeQueryEmoji = getFoodEmoji(activeQuery);
 
@@ -1061,16 +1082,22 @@ export function CompareView({
               </span>
               {cheapest && (
                 <span
-                  className="inline-flex items-center gap-1 rounded-full bg-[#E6F2EE] px-2.5 py-0.5 text-xs font-bold text-[#114B3C]"
+                  className="inline-flex max-w-full flex-wrap items-center gap-x-1 rounded-2xl bg-[#E6F2EE] px-2.5 py-0.5 text-xs font-bold text-[#114B3C]"
                   title={
-                    cheapest.soldByWeight
-                      ? "Prix au poids : le total dépend de la quantité pesée en magasin."
-                      : "Prix de l'emballage affiché en circulaire."
+                    (cheapest.soldByWeight
+                      ? "Prix au poids : le total dépend de la quantité pesée en magasin. "
+                      : "Prix de l'emballage affiché en circulaire. ") +
+                    "Meilleur prix au 100 g, au 100 ml ou à l'unité : c'est la 1re carte du tri par défaut."
                   }
                 >
-                  <Award className="h-3.5 w-3.5" />
-                  Meilleur prix :{" "}
+                  <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                    <Award className="h-3.5 w-3.5" />
+                    Meilleur prix :
+                  </span>
                   <span className="whitespace-nowrap">{cheapest.label}</span>
+                  {cheapest.unitLabel && (
+                    <span className="whitespace-nowrap font-semibold">· {cheapest.unitLabel}</span>
+                  )}
                   <span className="font-semibold text-[#535C57]">({cheapest.item.merchant})</span>
                 </span>
               )}
@@ -1110,7 +1137,7 @@ export function CompareView({
                 value={sortBy}
                 onChange={(e) => setSortBy(e.target.value as CompareSortKey)}
                 aria-label="Ordre de tri des résultats"
-                className="rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] px-3 py-1.5 text-xs font-semibold"
+                className="max-w-full rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] px-3 py-1.5 text-xs font-semibold"
               >
                 {COMPARE_SORT_OPTIONS.map((o) => (
                   <option key={o.value} value={o.value}>
@@ -1225,22 +1252,9 @@ export function CompareView({
         </div>
       )}
 
-      {/* V3.5 (P0-2) : formats mélangés (vendu au poids vs emballage) → aide au tri unitaire */}
-      {!loading && sortBy === "price" && mixedPricingBases && sortedItems.length > 1 && (
-        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#E8D9B5] bg-[#FBF5E6] px-3 py-2 text-xs text-[#6B4E12]">
-          <span>
-            ⚖️ Formats mélangés : les articles vendus au poids sont classés selon leur équivalent{" "}
-            <strong>$/lb</strong>.
-          </span>
-          <button
-            type="button"
-            onClick={() => setSortBy("unit")}
-            className="rounded-lg bg-white px-2 py-1 font-bold text-[#114B3C] border border-[#E5DFD3] hover:bg-[#F3EFE6] cursor-pointer"
-          >
-            Trier au 100 g (recommandé)
-          </button>
-        </div>
-      )}
+      {/* Audit déc. 2026 (§6.2) : l'ancien bandeau « Formats mélangés : classés selon leur équivalent
+          $/lb » est retiré — le tri par défaut compare maintenant tout au prix unitaire, avec un
+          intertitre par format. */}
 
       {/* Results Display */}
       {loading ? (
@@ -1297,7 +1311,9 @@ export function CompareView({
           {sortedItems.map((it, idx) => {
             const added = isInList(it.id);
             const watched = isWatched?.(it.name) ?? false;
-            const isBest = idx === 0 && it.price !== null;
+            // Audit déc. 2026 (§6.2) : « #1 Meilleur » = l'offre de l'en-tête « Meilleur prix », quel que
+            // soit le tri (avant : la 1re carte, même triée par rabais ou par note).
+            const isBest = cheapest !== null && cheapest.item.id === it.id;
             // V3.5 (P1-10) : jamais d'Imbattable sans prix ni chez le magasin Imbattable lui-même
             const canPriceMatch = isPriceMatchEligible(it, priceMatchStore);
             const unpriced = isUnpricedItem(it);
@@ -1601,7 +1617,9 @@ export function CompareView({
           {sortedItems.map((it, idx) => {
             const added = isInList(it.id);
             const watched = isWatched?.(it.name) ?? false;
-            const isBest = idx === 0 && it.price !== null;
+            // Audit déc. 2026 (§6.2) : « #1 Meilleur » = l'offre de l'en-tête « Meilleur prix », quel que
+            // soit le tri (avant : la 1re carte, même triée par rabais ou par note).
+            const isBest = cheapest !== null && cheapest.item.id === it.id;
             // V3.5 (P1-10) : jamais d'Imbattable sans prix ni chez le magasin Imbattable lui-même
             const canPriceMatch = isPriceMatchEligible(it, priceMatchStore);
             const unpriced = isUnpricedItem(it);
