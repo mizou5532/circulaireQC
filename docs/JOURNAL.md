@@ -66,3 +66,8 @@ Une entrée : `## AAAA-MM-JJ HH:MM — titre`, puis 2 à 5 lignes.
 - Cause : l'ajout ne vérifiait pas la date de fin ; `computeListMetrics` additionnait tout.
 - Correctif : `shopping-helpers.ts` (`isExpiredListItem`, `expiredCount`, expirés exclus des totaux), `AppShell.tsx` (confirmation), `ShoppingListView.tsx` (sous-totaux, note rouge, « Hors total », optimiseur, « 1 preuve » au singulier), `ai-tools.ts` (`confirmExpired`), `globals.css` (ligne expirée lisible en sombre).
 - Preuves : 4 tests nouveaux ; Chromium 1280 clair et 375 sombre : refus → rien ajouté ; accord → ajouté ; total 4,44 $ (beurre seul), piles Duracell 21,59 $ « Hors total », note « 1 article … pas compté » ; lint 0, types OK, 500/500.
+
+## 2026-12-08 01:12 — Recherche par mots entiers (hors rapport)
+- Cause : `isStrictlyRelevantToQuery` (`search-taxonomy.ts`) cherchait le mot n'importe où dans le nom (« eau » dans « couteaux »).
+- Correctif : le mot doit commencer un mot du nom ; « Mc » + mot accepté.
+- Preuves : 3 tests nouveaux ; 35 recherches réelles comparées avant / après : seuls couteaux, fauteuil, escabeau, traîneau, rouleaux, cadeaux, carrousel, menthes (« thé ») et Anthon Berg (« thon ») disparaissent ; Chromium « eau » 60 offres, 0 intrus ; 503/503.

@@ -885,6 +885,13 @@ export function buildRefinementSteps(
  * Checks whether a search result truly matches the intent of the query
  * (e.g. searching "poitrine de poulet" shouldn't include dog treats, broth, or unrelated items).
  */
+function startsAWord(hay: string, token: string): boolean {
+  if (!token) return false;
+  const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  // « Mc » colle à la marque : « McCafé » reste du café.
+  return new RegExp(`(?:^|[^a-z0-9]|\\bmc)${escaped}`).test(hay);
+}
+
 export function isStrictlyRelevantToQuery(item: FlyerItem, query: string): boolean {
   const qNorm = normText(query).trim();
   if (!qNorm) return true;
@@ -902,7 +909,9 @@ export function isStrictlyRelevantToQuery(item: FlyerItem, query: string): boole
     .filter((w) => w.length >= 3 && !["les", "des", "pour", "avec", "sans"].includes(w));
 
   if (qTokens.length === 0) return true;
-  const matched = qTokens.filter((t) => hay.includes(t) || hay.includes(t.replace(/s$/, "")));
+  // Audit déc. 2026 : le mot cherché doit COMMENCER un mot du nom (« eau » → « eau », « eaux »),
+  // jamais se cacher au milieu (« couteaux », « escabeau », « gâteau », « bateau »).
+  const matched = qTokens.filter((t) => startsAWord(hay, t) || startsAWord(hay, t.replace(/s$/, "")));
   // Require at least half (rounded up) of meaningful query words to appear
   return matched.length >= Math.ceil(qTokens.length * 0.6);
 }

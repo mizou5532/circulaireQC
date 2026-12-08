@@ -2,9 +2,9 @@
 projet: CirculaireQC
 statut: en cours
 avancement: 95
-derniere_etape: Audit §9.4 fini — offre expirée ajoutée seulement après confirmation, jamais dans les totaux ; 500 tests au vert
-prochaine_etape: Recherche « eau » (mots entiers), PERF-1 à 4, puis §8.3, §9.1-9.3-9.5, §5.4 et la batterie §13
-mis_a_jour: 2026-12-08 01:09
+derniere_etape: Recherche par mots entiers (« eau » ne ramène plus de couteaux) ; §9.4 fini ; 503 tests au vert
+prochaine_etape: PERF-1 à 4 (fluidité), puis §8.3, §9.1-9.3-9.5, §5.4 et la batterie §13
+mis_a_jour: 2026-12-08 01:12
 par: Claude Code (nuage)
 liens:
   - Site: https://circulaire-qc.vercel.app/
