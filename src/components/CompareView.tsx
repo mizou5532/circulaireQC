@@ -1483,8 +1483,9 @@ export function CompareView({
                       )}
                     </div>
 
-                    <div className="text-right ml-auto shrink-0">
-                      <div className="font-mono text-xl sm:text-2xl font-black text-[#D94E28] tabular-nums leading-none whitespace-nowrap">
+                    <div className="text-right ml-auto shrink-0 max-w-full">
+                      {/* Audit déc. 2026 (captures) : un long prix membre passe à la ligne au lieu d'être coupé. */}
+                      <div className="font-mono text-xl sm:text-2xl font-black text-[#D94E28] tabular-nums leading-tight">
                         {it.priceDisplay}
                       </div>
                       {it.originalPrice && it.price && it.originalPrice > it.price && (
@@ -1749,7 +1750,7 @@ export function CompareView({
                 </div>
 
                 <div className="flex sm:flex-col items-center sm:items-end justify-between gap-2 shrink-0">
-                  <div className="font-mono text-2xl font-black text-[#D94E28] tabular-nums whitespace-nowrap">
+                  <div className="max-w-[13rem] text-right font-mono text-2xl font-black leading-tight text-[#D94E28] tabular-nums">
                     {it.priceDisplay}
                   </div>
                   {priceVariantsLabel(it.priceVariants) && (

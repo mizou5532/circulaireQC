@@ -1651,7 +1651,7 @@ export function FavoritesView({
                         <Package className="h-6 w-6 text-[#B9B2A5]" />
                       )}
                     </div>
-                    <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="min-w-[9rem] flex-1 space-y-0.5">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="font-extrabold text-sm text-[#181C1A]">
                           {offer.item.merchant}
@@ -1701,10 +1701,10 @@ export function FavoritesView({
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2 shrink-0">
-                      <div className="text-right">
+                    <div className="ml-auto flex items-center gap-2 shrink-0">
+                      <div className="text-right max-w-[11rem]">
                         <div
-                          className="font-mono text-base font-black text-[#D94E28] tabular-nums"
+                          className="font-mono text-base font-black leading-tight text-[#D94E28] tabular-nums"
                           data-offer-price={offer.item.isRebateOnly ? "" : (offer.item.price ?? "")}
                         >
                           {offer.item.priceDisplay}
@@ -1805,7 +1805,7 @@ export function FavoritesView({
                             onSelectItem(offer.item);
                           }
                         }}
-                        className="rounded-lg border border-[#E6DAFF] bg-white px-2 py-2 flex items-center justify-between gap-2 cursor-pointer hover:border-[#6D28D9]"
+                        className="rounded-lg border border-[#E6DAFF] bg-white px-2 py-2 flex flex-wrap items-center justify-between gap-2 cursor-pointer hover:border-[#6D28D9]"
                       >
                         {offer.item.cutoutImageUrl && (
                           // eslint-disable-next-line @next/next/no-img-element
@@ -1816,7 +1816,7 @@ export function FavoritesView({
                             className="qc-keep-light h-11 w-11 shrink-0 rounded-lg border border-[#EFEAE0] bg-white object-contain p-0.5"
                           />
                         )}
-                        <div className="min-w-0 flex-1">
+                        <div className="min-w-[8rem] flex-1">
                           <div className="flex items-center gap-1.5 text-xs">
                             <span className="font-extrabold text-[#181C1A]">
                               {offer.item.merchant}
@@ -1830,8 +1830,8 @@ export function FavoritesView({
                             {offer.anatomy.unitPriceBadge ? ` · ${offer.anatomy.unitPriceBadge}` : ""}
                           </div>
                         </div>
-                        <div className="flex items-center gap-2 shrink-0">
-                          <span className="font-mono text-sm font-black text-[#6D28D9] tabular-nums">
+                        <div className="ml-auto flex items-center gap-2 shrink-0">
+                          <span className="max-w-[9rem] text-right font-mono text-sm font-black leading-tight text-[#6D28D9] tabular-nums">
                             {offer.item.priceDisplay}
                           </span>
                           <button

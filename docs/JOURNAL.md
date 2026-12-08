@@ -134,3 +134,4 @@ Une entrée : `## AAAA-MM-JJ HH:MM — titre`, puis 2 à 5 lignes.
 - Preuves : 595/595, lint 0, types OK, construction OK.
 - 2026-12-08 06:00 : mode sombre, beige #F4F1EA (pastilles) ajouté au tableau des couleurs sombres ; test audit-2026-12-dark-beige ; 596/596.
 - 2026-12-08 06:05 : Favoris, ligne de produit : prix long qui passe à la ligne (FavoritesView) ; mesuré à 4 tailles.
+- 2026-12-08 06:20 : prix membre longs qui passent à la ligne (PromosView, FavoritesView, CompareView) ; balayage 76 prix, 0 chevauchement, 0 coupé.

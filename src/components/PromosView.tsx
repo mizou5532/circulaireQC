@@ -1420,9 +1420,9 @@ export function PromosView({
                   <div
                     key={fav.id}
                     onClick={() => onSelectItem(deal)}
-                    className="rounded-xl border border-[#E5DFD3] bg-white p-2.5 flex items-center justify-between gap-2.5 cursor-pointer hover:border-[#114B3C] transition"
+                    className="rounded-xl border border-[#E5DFD3] bg-white p-2.5 flex flex-wrap items-center justify-between gap-2.5 cursor-pointer hover:border-[#114B3C] transition"
                   >
-                    <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="flex min-w-[8.5rem] flex-1 items-center gap-2.5">
                       <div className="qc-keep-light h-11 w-11 rounded-lg border border-[#EFEAE0] bg-[#FAF8F4] p-1 flex items-center justify-center shrink-0">
                         {deal.cutoutImageUrl ? (
                           // eslint-disable-next-line @next/next/no-img-element
@@ -1448,9 +1448,11 @@ export function PromosView({
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2 shrink-0">
-                      <div className="text-right">
-                        <div className="font-mono text-sm font-black text-[#D94E28] tabular-nums">
+                    <div className="ml-auto flex items-center gap-2 shrink-0">
+                      {/* Audit déc. 2026 (captures) : un long prix membre passe à la ligne au lieu de
+                          recouvrir la photo et le nom. */}
+                      <div className="text-right max-w-[8.5rem]">
+                        <div className="font-mono text-sm font-black text-[#D94E28] tabular-nums leading-tight">
                           {deal.priceDisplay}
                         </div>
                         <div className="font-mono text-[10px] font-bold text-[#114B3C]">
@@ -1561,9 +1563,9 @@ export function PromosView({
                           <div
                             key={d.id}
                             onClick={() => onSelectItem(d)}
-                            className="py-1.5 first:pt-0 last:pb-0 flex items-center justify-between gap-2 cursor-pointer group"
+                            className="py-1.5 first:pt-0 last:pb-0 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 cursor-pointer group"
                           >
-                            <div className="flex items-center gap-2 min-w-0">
+                            <div className="flex min-w-[7.5rem] flex-1 items-center gap-2">
                               <div className="qc-keep-light h-8 w-8 rounded-md bg-[#FAF8F4] border border-[#EFEAE0] p-0.5 flex items-center justify-center shrink-0">
                                 {d.cutoutImageUrl ? (
                                   // eslint-disable-next-line @next/next/no-img-element
@@ -1593,8 +1595,9 @@ export function PromosView({
                               </div>
                             </div>
 
-                            <div className="flex items-center gap-1.5 shrink-0">
-                              <span className="font-mono text-xs font-black text-[#D94E28] tabular-nums">
+                            <div className="ml-auto flex items-center gap-1.5 shrink-0">
+                              {/* Audit déc. 2026 (captures) : le prix membre long passe à la ligne. */}
+                              <span className="max-w-[7.5rem] text-right font-mono text-xs font-black leading-tight text-[#D94E28] tabular-nums">
                                 {d.priceDisplay}
                               </span>
                               <button
