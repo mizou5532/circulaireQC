@@ -596,9 +596,10 @@ function classifyFamilyCore(input: ProductMatchInput): FamilyCore {
   ) {
     family = "milk_dairy";
   } else if (
+    // Hors rapport (audit déc. 2026) : « purée … au bon goût de beurre » (Provigo) n'est pas du beurre.
     /\bbeurre\b/.test(full) &&
     input.unitInfo?.rawUnit !== "ml" &&
-    !/\b(biscuits?|biscuiteries?|croissants?|brioches?|tartes?|tartelettes?|gateaux?|buches?|pralinee?s?|creme au beurre|caramel|poulet au beurre|butter chicken|sauces?|mais|popcorn|croustilles?|craquelins?|sables?|haricots?|courges?|pates?\s+brisees?|feuilletes?|lait de beurre|babeurre|buttermilk)\b/.test(
+    !/\b(biscuits?|biscuiteries?|croissants?|brioches?|tartes?|tartelettes?|gateaux?|buches?|pralinee?s?|creme au beurre|caramel|poulet au beurre|butter chicken|sauces?|mais|popcorn|croustilles?|craquelins?|sables?|haricots?|courges?|pates?\s+brisees?|feuilletes?|lait de beurre|babeurre|buttermilk|purees?|gout de beurre)\b/.test(
       full
     )
   ) {
@@ -927,7 +928,7 @@ function classifyFamilyCore(input: ProductMatchInput): FamilyCore {
         // « arachides glacées au miel », « mandarine de miel ») ni un miel cité dans la description d'un lot.
         (/\bmiel\b/.test(title) && !/\b(?:au|aux|et|de) miel\b/.test(title))) &&
       // Audit déc. 2026 (§5.4) : « mini sandwichs Reuben (… tartinade à l'ail) », « beignes au miel ».
-      !/\b(sandwichs?|beignes?|beignets?|muffins?|gateaux?|biscuits?|croissants?|crepes?|gaufres?|salades?|plateaux?|portions?|pains?|lactantia|becel|olivina|margarines?|fromages?|houmous|hummus|melons?|cantaloups?|boissons?|tartes?|tartelettes?)\b/.test(title)
+      !/\b(sandwichs?|beignes?|beignets?|muffins?|gateaux?|biscuits?|croissants?|crepes?|gaufres?|salades?|plateaux?|portions?|pains?|lactantia|becel|olivina|margarines?|fromages?|houmous|hummus|melons?|cantaloups?|boissons?|tartes?|tartelettes?|miracle whip)\b/.test(title)
     ) {
       family = "jam_spreads";
     } else if (
@@ -956,7 +957,7 @@ function classifyFamilyCore(input: ProductMatchInput): FamilyCore {
     ) {
       family = "deli_meats";
     } else if (
-      /\b(mayonnaise|ketchup|moutarde|vinaigrette|sauce\s+bbq|sauce\s+piquante|sriracha|salsa|relish|cornichons?|hellmann|heinz|french'?s|maille)\b/.test(
+      /\b(mayonnaise|miracle whip|ketchup|moutarde|vinaigrette|sauce\s+bbq|sauce\s+piquante|sriracha|salsa|relish|cornichons?|hellmann|heinz|french'?s|maille)\b/.test(
         full
       )
     ) {

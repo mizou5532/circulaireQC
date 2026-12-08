@@ -118,6 +118,13 @@ export function FlyerGrid({
   // V4 : filtre temporel clair partout (🟢 En cours | 🟣 Semaine prochaine | 📋 Tous)
   const [timingFilter, setTimingFilter] = useState<OfferTimingFilter>("all");
   const [groupSort, setGroupSort] = useState<"pertinence" | "az" | "nouveaux">("pertinence");
+  // Un logo que le serveur d'images refuse (ex. United Seafood) laisse place aux initiales, jamais
+  // à une image cassée.
+  const [failedLogos, setFailedLogos] = useState<ReadonlySet<string>>(() => new Set());
+  const markLogoFailed = (url: string | null) => {
+    if (!url) return;
+    setFailedLogos((prev) => (prev.has(url) ? prev : new Set(prev).add(url)));
+  };
   const [filterText, setFilterText] = useState("");
   const [quickProductQuery, setQuickProductQuery] = useState("");
   const [pickingGroup, setPickingGroup] = useState<MerchantGroup | null>(null);
@@ -552,10 +559,11 @@ export function FlyerGrid({
               >
                 {/* Crisp Logo Stage */}
                 <div className="qc-keep-light flex h-12 w-20 sm:h-14 sm:w-24 shrink-0 items-center justify-center rounded-xl border border-[#EFEAE0] bg-white p-2">
-                  {group.merchantLogo ? (
+                  {group.merchantLogo && !failedLogos.has(group.merchantLogo) ? (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img
                       src={group.merchantLogo}
+                      onError={() => markLogoFailed(group.merchantLogo)}
                       alt={`Logo ${group.merchant}`}
                       loading="lazy"
                       className="max-h-full max-w-full object-contain"
@@ -659,10 +667,11 @@ export function FlyerGrid({
                     isCompactCard ? "h-24 px-4 py-3" : "h-32 px-6 py-5"
                   }`}
                 >
-                  {group.merchantLogo ? (
+                  {group.merchantLogo && !failedLogos.has(group.merchantLogo) ? (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img
                       src={group.merchantLogo}
+                      onError={() => markLogoFailed(group.merchantLogo)}
                       alt={`Logo ${group.merchant}`}
                       loading="lazy"
                       className={`${
@@ -764,13 +773,14 @@ export function FlyerGrid({
             {/* Header with HD company logo */}
             <div className="flex items-center justify-between gap-3 border-b border-[#E5DFD3] bg-white px-5 py-4 sticky top-0 z-10">
               <div className="flex items-center gap-3 min-w-0">
-                {pickingGroup.merchantLogo && (
+                {pickingGroup.merchantLogo && !failedLogos.has(pickingGroup.merchantLogo) && (
                   <div className="qc-keep-light h-11 w-16 rounded-xl border border-[#EFEAE0] bg-white p-1.5 flex items-center justify-center shrink-0">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       loading="lazy"
                       decoding="async"
                       src={pickingGroup.merchantLogo}
+                      onError={() => markLogoFailed(pickingGroup.merchantLogo)}
                       alt={pickingGroup.merchant}
                       className="max-h-full max-w-full object-contain"
                     />

@@ -120,3 +120,9 @@ Une entrée : `## AAAA-MM-JJ HH:MM — titre`, puis 2 à 5 lignes.
 - PERF-8 : `useProgressiveList` (lib/progressive-list.ts) dans PromosView ; loading="lazy" sur 32 images.
 - PERF-9 : `familySyncIntervalMs`, `profileChangedSince` (profile-sync.ts), paramètre `since` de /api/profile.
 - Preuves : 584/584 ; navigateur 1280 et 375 sombre : réglages, portefeuille, scanneur, lecteur, fiche produit s'ouvrent ; catalogue 63 cartes au départ puis 303 en défilant, compteur « 477 offres » ; profil inchangé = 90 octets.
+
+## 2026-12-08 05:39 — Hors rapport : Club Entrepôt, rabais « jusqu'à », familles
+- Club Entrepôt : ouvert dans le navigateur, 18 pages ; logo refusé (United Seafood) → initiales (FlyerGrid, `failedLogos`).
+- `upToCeiling` et `FLIPP_ONLY_MAX_PCT` (offer-pricing.ts) : 9/5 494 rabais changent, relus.
+- product-matcher.ts : exclusions « purée », « goût de beurre », Miracle Whip → condiments ; 2/5 494 familles changent.
+- Preuves : 591/591, lint 0, types OK.

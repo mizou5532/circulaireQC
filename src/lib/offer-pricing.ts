@@ -314,6 +314,29 @@ function storyPercent(text: string): number | null {
   return v >= 3 && v <= 90 ? v : null;
 }
 
+const DOUBTFUL_UP_TO_PERCENT = 70;
+const FLIPP_ONLY_MAX_PCT = 80;
+
+/**
+ * Plafond « jusqu'à » écrit par le détaillant : « Jusqu'à 3 $ de rabais » (en dollars, ramené en % du
+ * prix courant) ou « Économisez jusqu'à 80 % ». Null s'il n'y en a pas.
+ */
+function upToCeiling(
+  text: string,
+  price: number
+): { kind: "percent" | "dollars"; maxPercent: number } | null {
+  const pct = text.match(/jusqu['’]?\s*(?:à|a)\s*(\d{1,2})\s*%/i);
+  if (pct) return { kind: "percent", maxPercent: Number.parseInt(pct[1], 10) };
+  const dollars = text.match(
+    /jusqu['’]?\s*(?:à|a)\s*(\d+(?:[.,]\d{1,2})?)\s*\$\s*(?:de\s+)?(?:rabais|d['’]?[ée]conomies?|de\s+r[ée]duction|off)/i
+  );
+  if (dollars) {
+    const cap = toNumber(dollars[1]);
+    if (Number.isFinite(cap) && cap > 0) return { kind: "dollars", maxPercent: Math.round((cap / (price + cap)) * 100) };
+  }
+  return null;
+}
+
 const near = (a: number, b: number, tol = 0.03) => Math.abs(a - b) / Math.max(a, b) <= tol;
 
 /**
@@ -484,7 +507,9 @@ export function resolveOfferPricing(input: OfferPricingInput): OfferPricing {
       input.percentOff !== null &&
       input.percentOff !== undefined &&
       input.percentOff > 0 &&
-      input.percentOff < 95 &&
+      // Hors rapport (audit déc. 2026) : « −92 % » sur un jouet à 39,97 $, sans prix régulier ni texte
+      // du détaillant : invérifiable. Un % de Flipp seul n'est montré que sous 80 %.
+      input.percentOff < FLIPP_ONLY_MAX_PCT &&
       // Au poids, le % de Flipp au-delà de 75 % vient de la même confusion d'unités (§4.3).
       !(priceUnit && input.percentOff > MAX_WEIGHT_DISCOUNT_PCT) &&
       !multiBuy
@@ -492,6 +517,26 @@ export function resolveOfferPricing(input: OfferPricingInput): OfferPricing {
       discountPercent = Math.round(input.percentOff);
     }
     if (discountPercent !== null && (discountPercent <= 0 || discountPercent >= 95)) discountPercent = null;
+    // Hors rapport (audit déc. 2026) : « jusqu'à » est un plafond pour toute une gamme, jamais le rabais
+    // de l'article. « Jusqu'à 3 $ de rabais » à 6,49 $ ne peut pas faire −76 % (le « prix régulier »
+    // était le haut de la gamme) ; « Économisez jusqu'à 80 % » ne dit pas le rabais de ces piles.
+    const ceiling = upToCeiling(joinText([input.saleStory, input.prePriceText, input.postPriceText]), price);
+    if (ceiling !== null && discountPercent !== null) {
+      const fromItsOwnPrices = computed !== null && discountPercent === computed;
+      if (discountPercent > ceiling.maxPercent + 1) {
+        discountPercent = null;
+        originalPrice = null;
+      } else if (
+        !fromItsOwnPrices &&
+        ceiling.kind === "percent" &&
+        discountPercent === ceiling.maxPercent &&
+        // Un petit « jusqu'à 22 % » (Adonis) reste affiché comme avant ; seul un plafond douteux
+        // (70 % et plus) sans prix de l'article pour le prouver est retiré.
+        ceiling.maxPercent >= DOUBTFUL_UP_TO_PERCENT
+      ) {
+        discountPercent = null;
+      }
+    }
   }
 
   return {
