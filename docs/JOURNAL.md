@@ -81,3 +81,8 @@ Une entrée : `## AAAA-MM-JJ HH:MM — titre`, puis 2 à 5 lignes.
 - Cause : `client-cache.ts` = mémoire seulement, vidée à chaque rechargement.
 - Correctif : `client-cache.ts` (IndexedDB, `getStaleClientCache`, `hydrateClientCacheWithin`), `AppShell.tsx` (relecture avant les onglets, liste des circulaires périmée affichée pendant la mise à jour), PromosView, CompareView, RecordsStrip, TopDealsStrip, FavoritesView (dernier résultat connu affiché).
 - Preuves : 4 tests nouveaux ; Chromium (service worker bloqué, `/api/promos` et `/api/flyers` ralentis à 10 s au rechargement) : Aubaines affichées en 0,8 s sans squelette, à 1280 clair et 375 sombre ; données fraîches → 0 appel réseau ; horloge +20 min → affichage immédiat puis 1 appel de mise à jour ; anciens parcours OK ; 507/507.
+
+## 2026-12-08 01:36 — PERF-2 : service worker
+- Cause : `public/sw.js` ignorait les images Flipp (le CDN des images de produits n'envoie aucune consigne de cache) et redemandait chaque API au réseau ; hors ligne, une adresse avec « ?tab=… » échouait.
+- Correctif : `public/sw.js` (`classifyRequest`, cache d'images borné, API servie si < 60 s, repli hors ligne sur la page gardée).
+- Preuves : 3 tests nouveaux (règles évaluées dans un bac à sable) ; Chromium 1280 clair et 375 sombre : 11-12 images gardées, 2e appel d'API en 4 ms depuis le cache, rechargement HORS LIGNE du Comparer : 12 offres et toutes les images affichées ; 510/510.
