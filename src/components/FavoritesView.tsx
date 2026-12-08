@@ -2312,13 +2312,13 @@ export function FavoritesView({
                           handleSelectRow(row);
                         }
                       }}
-                      className={`p-3 flex items-center justify-between gap-3 transition cursor-pointer border-l-4 ${
+                      className={`p-3 flex flex-wrap items-center justify-between gap-3 transition cursor-pointer border-l-4 ${
                         isSelected
                           ? "bg-[#F3FAF7] border-l-[#114B3C]"
                           : "bg-white border-l-transparent hover:bg-[#FAF8F4]"
                       }`}
                     >
-                      <div className="flex items-center gap-3 min-w-0 flex-1">
+                      <div className="flex min-w-[8.5rem] flex-1 items-center gap-3">
                         <ProductReferenceImage
                           query={row.fav.query}
                           label={row.fav.label}
@@ -2378,10 +2378,12 @@ export function FavoritesView({
                       </div>
 
                       {/* Price + Unit + Mini Gauge + Quick +List */}
-                      <div className="flex items-center gap-2.5 shrink-0">
-                        <div className="text-right">
+                      <div className="ml-auto flex items-center gap-2.5 shrink-0">
+                        <div className="text-right max-w-[8.5rem] sm:max-w-[15rem]">
+                          {/* Audit déc. 2026 (captures) : un long prix membre « 4,44 $ (membre) / 4,99 $ »
+                              passe à la ligne au lieu d'écraser le nom du produit sur téléphone. */}
                           <div
-                            className={`font-mono text-sm font-black tabular-nums ${
+                            className={`font-mono text-sm font-black tabular-nums leading-tight ${
                               row.signal === "buy" ? "text-[#114B3C]" : "text-[#D94E28]"
                             }`}
                           >
