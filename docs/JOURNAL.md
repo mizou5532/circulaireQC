@@ -135,3 +135,4 @@ Une entrée : `## AAAA-MM-JJ HH:MM — titre`, puis 2 à 5 lignes.
 - 2026-12-08 06:00 : mode sombre, beige #F4F1EA (pastilles) ajouté au tableau des couleurs sombres ; test audit-2026-12-dark-beige ; 596/596.
 - 2026-12-08 06:05 : Favoris, ligne de produit : prix long qui passe à la ligne (FavoritesView) ; mesuré à 4 tailles.
 - 2026-12-08 06:20 : prix membre longs qui passent à la ligne (PromosView, FavoritesView, CompareView) ; balayage 76 prix, 0 chevauchement, 0 coupé.
+- 2026-12-08 10:09 : mise en ligne (main 27156f1) ; vérification en lecture seule du site en ligne : 0 erreur, Aubaines 2,4–2,8 s sur appareil neuf, réseau Vercel « HIT ».
