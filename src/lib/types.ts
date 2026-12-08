@@ -248,6 +248,8 @@ export interface ComparableOffer {
   storeUrl?: string | null;
   dietaryTags?: DietaryTag[];
   loyaltyInfo?: LoyaltyRewardInfo | null;
+  /** Audit déc. 2026 (§6.1) : note /10 de cette offre, la même que sur sa carte. */
+  score10?: number | null;
 }
 
 export interface StatCanBenchmarkInfo {
@@ -279,9 +281,8 @@ export interface ProductAnalyticsResponse {
   merchant: string;
   unitInfo: NormalizedUnitInfo | null;
   dealScore: number; // 0-100
-  dealScore10: number; // 1.0 - 10.0 Glouton-style score
-  /** V3.6.1 : note /10 de la grille du circulaire (point de départ, avant ajustement fiche). */
-  baseScore10?: number | null;
+  /** Audit déc. 2026 (§6.1) : LA note /10 de l'offre, la même que sur sa carte (jamais une 2e note). */
+  dealScore10: number;
   verdict: DealVerdict;
   verdictSummary: string;
   percentVsMedian: number | null;

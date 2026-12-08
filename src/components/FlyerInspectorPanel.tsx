@@ -17,7 +17,10 @@ import {
 import { getClientCache, setClientCache } from "@/lib/client-cache";
 import { isPriceMatchEligible, isUnpricedItem } from "@/lib/item-actions";
 import { resolveOfferTiming } from "@/lib/offer-timing";
-import { estimateQuickDealScore10, formatCAD } from "@/lib/pricing";
+import { formatCAD } from "@/lib/pricing";
+import { analyticsCacheKey, analyticsRequestParams } from "@/lib/analytics-request";
+import { DEAL_TIER_VERDICT, dealTierFromScore10 } from "@/lib/deal-score";
+import { formatScore10, offerScore10 } from "@/lib/offer-score";
 import { analyzeProductAnatomy } from "@/lib/product-anatomy";
 import {
   compareOfferToReference,
@@ -82,7 +85,7 @@ export function FlyerInspectorPanel({
   const [showAllOffers, setShowAllOffers] = useState(false);
   void tick;
 
-  const requestKey = item ? `analytics:v3:${item.id}:${postalCode}:90d` : "";
+  const requestKey = item ? analyticsCacheKey(item.id, postalCode, "90d") : "";
   const cachedAnalytics = requestKey
     ? getClientCache<ProductAnalyticsResponse>(requestKey)
     : undefined;
@@ -93,20 +96,9 @@ export function FlyerInspectorPanel({
     if (getClientCache<ProductAnalyticsResponse>(requestKey) !== undefined) return;
     let cancelled = false;
 
-    const params = new URLSearchParams({
-      name: item.name,
-      merchant: item.merchant,
-      postalCode,
-      range: "90d",
-      flyerItemId: String(item.id),
-    });
-    if (item.price !== null) params.set("price", String(item.price));
-    if (item.originalPrice !== null) params.set("originalPrice", String(item.originalPrice));
-    if (item.brand) params.set("brand", item.brand);
-    if (item.description) params.set("description", item.description);
-    if (item.saleStory) params.set("saleStory", item.saleStory);
-    if (item.postPriceText) params.set("postPriceText", item.postPriceText);
-    if (item.isRebateOnly) params.set("isRebateOnly", "1");
+    // Même demande que la fiche produit (même clé de cache) : avant, l'inspecteur envoyait
+    // « flyerItemId », que le serveur ne lit pas, et la fiche affichait ce que l'inspecteur avait mis en cache.
+    const params = analyticsRequestParams(item, postalCode, "90d");
 
     fetch(`/api/analytics?${params.toString()}`)
       .then((r) => (r.ok ? r.json() : null))
@@ -151,8 +143,8 @@ export function FlyerInspectorPanel({
 
   const inList = isInList(item.id);
   const watched = isWatched(item.name);
-  const quickScore = estimateQuickDealScore10(item);
-  const displayScore = cachedAnalytics?.dealScore10 ?? quickScore;
+  // Audit déc. 2026 (§6.1) : la note de l'inspecteur est celle de la carte, jamais une deuxième note.
+  const displayScore = offerScore10(item);
   const pmEligible = isPriceMatchEligible(item, priceMatchStore);
   const unpriced = isUnpricedItem(item);
 
@@ -211,7 +203,7 @@ export function FlyerInspectorPanel({
               }`}
             >
               {displayScore >= 8 ? "🔥 " : ""}
-              {displayScore.toFixed(1).replace(".", ",")}/10
+              {formatScore10(displayScore)}/10
             </span>
 
             <div className="flex items-center gap-1">
@@ -362,7 +354,7 @@ export function FlyerInspectorPanel({
         <>
           <div className="rounded-xl border border-[#EFEAE0] bg-[#FAF8F4] p-2.5 space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <span className="font-extrabold text-[#114B3C]">{cachedAnalytics.verdict}</span>
+              <span className="font-extrabold text-[#114B3C]">{DEAL_TIER_VERDICT[dealTierFromScore10(displayScore)]}</span>
               {cachedAnalytics.medianPrice !== null && (
                 <span className="text-[10px] font-mono text-[#535C57]">
                   Méd. {formatCAD(cachedAnalytics.medianPrice)}

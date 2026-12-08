@@ -45,6 +45,7 @@ import type {
 import {
   buildBannerDuel,
   buildPromosHeadline,
+  comparePromoDealsByScore,
   CORE_BANNER_ORDER,
   countPromosByBanner,
   countPromosByTiming,
@@ -825,7 +826,9 @@ export function PromosView({
       (i) => matchesBanner(i) && matchesQuery(i) && matchesPromoTiming(i, timingFilter)
     );
 
-    if (sortBy === "score") return filtered;
+    // Audit déc. 2026 (§6.1) : le tri « par note » est vraiment appliqué, dès le premier affichage
+    // (avant, la liste gardait l'ordre reçu : une carte à 9,2 pouvait précéder des cartes à 9,8).
+    if (sortBy === "score") return [...filtered].sort(comparePromoDealsByScore);
     return [...filtered].sort((a, b) => {
       if (sortBy === "discount") {
         const da = a.discountPercent ?? -1;

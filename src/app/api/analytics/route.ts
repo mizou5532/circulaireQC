@@ -28,6 +28,9 @@ export async function GET(request: NextRequest) {
     const saleStory = sp.get("saleStory");
     const isRebateOnly = sp.get("isRebateOnly") === "1" || sp.get("isRebateOnly") === "true";
     const postalCode = sanitizePostalCode(sp.get("postalCode"));
+    // Audit déc. 2026 (§6.1) : la note que la carte affiche ; la fiche reprend ce chiffre tel quel.
+    const score10Raw = sp.get("score10");
+    const score10 = score10Raw ? Number.parseFloat(score10Raw) : null;
     const rangeParam = (sp.get("range") ?? "90d") as TimeRangeKey;
     const range: TimeRangeKey = VALID_RANGES.has(rangeParam) ? rangeParam : "90d";
 
@@ -44,6 +47,7 @@ export async function GET(request: NextRequest) {
       isRebateOnly,
       postalCode,
       range,
+      score10: score10 !== null && Number.isFinite(score10) && score10 >= 1 && score10 <= 10 ? score10 : null,
     });
 
     return NextResponse.json(analytics);

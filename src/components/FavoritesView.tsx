@@ -50,7 +50,9 @@ import {
   resolveOfferTiming,
   type OfferTimingInfo,
 } from "@/lib/offer-timing";
-import { estimateQuickDealScore10, formatCAD, normalizeSearchText } from "@/lib/pricing";
+import { formatCAD, normalizeSearchText } from "@/lib/pricing";
+import { analyticsCacheKey, analyticsRequestParams } from "@/lib/analytics-request";
+import { formatScore10, offerScore10 } from "@/lib/offer-score";
 import {
   analyzeProductAnatomy,
   suggestFavoriteCategory,
@@ -195,7 +197,7 @@ function evaluateWatchProduct(
     item,
     anatomy: analyzeProductAnatomy(item),
     timing: resolveOfferTiming(item, now),
-    score10: estimateQuickDealScore10(item),
+    score10: offerScore10(item),
   }));
 
   const effectiveSort: FavoriteOfferSort = fav.offerSort ?? defaultSort;
@@ -215,7 +217,7 @@ function evaluateWatchProduct(
         item,
         anatomy: analyzeProductAnatomy(item),
         timing: resolveOfferTiming(item, now),
-        score10: estimateQuickDealScore10(item),
+        score10: offerScore10(item),
       }));
     upcomingPreviewOffers = sortFavoriteOffers(
       applyFavoriteProductFilters(upEnriched, fav),
@@ -291,7 +293,7 @@ function evaluateWatchProduct(
   } else if (best.score10 >= 8.2) {
     signal = "buy";
     signalBadge = "🟢 Fais le plein !";
-    signalReason = `Excellente aubaine (${best.score10.toFixed(1).replace(".", ",")}/10) chez ${best.item.merchant}.`;
+    signalReason = `Excellente aubaine (${formatScore10(best.score10)}/10) chez ${best.item.merchant}.`;
     gaugePct = 18;
   } else if (
     best.score10 >= 6.8 ||
@@ -301,7 +303,7 @@ function evaluateWatchProduct(
     signalBadge = "🟡 Prix correct";
     signalReason = fav.targetPrice
       ? `Légèrement au-dessus de ta cible (${formatCAD(fav.targetPrice)}).`
-      : `Bon prix courant (${best.score10.toFixed(1).replace(".", ",")}/10).`;
+      : `Bon prix courant (${formatScore10(best.score10)}/10).`;
     gaugePct = 46;
   } else {
     signal = "wait";
@@ -525,7 +527,7 @@ export function FavoritesView({
   // Fetch deep 90d historical analytics for the currently selected product card (#1)
   const bestSelectedOffer = activeRow?.best?.item ?? null;
   const analyticsKey = bestSelectedOffer
-    ? `analytics:v3:${bestSelectedOffer.id}:${postalCode}:90d`
+    ? analyticsCacheKey(bestSelectedOffer.id, postalCode, "90d")
     : "";
   const [analyticsTick, setAnalyticsTick] = useState(0);
   void analyticsTick;
@@ -537,18 +539,8 @@ export function FavoritesView({
     if (!bestSelectedOffer || !analyticsKey) return;
     if (getClientCache<ProductAnalyticsResponse>(analyticsKey) !== undefined) return;
     let cancelled = false;
-    const params = new URLSearchParams({
-      name: bestSelectedOffer.name,
-      merchant: bestSelectedOffer.merchant,
-      postalCode,
-      range: "90d",
-      flyerItemId: String(bestSelectedOffer.id),
-    });
-    if (bestSelectedOffer.price !== null) params.set("price", String(bestSelectedOffer.price));
-    if (bestSelectedOffer.brand) params.set("brand", bestSelectedOffer.brand);
-    if (bestSelectedOffer.description) params.set("description", bestSelectedOffer.description);
-    if (bestSelectedOffer.saleStory) params.set("saleStory", bestSelectedOffer.saleStory);
-    if (bestSelectedOffer.postPriceText) params.set("postPriceText", bestSelectedOffer.postPriceText);
+    // Même demande et même clé que la fiche produit et l'inspecteur (audit déc. 2026, §6.1).
+    const params = analyticsRequestParams(bestSelectedOffer, postalCode, "90d");
 
     fetch(`/api/analytics?${params.toString()}`)
       .then((r) => (r.ok ? r.json() : null))
@@ -1685,7 +1677,7 @@ export function FavoritesView({
                           {offer.item.priceDisplay}
                         </div>
                         <div className="font-mono text-[10px] font-bold text-[#535C57]">
-                          {offer.score10.toFixed(1).replace(".", ",")}/10
+                          {formatScore10(offer.score10)}/10
                         </div>
                       </div>
 

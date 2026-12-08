@@ -21,6 +21,36 @@ import type { FlyerItem, OfferTimingFilter } from "./types";
  * Module sans dépendance serveur : il est importé par l'écran (PromosView) et par l'API.
  */
 
+/**
+ * Audit déc. 2026 (§6.1) : l'ordre « par note » des Aubaines, le même dans le moteur et à l'écran,
+ * appliqué dès le premier affichage. Note décroissante, puis surprise, rabais, prix, et un départage
+ * stable (même lot = même ordre).
+ */
+export function comparePromoDealsByScore(
+  a: Pick<
+    PromoDealItem,
+    "quickScore10" | "surpriseScore" | "discountPercent" | "price" | "normalizedKey" | "merchant" | "id"
+  >,
+  b: Pick<
+    PromoDealItem,
+    "quickScore10" | "surpriseScore" | "discountPercent" | "price" | "normalizedKey" | "merchant" | "id"
+  >
+): number {
+  if (b.quickScore10 !== a.quickScore10) return b.quickScore10 - a.quickScore10;
+  if (b.surpriseScore !== a.surpriseScore) return b.surpriseScore - a.surpriseScore;
+  const da = a.discountPercent ?? 0;
+  const db = b.discountPercent ?? 0;
+  if (db !== da) return db - da;
+  const pa = a.price ?? 999;
+  const pb = b.price ?? 999;
+  if (pa !== pb) return pa - pb;
+  const nk = a.normalizedKey.localeCompare(b.normalizedKey);
+  if (nk !== 0) return nk;
+  const m = a.merchant.localeCompare(b.merchant);
+  if (m !== 0) return m;
+  return a.id - b.id;
+}
+
 /** Grandes épiceries du Québec : à égalité, elles passent devant dans le Duel. */
 export const CORE_QUEBEC_SUPERMARKETS = new Set([
   "maxi",

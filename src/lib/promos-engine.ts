@@ -8,18 +8,19 @@ import {
   detectFlyerTraps,
   detectLoyaltyReward,
   detectShrinkflation,
-  estimateQuickDealScore10,
   formatCAD,
   formatPackSizeLabel,
   inferStandardQuebecUnitInfo,
   parseNormalizedUnit,
 } from "./pricing";
+import { offerScore10 } from "./offer-score";
 import { canonicalizeQuebecMerchant } from "./product-matcher";
 import { resolveHighResBannerLogo } from "./search-taxonomy";
 import { getProductSeasonality } from "./seasonality-qc";
 import {
   buildBannerDuel,
   buildPromosHeadline,
+  comparePromoDealsByScore,
   CORE_QUEBEC_SUPERMARKETS,
 } from "./promos-view";
 import type { RecordHistoryPoint, SnapshotDealRow } from "./db";
@@ -208,6 +209,34 @@ interface UnifiedCandidateRow extends SnapshotDealRow {
    * dit la même chose que le circulaire et la fiche.
    */
   source?: FlyerItem;
+}
+
+/**
+ * Audit déc. 2026 (§6.1) : la page 1 ne donne plus de note plancher (7,9) — la note dépend de l'offre
+ * seulement, partout pareille. La couverture reste un signal à part dans les Aubaines : un spécial
+ * d'épicerie de la page 1 (ni pharmacie ni « Autres », 18,99 $ ou moins) est retenu comme vedette.
+ */
+function isFrontPageFeature(
+  item: Pick<FlyerItem, "aisle" | "price">,
+  isFrontPage: boolean | undefined
+): boolean {
+  return Boolean(
+    isFrontPage &&
+      item.aisle !== "Pharmacie & maison" &&
+      item.aisle !== "Autres" &&
+      item.price !== null &&
+      item.price <= 18.99
+  );
+}
+
+function isQualifiedGreatDeal(i: PromoDealItem): boolean {
+  return (
+    i.quickScore10 >= 7.5 ||
+    i.isHistoricalLow ||
+    isFrontPageFeature(i, i.isFrontPage) ||
+    Boolean(i.isFrontPage && i.quickScore10 >= 7.2) ||
+    (i.discountPercent ?? 0) >= 25
+  );
 }
 
 function liveItemToCandidateRow(it: FlyerItem): UnifiedCandidateRow {
@@ -468,7 +497,8 @@ export function buildWeeklyPromosReport(params: {
       trapWarnings,
     };
 
-    const quickScore10 = estimateQuickDealScore10(baseItem);
+    // Audit déc. 2026 (§6.1) : la note de l'offre du circulaire elle-même (la même que sur sa carte).
+    const quickScore10 = offerScore10(src ?? baseItem);
     const seasonality = getProductSeasonality(row.product_name, currentMonth);
     const durationDays = getDurationDays(row.valid_from, row.valid_to);
     const isFlashOffer =
@@ -509,7 +539,7 @@ export function buildWeeklyPromosReport(params: {
         originalPrice && originalPrice > row.price
           ? `Économie de ${formatCAD(originalPrice - row.price)} sur le prix régulier (${formatCAD(originalPrice)})`
           : `Chute rare de ${discountPercent} % annoncée au circulaire`;
-    } else if (isFrontPage && quickScore10 >= 7.8) {
+    } else if (isFrontPageFeature(baseItem, isFrontPage) || (isFrontPage && quickScore10 >= 7.8)) {
       surpriseTag = "⭐ Vedette Page 1";
       surpriseReason = unitInfo?.displayBadge
         ? `Spécial de couverture (${unitInfo.displayBadge})`
@@ -557,29 +587,11 @@ export function buildWeeklyPromosReport(params: {
     });
   }
 
-  // Strictly deterministic total-order sort (quickScore10 primary!)
-  const ranked = [...deduped].sort((a, b) => {
-    if (b.quickScore10 !== a.quickScore10) return b.quickScore10 - a.quickScore10;
-    if (b.surpriseScore !== a.surpriseScore) return b.surpriseScore - a.surpriseScore;
-    if ((b.discountPercent ?? 0) !== (a.discountPercent ?? 0)) {
-      return (b.discountPercent ?? 0) - (a.discountPercent ?? 0);
-    }
-    if ((a.price ?? 999) !== (b.price ?? 999)) return (a.price ?? 999) - (b.price ?? 999);
-    const nk = a.normalizedKey.localeCompare(b.normalizedKey);
-    if (nk !== 0) return nk;
-    const m = a.merchant.localeCompare(b.merchant);
-    if (m !== 0) return m;
-    return a.id - b.id;
-  });
+  // Strictly deterministic total-order sort (quickScore10 primary!) — le même ordre qu'à l'écran.
+  const ranked = [...deduped].sort(comparePromoDealsByScore);
 
   // Qualified great deals pool across all banners
-  const qualifiedPool = ranked.filter(
-    (i) =>
-      i.quickScore10 >= 7.5 ||
-      i.isHistoricalLow ||
-      Boolean(i.isFrontPage && i.quickScore10 >= 7.2) ||
-      (i.discountPercent ?? 0) >= 25
-  );
+  const qualifiedPool = ranked.filter(isQualifiedGreatDeal);
 
   // Rich per-aisle pools (up to 90 each so store + aisle combinations always have rich results!)
   const proteinShocks = qualifiedPool.filter((i) => isProteinProduct(i)).slice(0, 90);
@@ -615,11 +627,7 @@ export function buildWeeklyPromosReport(params: {
 
   for (const item of ranked) {
     const key = item.merchant.toLowerCase().trim();
-    const isGreat =
-      item.quickScore10 >= 7.5 ||
-      item.isHistoricalLow ||
-      Boolean(item.isFrontPage && item.quickScore10 >= 7.2) ||
-      (item.discountPercent ?? 0) >= 25;
+    const isGreat = isQualifiedGreatDeal(item);
 
     const existing = byMerchant.get(key);
     if (!existing) {

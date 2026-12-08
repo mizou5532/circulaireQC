@@ -46,7 +46,8 @@ import {
 } from "@/lib/flyer-gestures";
 import { formatQuebecFlyerTitle } from "@/lib/flyer-title";
 import { classifyFlyerSchedule, resolveOfferTiming } from "@/lib/offer-timing";
-import { estimateQuickDealScore10, normalizeSearchText, searchTextMatches } from "@/lib/pricing";
+import { normalizeSearchText, searchTextMatches } from "@/lib/pricing";
+import { offerScore10 } from "@/lib/offer-score";
 import { analyzeProductAnatomy, classifyFlyerPageSection } from "@/lib/product-anatomy";
 import { emptyFlyerPages, formatPageList, groupItemsByPage } from "@/lib/flyer-pages";
 import { getAisleEmoji, getBannerTheme, getFoodEmoji } from "@/lib/search-taxonomy";
@@ -453,7 +454,7 @@ export function FlyerViewer({
     const map = new Map<number, number>();
     if (!detail) return map;
     for (const it of detail.items) {
-      map.set(it.id, estimateQuickDealScore10(it));
+      map.set(it.id, offerScore10(it));
     }
     return map;
   }, [detail]);

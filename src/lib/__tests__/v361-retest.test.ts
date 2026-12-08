@@ -2,7 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { computeUnifiedDealScore } from "../deal-score";
+import { resolveOfferVerdict } from "../analytics";
 import { clampPanOffset, topAlignedPan } from "../flyer-gestures";
 import { parseNormalizedUnit, searchTextMatches, stripRegularPriceMentions } from "../pricing";
 import { passesFoodGuard } from "../query-relevance";
@@ -78,17 +78,30 @@ describe("V3.6.1 — Retest 14 : garde non alimentaire (désormais aussi côté 
   });
 });
 
-describe("V3.6.1 — Retest 6 : note de la fiche reliée à celle de la grille", () => {
-  it("Lactantia 9,2/10 en grille, plus cher au 100 g que Bonichoix (−20 %) → 7,4/10 expliqué", () => {
-    const u = computeUnifiedDealScore({
-      quickScore10: 9.2,
+// Audit déc. 2026 (§6.1) : la fiche ne baisse plus la note de la grille (9,2 → 7,4). Une seule note,
+// la même partout ; l'écart avec Bonichoix est dit dans le résumé (voir DECISIONS.md).
+describe("V3.6.1 — Retest 6 : note de la fiche = note de la grille (audit déc. 2026)", () => {
+  it("Lactantia 9,2/10 en grille, plus cher au 100 g que Bonichoix (−20 %) → 9,2/10 et l'écart expliqué", () => {
+    const r = resolveOfferVerdict({
+      score10: 9.2,
+      computeScore10: () => 0,
+      isRebateOnly: false,
+      price: 4.97,
+      regularPrice: null,
       percentVsRegular: null,
-      percentVsMedian: null,
-      percentVsStatCan: null,
-      overpayPct: 19.8,
-      distinctBanners: 8,
+      statcanLatestPrice: null,
+      cheapestComparable: {
+        merchant: "Marché Bonichoix",
+        price: 7.99,
+        priceDisplay: "7,99\u00A0$",
+        savingsVsCurrent: null,
+        unitInfo: { quantity: 907, rawUnit: "g", per100g: 0.88, perLb: null, per100ml: null, perUnit: null, displayBadge: "0,88\u00A0$/100g", secondaryBadge: null },
+      },
+      hasAnyFormatDiff: true,
+      unitBadge: "1,09\u00A0$/100g",
     });
-    assert.equal(u.dealScore10, 7.4);
+    assert.equal(r.dealScore10, 9.2);
+    assert.match(r.verdictSummary, /Meilleur prix au format ailleurs.*Marché Bonichoix/);
   });
 });
 

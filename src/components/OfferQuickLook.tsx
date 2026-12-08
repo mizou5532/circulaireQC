@@ -21,7 +21,8 @@ import {
 } from "lucide-react";
 import { getClientCache, setClientCache } from "@/lib/client-cache";
 import { formatInstantRebateLabel } from "@/lib/offer-pricing";
-import { estimateQuickDealScore10, formatCAD } from "@/lib/pricing";
+import { formatCAD } from "@/lib/pricing";
+import { offerScore10 } from "@/lib/offer-score";
 import { resolveOfferTiming } from "@/lib/offer-timing";
 import {
   compareOfferToReference,
@@ -236,7 +237,11 @@ export function OfferQuickLook({
 
   const fmt = describeOfferFormat(offer);
   const timing = resolveOfferTiming(offer);
-  const score10 = estimateQuickDealScore10(offerPeekToFlyerItem(offer));
+  // Audit déc. 2026 (§6.1) : la note de la carte de l'offre (calculée sur l'offre complète).
+  const score10 = offerScore10({
+    ...offerPeekToFlyerItem(offer),
+    quickScore10: offer.source ? null : (offer.score10 ?? null),
+  });
   const comparison = compareOfferToReference(offer, reference);
   const match = explainOfferMatch(reference, offer);
   const inList = isInList(offer.id);

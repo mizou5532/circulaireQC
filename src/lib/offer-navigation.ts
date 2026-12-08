@@ -62,6 +62,11 @@ export interface OfferPeek {
   formatDiffers: boolean | null;
   /** Article d'origine (coordonnées exactes dans le circulaire) quand on le connaît. */
   source: FlyerItem | null;
+  /**
+   * Audit déc. 2026 (§6.1) : la note /10 de l'offre telle que sa propre carte l'affiche, quand le
+   * serveur l'a calculée sur l'offre complète (offres « ailleurs » de la fiche). Sinon null.
+   */
+  score10?: number | null;
 }
 
 function computeDiscountPercent(price: number | null, originalPrice: number | null): number | null {
@@ -143,6 +148,7 @@ export function offerPeekFromComparable(offer: ComparableOffer): OfferPeek {
     isSameBrand: typeof offer.isSameBrand === "boolean" ? offer.isSameBrand : null,
     formatDiffers: typeof offer.formatDiffers === "boolean" ? offer.formatDiffers : null,
     source: null,
+    score10: typeof offer.score10 === "number" && Number.isFinite(offer.score10) ? offer.score10 : null,
   };
 }
 

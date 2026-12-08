@@ -19,3 +19,8 @@ Une entrée : `## AAAA-MM-JJ HH:MM — titre`, puis 2 à 5 lignes.
 - Rabais au poids : > 75 % = erreur d'unité ; régulier sans unité lu au kg, à la lb ou au 100 g ; « reg. 13.79/lb - 16.95/kg » = deux options. 16 rabais corrigés sur 5 494 fiches, aucun autre changé.
 - Longs prix (« 4,44 $ (membre) / 4,99 $ ») : passent à la ligne au lieu d'être coupés dans les cartes des bandeaux.
 - Preuves : lint 0/0, types OK, 393/393 tests, construction OK, captures clair et sombre à 320, 375, 390 et 1280 (0 prix coupé).
+
+## 2026-12-07 19:30 — Audit §6.1 : une seule note /10 par offre
+- Causes : la fiche et l'inspecteur recalculaient une 2e note (pénalité jusqu'à −30/100 quand une offre, parfois mal appariée, était moins chère ailleurs) ; plancher de 7,9 pour la page 1, inconnu du Comparer ; tri « par note » des Aubaines jamais appliqué avant un clic. Aussi : l'inspecteur et les favoris envoyaient `flyerItemId` (jamais lu) au lieu d'`itemId`.
+- Correctifs : `offerScore10` (`offer-score.ts`), même demande et clé de cache `analytics:v4` partout (`analytics-request.ts`, la note de la carte est envoyée et reprise), `resolveOfferVerdict` (note, verdict, résumé), comparateur partagé `comparePromoDealsByScore`, page 1 gardée comme signal à part dans les Aubaines.
+- Preuves : lint 0/0, types OK, 404/404 tests, construction OK ; Chromium : Aubaines → fiche 10/10, circulaire → inspecteur 10/10 (notes de 4,9 à 9,4), Aubaines triées dès l'ouverture (32 notes) ; 376 offres vues dans un circulaire et dans le Comparer : même note 376/376.

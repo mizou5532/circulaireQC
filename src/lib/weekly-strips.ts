@@ -8,10 +8,10 @@ import {
   detectFlyerTraps,
   detectLoyaltyReward,
   detectShrinkflation,
-  estimateQuickDealScore10,
   formatCAD,
   parseNormalizedUnit,
 } from "./pricing";
+import { offerScore10 } from "./offer-score";
 import { passesFoodGuard } from "./query-relevance";
 import { resolveHighResBannerLogo } from "./search-taxonomy";
 import type { FlyerItem, GroceryAisle, WeeklyRecordItem } from "./types";
@@ -114,7 +114,7 @@ export function keepFoodDealsOnly(items: FlyerItem[], limit: number): FlyerItem[
   return items
     .map((it) => ({ ...it, aisle: classifyAisle(it.name, it.description) }))
     .filter((it) => it.aisle !== "Pharmacie & maison" && passesFoodGuard(it, ""))
-    .map((it) => ({ it, score: it.price === null ? 0 : estimateQuickDealScore10(it) }))
+    .map((it) => ({ it, score: it.price === null ? 0 : offerScore10(it) }))
     .sort((a, b) => b.score - a.score || (a.it.price ?? 999) - (b.it.price ?? 999) || a.it.id - b.it.id)
     .slice(0, limit)
     .map((x) => x.it);
@@ -228,7 +228,7 @@ export function classifyWeeklyRecords(
 
   for (const item of items) {
     if (item.price === null || item.price <= 0) continue;
-    const quickScore10 = estimateQuickDealScore10(item);
+    const quickScore10 = offerScore10(item);
 
     // Check verified multi-week history using ONS anti-outlier fence + strict product similarity
     const rawHistory = historyByKey.get(item.normalizedKey) ?? [];

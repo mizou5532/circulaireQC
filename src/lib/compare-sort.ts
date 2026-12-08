@@ -1,4 +1,5 @@
-import { estimateQuickDealScore10, formatCAD } from "./pricing";
+import { formatCAD } from "./pricing";
+import { offerScore10, type ScorableOffer } from "./offer-score";
 import type { FlyerItem, NormalizedUnitInfo } from "./types";
 
 /**
@@ -98,7 +99,7 @@ export function hasMixedPricingBases(items: Array<Pick<FlyerItem, "price" | "uni
   return false;
 }
 
-type SortableItem = Parameters<typeof estimateQuickDealScore10>[0] &
+type SortableItem = ScorableOffer &
   Pick<FlyerItem, "id" | "price" | "unitInfo" | "discountPercent">;
 
 function nullsLast(a: number | null, b: number | null): number {
@@ -113,7 +114,7 @@ export function sortCompareItems<T extends SortableItem>(items: T[], sortBy: Com
   const scoreOf = (it: T) => {
     let s = scoreCache.get(it);
     if (s === undefined) {
-      s = it.price === null ? 0 : estimateQuickDealScore10(it);
+      s = it.price === null ? 0 : offerScore10(it);
       scoreCache.set(it, s);
     }
     return s;

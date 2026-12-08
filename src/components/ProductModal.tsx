@@ -28,7 +28,10 @@ import {
 } from "lucide-react";
 import { getClientCache, setClientCache } from "@/lib/client-cache";
 import { formatInstantRebateLabel } from "@/lib/offer-pricing";
-import { detectFlyerTraps, estimateQuickDealScore10, formatCAD } from "@/lib/pricing";
+import { detectFlyerTraps, formatCAD } from "@/lib/pricing";
+import { analyticsCacheKey, analyticsRequestParams } from "@/lib/analytics-request";
+import { DEAL_TIER_VERDICT, dealTierFromScore10 } from "@/lib/deal-score";
+import { formatScore10, offerScore10 } from "@/lib/offer-score";
 import {
   getAisleEmoji,
   getFoodEmoji,
@@ -166,7 +169,7 @@ export function ProductModal({
   );
   const [showWatchForm, setShowWatchForm] = useState(false);
 
-  const requestKey = item ? `analytics:v3:${item.id}:${postalCode}:${range}` : "";
+  const requestKey = item ? analyticsCacheKey(item.id, postalCode, range) : "";
   const detailKey = item ? `item_detail:v3:${item.id}:${postalCode}` : "";
 
   // Read synchronously from memory cache (0 ms switching between time ranges!)
@@ -205,25 +208,14 @@ export function ProductModal({
     if (getClientCache<ProductAnalyticsResponse>(requestKey)) return;
     let cancelled = false;
 
-    const params = new URLSearchParams({
-      name: item.name,
-      merchant: item.merchant,
-      postalCode,
-      range,
-    });
-    if (item.id && item.id > 0) params.set("itemId", String(item.id));
-    if (item.brand) params.set("brand", item.brand);
-    if (item.price !== null) params.set("price", String(item.price));
-    if (item.originalPrice !== null) params.set("originalPrice", String(item.originalPrice));
-    if (item.description) params.set("description", item.description);
-    if (item.postPriceText) params.set("postPriceText", item.postPriceText);
-    if (item.saleStory) params.set("saleStory", item.saleStory);
-    if (item.isRebateOnly) params.set("isRebateOnly", "1");
+    // Même demande et même clé de cache que l'inspecteur et les favoris (audit déc. 2026, §6.1).
+    const params = analyticsRequestParams(item, postalCode, range);
 
     fetch(`/api/analytics?${params.toString()}`)
-      .then((r) => r.json())
-      .then((data: ProductAnalyticsResponse) => {
-        if (!cancelled) {
+      // Une réponse d'erreur n'est plus mise en cache comme si c'étaient des statistiques.
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: ProductAnalyticsResponse | null) => {
+        if (!cancelled && data) {
           setClientCache(requestKey, data);
           setLastShownAnalytics(data);
           setAnalyticsCacheTick((t) => t + 1);
@@ -231,7 +223,7 @@ export function ProductModal({
           // Silently prefetch the other 3 time ranges into memory cache for 0 ms switching
           const otherRanges = RANGES.map((r) => r.key).filter((k) => k !== range);
           for (const rk of otherRanges) {
-            const otherKey = `analytics:v3:${item.id}:${postalCode}:${rk}`;
+            const otherKey = analyticsCacheKey(item.id, postalCode, rk);
             if (getClientCache<ProductAnalyticsResponse>(otherKey)) continue;
             const p2 = new URLSearchParams(params);
             p2.set("range", rk);
@@ -399,6 +391,11 @@ export function ProductModal({
 
   if (!item) return null;
 
+  // Audit déc. 2026 (§6.1) : UNE note par offre, celle de sa carte. La fiche l'affiche telle quelle.
+  const score10 = offerScore10(item);
+  const scoreTier = dealTierFromScore10(score10);
+  const verdictLabel = DEAL_TIER_VERDICT[scoreTier];
+
   const isRebateOnly = Boolean(item.isRebateOnly || analytics?.isRebateOnly);
   const added = isInList(item.id);
   const watched = isWatched(item.name);
@@ -477,12 +474,13 @@ export function ProductModal({
       ? analytics.storeStats.regularPrice
       : effectiveRegularPrice;
 
+  // Audit déc. 2026 (§6.1) : la note, le verdict et la couleur viennent du même chiffre que la carte.
   const verdictStyle =
-    analytics?.dealScore && analytics.dealScore >= 82
+    scoreTier === "exceptional"
       ? "bg-[#E6F2EE] text-[#114B3C] border-[#B6DDD0]"
-      : analytics?.dealScore && analytics.dealScore >= 65
+      : scoreTier === "very_good"
         ? "bg-[#EFF7E8] text-[#2F6A1E] border-[#C9E2B6]"
-        : analytics?.dealScore && analytics.dealScore < 45
+        : scoreTier === "weak"
           ? "bg-[#FCECE7] text-[#B83B19] border-[#F2C3B5]"
           : "bg-[#FDF4E3] text-[#8F5D0B] border-[#ECD5A6]";
 
@@ -1484,7 +1482,7 @@ export function ProductModal({
                     >
                       <div className="flex h-16 w-20 shrink-0 flex-col items-center justify-center rounded-2xl bg-white/90 shadow-xs font-mono">
                         <span className="text-2xl font-extrabold leading-none tabular-nums">
-                          {analytics.dealScore10.toFixed(1).replace(".", ",")}
+                          {formatScore10(score10)}
                         </span>
                         <span className="text-[10px] font-sans font-bold opacity-70 mt-0.5">
                           sur 10
@@ -1494,7 +1492,7 @@ export function ProductModal({
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="font-extrabold text-base flex items-center gap-1.5">
                             <Award className="h-4 w-4" />
-                            {analytics.verdict}
+                            {verdictLabel}
                           </span>
                           {analytics.percentVsRegular !== null && analytics.percentVsRegular < 0 && (
                             <span className="rounded-full bg-white/80 px-2.5 py-0.5 text-xs font-extrabold">
@@ -1583,7 +1581,7 @@ export function ProductModal({
                         className={`md:col-span-6 rounded-xl border p-3.5 flex items-center gap-3.5 ${verdictStyle}`}
                       >
                         <div className="flex h-12 w-12 shrink-0 flex-col items-center justify-center rounded-xl bg-white/85 font-mono font-extrabold text-lg tabular-nums">
-                          {analytics.dealScore10.toFixed(1).replace(".", ",")}
+                          {formatScore10(score10)}
                           <span className="text-[9px] font-sans font-semibold uppercase tracking-wide opacity-70">
                             /10
                           </span>
@@ -1591,22 +1589,11 @@ export function ProductModal({
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5 font-extrabold text-sm">
                             <Award className="h-4 w-4 shrink-0" />
-                            {analytics.verdict}
+                            {verdictLabel}
                           </div>
                           <p className="text-xs mt-0.5 leading-relaxed opacity-90">
                             {analytics.verdictSummary}
                           </p>
-                          {/* V3.6.1 (retest 6) : lien explicite entre la note de la grille et celle de la fiche */}
-                          {typeof analytics.baseScore10 === "number" &&
-                            Math.abs(analytics.baseScore10 - analytics.dealScore10) >= 0.3 && (
-                              <p className="text-[11px] mt-1 font-semibold opacity-90">
-                                Note du circulaire : {analytics.baseScore10.toFixed(1).replace(".", ",")}/10 →{" "}
-                                {analytics.dealScore10.toFixed(1).replace(".", ",")}/10 ici,{" "}
-                                {analytics.dealScore10 < analytics.baseScore10
-                                  ? "car un format équivalent est moins cher ailleurs cette semaine."
-                                  : "car le prix est sous le régulier, la médiane ou le repère Statistique Canada."}
-                              </p>
-                            )}
                         </div>
                       </div>
 
@@ -1665,7 +1652,7 @@ export function ProductModal({
                           {formatCAD(activeMinPrice)}{priceUnitSuffix}
                         </div>
                         <div className="text-[10px] text-[#535C57]">
-                          Note {analytics.dealScore10.toFixed(1).replace(".", ",")}/10
+                          Note {formatScore10(score10)}/10
                         </div>
                       </div>
                       <div className="rounded-xl bg-[#FAF8F4] border border-[#E5DFD3] p-3">
@@ -1882,9 +1869,8 @@ export function ProductModal({
           {(() => {
             const advice = getStorageAdvice(item.name, item.aisle);
             if (!advice) return null;
-            const effectiveScore =
-              analytics?.dealScore ?? Math.round(estimateQuickDealScore10(item) * 10);
-            const isGreatStockUp = effectiveScore >= 75 && (advice.freezable || Boolean(advice.pantryMonths));
+            // Même note que la carte (audit déc. 2026, §6.1) ; seuil inchangé : 7,5/10.
+            const isGreatStockUp = score10 >= 7.5 && (advice.freezable || Boolean(advice.pantryMonths));
             return (
               <div
                 className={`qc-card p-4 sm:p-5 space-y-3 ${

@@ -19,7 +19,8 @@ import {
   ZoomOut,
 } from "lucide-react";
 import { getClientCache, setClientCache } from "@/lib/client-cache";
-import { estimateQuickDealScore10, formatCAD } from "@/lib/pricing";
+import { formatCAD } from "@/lib/pricing";
+import { offerScore10 } from "@/lib/offer-score";
 import { getBannerTheme, getFoodEmoji } from "@/lib/search-taxonomy";
 import type { FavoriteMerchant, FlyerDetailResponse, FlyerItem, FlyerSummary } from "@/lib/types";
 import {
@@ -170,7 +171,7 @@ function SplitFlyerPane({
     const map = new Map<number, number>();
     if (!detail) return map;
     for (const it of detail.items) {
-      map.set(it.id, estimateQuickDealScore10(it));
+      map.set(it.id, offerScore10(it));
     }
     return map;
   }, [detail]);

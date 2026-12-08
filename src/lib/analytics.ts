@@ -1,10 +1,10 @@
 import { getRealSnapshotsForKeyStore, recordPriceSnapshotsStore } from "./storage";
 import { enrichFlyerItemsWithDetails, fetchItemDetail, searchFlyerItems } from "./flipp";
-import { computeUnifiedDealScore } from "./deal-score";
+import { DEAL_TIER_VERDICT, dealTierFromScore10 } from "./deal-score";
+import { offerScore10 } from "./offer-score";
 import {
   classifyAisle,
   detectShrinkflation,
-  estimateQuickDealScore10,
   formatCAD,
   formatPackSizeLabel,
   inferStandardQuebecUnitInfo,
@@ -149,6 +149,78 @@ function getComparableUnitValue(unitInfo: ComparableOffer["unitInfo"]): number |
   return null;
 }
 
+/**
+ * Audit déc. 2026 (§6.1) : la note, le verdict et le résumé de la fiche. La note est CELLE DE LA CARTE
+ * (`score10` envoyé par l'écran, sinon calculée avec la même fonction) : la comparaison avec les autres
+ * magasins ne la change jamais. Une offre moins chère ailleurs est dite en mots dans le résumé.
+ */
+export function resolveOfferVerdict(params: {
+  score10: number | null | undefined;
+  computeScore10: () => number;
+  isRebateOnly: boolean;
+  price: number | null;
+  regularPrice: number | null;
+  percentVsRegular: number | null;
+  statcanLatestPrice: number | null;
+  cheapestComparable: Pick<
+    ComparableOffer,
+    "merchant" | "price" | "priceDisplay" | "savingsVsCurrent" | "unitInfo"
+  > | null;
+  hasAnyFormatDiff: boolean;
+  unitBadge: string | null;
+}): { dealScore10: number; verdict: DealVerdict; verdictSummary: string } {
+  if (params.isRebateOnly || params.price === null) {
+    return {
+      dealScore10: 5.0,
+      verdict: "Prix courant en spécial",
+      verdictSummary:
+        "Rabais instantané par paquet à la caisse : le prix final dépend du poids de l'emballage en magasin. Compare les prix au /lb et au /100g ci-dessous.",
+    };
+  }
+  const price = params.price;
+  const dealScore10 =
+    typeof params.score10 === "number" && Number.isFinite(params.score10)
+      ? Math.round(params.score10 * 10) / 10
+      : params.computeScore10();
+  const tier = dealTierFromScore10(dealScore10);
+  const verdict = DEAL_TIER_VERDICT[tier];
+  const { regularPrice, percentVsRegular, statcanLatestPrice } = params;
+  const cheaper = params.cheapestComparable;
+
+  let verdictSummary = "Offre dans la norme des circulaires actuels au Québec.";
+  if (cheaper) {
+    const bestUnit = cheaper.unitInfo?.displayBadge;
+    if (params.hasAnyFormatDiff && bestUnit && params.unitBadge) {
+      verdictSummary = `Meilleur prix au format ailleurs cette semaine : ${cheaper.priceDisplay} (${bestUnit}) chez ${cheaper.merchant} contre ${params.unitBadge} ici.`;
+    } else {
+      verdictSummary = `${formatCAD(cheaper.savingsVsCurrent)} moins cher chez ${cheaper.merchant} (${formatCAD(
+        cheaper.price
+      )}) — idéal pour un Imbattable !`;
+    }
+  } else if (tier === "exceptional") {
+    verdictSummary =
+      percentVsRegular !== null && percentVsRegular <= -25
+        ? `${Math.abs(percentVsRegular)} % sous le prix régulier (${formatCAD(
+            regularPrice
+          )}) et meilleur prix observé cette semaine au Québec.`
+        : statcanLatestPrice && price < statcanLatestPrice * 0.85
+          ? `${Math.round(((statcanLatestPrice - price) / statcanLatestPrice) * 100)} % sous la moyenne québécoise Statistique Canada (${formatCAD(
+              statcanLatestPrice
+            )}).`
+          : "Meilleur prix observé parmi les bannières québécoises suivies.";
+  } else if (tier === "very_good") {
+    verdictSummary =
+      percentVsRegular !== null && percentVsRegular < 0
+        ? `${Math.abs(percentVsRegular)} % sous le prix régulier (${formatCAD(
+            regularPrice
+          )}). Bonne promotion hebdomadaire.`
+        : "Tarif compétitif comparé aux autres épiceries québécoises cette semaine.";
+  } else if (tier === "weak") {
+    verdictSummary = "Rabais modeste : surveille le prix cible ou compare les formats au 100 g.";
+  }
+  return { dealScore10, verdict, verdictSummary };
+}
+
 export async function buildProductAnalytics(params: {
   itemId?: number | null;
   name: string;
@@ -162,6 +234,8 @@ export async function buildProductAnalytics(params: {
   isRebateOnly?: boolean;
   postalCode: string;
   range: TimeRangeKey;
+  /** Audit déc. 2026 (§6.1) : la note /10 que la carte affiche ; la fiche reprend ce chiffre tel quel. */
+  score10?: number | null;
 }): Promise<ProductAnalyticsResponse> {
   const {
     itemId,
@@ -400,6 +474,8 @@ export async function buildProductAnalytics(params: {
         storeUrl: offerLink?.url ?? null,
         dietaryTags: m.dietaryTags,
         loyaltyInfo: m.loyaltyInfo,
+        // §6.1 : la note de cette offre telle que sa propre carte l'affiche.
+        score10: offerScore10(m),
         _sim: match.score,
       });
     }
@@ -672,12 +748,9 @@ export async function buildProductAnalytics(params: {
       ? Math.round(((price - regularPrice) / regularPrice) * 100)
       : null;
 
-  // 8. Grounded Glouton-inspired Deal Score (unit-aware when formats differ; guarded against rebate-only)
-  let dealScore = 50;
-  let baseScore10: number | null = null;
-  let verdict: DealVerdict = "Prix courant en spécial";
-  let verdictSummary = "Offre dans la norme des circulaires actuels au Québec.";
-
+  // 8. Note d'aubaine — audit déc. 2026 (§6.1) : UNE seule note par offre, celle de la carte.
+  // Le client envoie la note qu'il affiche (`score10`) ; sinon on la calcule avec la même fonction.
+  // La comparaison avec les autres magasins ne change plus la note : elle est dite en mots.
   // Find best truly comparable alternative (by $/100g or $/100ml when formats differ!)
   const hasAnyFormatDiff = comparables.some((c) => c.formatDiffers);
   const targetUnitVal = getComparableUnitValue(computedUnitInfo);
@@ -706,98 +779,36 @@ export async function buildProductAnalytics(params: {
     return sameFormatCheaper[0] ?? null;
   })();
 
-  if (isRebateOnly || price === null) {
-    dealScore = 50;
-    verdict = "Prix courant en spécial";
-    verdictSummary =
-      "Rabais instantané par paquet à la caisse : le prix final dépend du poids de l'emballage en magasin. Compare les prix au /lb et au /100g ci-dessous.";
-  } else {
-    // V3.5 (P0-6) : note unifiée — part de la note /10 de la grille, bonifiée par prix régulier /
-    // médiane / StatCan, puis pénalité PROPORTIONNELLE à l'écart réel avec le concurrent le moins cher.
-    const quickScore10 = estimateQuickDealScore10({
-      name,
-      price,
-      originalPrice: regularPrice ?? null,
-      discountPercent:
-        regularPrice && regularPrice > price ? Math.round(((regularPrice - price) / regularPrice) * 100) : null,
-      unitInfo: computedUnitInfo,
-      description: effectiveDescription,
-      saleStory: effectiveSaleStory,
-      postPriceText: postPriceText ?? null,
-      loyaltyInfo: null,
-      shrinkflation: null,
-      aisle: classifyAisle(name, effectiveDescription),
-    });
+  const { dealScore10, verdict, verdictSummary } = resolveOfferVerdict({
+    score10: params.score10,
+    computeScore10: () =>
+      offerScore10({
+        name,
+        price: price ?? 0,
+        originalPrice: regularPrice ?? null,
+        discountPercent:
+          price !== null && regularPrice && regularPrice > price
+            ? Math.round(((regularPrice - price) / regularPrice) * 100)
+            : null,
+        unitInfo: computedUnitInfo,
+        description: effectiveDescription,
+        saleStory: effectiveSaleStory,
+        postPriceText: postPriceText ?? null,
+        loyaltyInfo: null,
+        shrinkflation: null,
+        aisle: classifyAisle(name, effectiveDescription),
+      }),
+    isRebateOnly,
+    price,
+    regularPrice: regularPrice ?? null,
+    percentVsRegular,
+    statcanLatestPrice: statcanBenchmark?.latestPrice ?? null,
+    cheapestComparable,
+    hasAnyFormatDiff,
+    unitBadge: computedUnitInfo?.displayBadge ?? null,
+  });
 
-    baseScore10 = Math.round(quickScore10 * 10) / 10;
-    let overpayPct: number | null = null;
-    if (cheapestComparable) {
-      if (hasAnyFormatDiff && targetUnitVal !== null) {
-        const bestUnitVal = getComparableUnitValue(cheapestComparable.unitInfo);
-        if (bestUnitVal !== null && bestUnitVal > 0) {
-          overpayPct = ((targetUnitVal - bestUnitVal) / bestUnitVal) * 100;
-        }
-      } else if (cheapestComparable.price !== null) {
-        overpayPct = ((price - cheapestComparable.price) / Math.max(0.5, cheapestComparable.price)) * 100;
-      }
-    }
-
-    const percentVsStatCan =
-      statcanBenchmark?.latestPrice && statcanBenchmark.latestPrice > 0
-        ? Math.round(((price - statcanBenchmark.latestPrice) / statcanBenchmark.latestPrice) * 100)
-        : null;
-    const distinctBanners = new Set(comparables.map((c) => merchantCanonicalKey(c.merchant))).size;
-    const unified = computeUnifiedDealScore({
-      quickScore10,
-      percentVsRegular,
-      percentVsMedian,
-      percentVsStatCan,
-      overpayPct,
-      distinctBanners,
-    });
-    dealScore = unified.dealScore;
-
-    if (cheapestComparable) {
-      verdict = unified.tier === "very_good" || unified.tier === "exceptional" ? "Très bon prix" : unified.tier === "regular" ? "Prix courant en spécial" : "Peu avantageux";
-      const bestUnit = cheapestComparable.unitInfo?.displayBadge;
-      if (hasAnyFormatDiff && bestUnit && computedUnitInfo?.displayBadge) {
-        verdictSummary = `Meilleur prix au format ailleurs cette semaine : ${cheapestComparable.priceDisplay} (${bestUnit}) chez ${cheapestComparable.merchant} contre ${computedUnitInfo.displayBadge} ici.`;
-      } else {
-        verdictSummary = `${formatCAD(
-          cheapestComparable.savingsVsCurrent
-        )} moins cher chez ${cheapestComparable.merchant} (${formatCAD(
-          cheapestComparable.price
-        )}) — idéal pour un Imbattable !`;
-      }
-    } else if (unified.tier === "exceptional") {
-      verdict = "Aubaine exceptionnelle";
-      verdictSummary =
-        percentVsRegular !== null && percentVsRegular <= -25
-          ? `${Math.abs(percentVsRegular)} % sous le prix régulier (${formatCAD(
-              regularPrice
-            )}) et meilleur prix observé cette semaine au Québec.`
-          : statcanBenchmark?.latestPrice && price < statcanBenchmark.latestPrice * 0.85
-            ? `${Math.round(
-                ((statcanBenchmark.latestPrice - price) / statcanBenchmark.latestPrice) * 100
-              )} % sous la moyenne québécoise Statistique Canada (${formatCAD(
-                statcanBenchmark.latestPrice
-              )}).`
-            : "Meilleur prix observé parmi les bannières québécoises suivies.";
-    } else if (unified.tier === "very_good") {
-      verdict = "Très bon prix";
-      verdictSummary =
-        percentVsRegular !== null && percentVsRegular < 0
-          ? `${Math.abs(percentVsRegular)} % sous le prix régulier (${formatCAD(
-              regularPrice
-            )}). Bonne promotion hebdomadaire.`
-          : "Tarif compétitif comparé aux autres épiceries québécoises cette semaine.";
-    } else if (unified.tier === "weak") {
-      verdict = "Peu avantageux";
-      verdictSummary = "Rabais modeste : surveille le prix cible ou compare les formats au 100 g.";
-    }
-  }
-
-  const dealScore10 = Math.round((dealScore / 10) * 10) / 10;
+  const dealScore = Math.round(dealScore10 * 10);
   const shrinkflation = detectShrinkflation(
     `${name} ${effectiveDescription ?? ""}`,
     computedUnitInfo
@@ -815,7 +826,6 @@ export async function buildProductAnalytics(params: {
     unitInfo: computedUnitInfo,
     dealScore,
     dealScore10,
-    baseScore10,
     verdict,
     verdictSummary,
     percentVsMedian,

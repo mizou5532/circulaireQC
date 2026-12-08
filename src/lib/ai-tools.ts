@@ -12,10 +12,10 @@ import {
 import {
   classifyAisle,
   containsPorkOrAlcohol,
-  estimateQuickDealScore10,
   formatCAD,
   normalizeSearchText,
 } from "./pricing";
+import { offerScore10 } from "./offer-score";
 import { buildWeeklyPromosReport } from "./promos-engine";
 import { getMonthlyQcHighlights, getProductSeasonality } from "./seasonality-qc";
 import { resolveHighResBannerLogo } from "./search-taxonomy";
@@ -289,7 +289,7 @@ function summarizeFlyerItem(it: FlyerItem) {
     per100g: it.unitInfo?.per100g ?? null,
     perLb: it.unitInfo?.perLb ?? null,
     per100ml: it.unitInfo?.per100ml ?? null,
-    dealScore10: estimateQuickDealScore10(it),
+    dealScore10: offerScore10(it),
     dietaryTags: it.dietaryTags ?? [],
     saleStory: it.saleStory,
     loyaltyInfo: it.loyaltyInfo ?? null,
@@ -1229,7 +1229,7 @@ export async function executeAiTool(
           );
         }
         if (minScore10 !== null) {
-          items = items.filter((it) => estimateQuickDealScore10(it) >= minScore10);
+          items = items.filter((it) => offerScore10(it) >= minScore10);
         }
 
         return {
@@ -1295,7 +1295,7 @@ export async function executeAiTool(
             return ua - ub;
           }
           if (sortBy === "score") {
-            return estimateQuickDealScore10(b) - estimateQuickDealScore10(a);
+            return offerScore10(b) - offerScore10(a);
           }
           if (a.isRebateOnly && !b.isRebateOnly) return 1;
           if (!a.isRebateOnly && b.isRebateOnly) return -1;

@@ -1147,6 +1147,10 @@ export function detectShrinkflation(
  * Evaluates verified discount %, Quebec grocery staple price benchmarks (chicken, butter,
  * cheddar, eggs, strawberries, ground beef, salmon, coffee, pasta, toilet paper, etc.),
  * loyalty points net boost, and shrinkflation penalty.
+ *
+ * Audit déc. 2026 (§6.1) : la note ne dépend que de l'offre elle-même (prix, rabais réel, prix
+ * unitaire, conditions). Pour l'afficher, passer par `offerScore10` (offer-score.ts) : une seule
+ * note par offre, la même sur la carte, la fiche, l'inspecteur, les Aubaines et le Comparer.
  */
 export function estimateQuickDealScore10(
   item: Pick<
@@ -1162,7 +1166,7 @@ export function estimateQuickDealScore10(
     | "loyaltyInfo"
     | "shrinkflation"
     | "aisle"
-  > & { isRebateOnly?: boolean; pageNumber?: number | null }
+  > & { isRebateOnly?: boolean }
 ): number {
   const price = item.price;
   if (item.isRebateOnly || price === null || !Number.isFinite(price) || price <= 0) {
@@ -1511,15 +1515,9 @@ export function estimateQuickDealScore10(
     score = Math.max(score, stapleFloor);
   }
 
-  // Page 1 Front-Cover recognition: retailers put their flagship weekly loss leaders on Page 1!
-  if (
-    item.pageNumber === 1 &&
-    item.aisle !== "Pharmacie & maison" &&
-    item.aisle !== "Autres" &&
-    price <= 18.99
-  ) {
-    score = Math.max(score + 0.35, 7.9);
-  }
+  // Audit déc. 2026 (§6.1) : plus de note plancher de 7,9 pour la page 1. La place dans le circulaire
+  // n'est pas un prix, et le Comparer ne la connaît pas : la même offre y avait une autre note.
+  // La page 1 reste un signal à part dans les Aubaines (« ⭐ Vedette Page 1 », voir promos-engine).
 
   // 3. Loyalty reward boost
   if (item.loyaltyInfo && item.loyaltyInfo.dollarValue >= 1) {

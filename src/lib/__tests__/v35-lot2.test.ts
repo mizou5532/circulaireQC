@@ -1,6 +1,8 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { computeUnifiedDealScore } from "../deal-score";
+import { resolveOfferVerdict } from "../analytics";
+import { DEAL_TIER_VERDICT, dealTierFromScore10 } from "../deal-score";
+import { offerScore10 } from "../offer-score";
 import {
   describePlannerUnit,
   filterPlannerOffers,
@@ -140,52 +142,45 @@ describe("V3.5 Lot 2 — [P0-5] Planificateur fiable", () => {
   });
 });
 
-describe("V3.5 Lot 2 — [P0-6] Note unifiée fiche ↔ grille", () => {
-  it("Beurre Lactantia 4,97\u00A0$ avec IGA à 4,77\u00A0$ → « Très bon prix » ~8,4 (jamais 39/100)", () => {
-    const quick = estimateQuickDealScore10(item({ name: "Beurre Lactantia 454 g", price: 4.97 }));
+// Audit déc. 2026 (§6.1) : ces tests imposaient une 2e note dans la fiche (bonus et pénalités selon les
+// autres magasins). Le rapport exige UNE seule note, la même partout : ils sont remplacés par la nouvelle
+// règle (voir aussi audit-2026-12-note.test.ts et DECISIONS.md).
+describe("V3.5 Lot 2 — [P0-6] Note fiche = note grille (une seule note, audit déc. 2026)", () => {
+  it("Beurre Lactantia 4,97\u00A0$ : note élevée en grille, et la fiche reprend ce chiffre (jamais 39/100)", () => {
+    const beurre = item({ name: "Beurre Lactantia 454 g", price: 4.97 });
+    const quick = offerScore10(beurre);
     assert.ok(quick >= 8.5, `note grille attendue élevée, reçue ${quick}`);
-    const r = computeUnifiedDealScore({
-      quickScore10: quick,
-      percentVsRegular: null,
-      percentVsMedian: 0,
-      overpayPct: ((4.97 - 4.77) / 4.77) * 100,
-      distinctBanners: 5,
-    });
-    assert.equal(r.tier, "very_good");
-    assert.ok(r.dealScore >= 78 && r.dealScore <= 84, `score ${r.dealScore}`);
+    assert.equal(quick, estimateQuickDealScore10(beurre));
+    assert.equal(DEAL_TIER_VERDICT[dealTierFromScore10(quick)], "Aubaine exceptionnelle");
   });
 
-  it("meilleur prix multi-bannières reste ≥ note de la grille", () => {
-    const r = computeUnifiedDealScore({
-      quickScore10: 9.2,
+  it("une offre moins chère ailleurs ne retire rien à la note : l'écart est dit en mots", () => {
+    const r = resolveOfferVerdict({
+      score10: 8.7,
+      computeScore10: () => 0,
+      isRebateOnly: false,
+      price: 4.97,
+      regularPrice: null,
       percentVsRegular: null,
-      percentVsMedian: -4,
-      overpayPct: null,
-      distinctBanners: 5,
+      statcanLatestPrice: null,
+      cheapestComparable: {
+        merchant: "IGA",
+        price: 4.77,
+        priceDisplay: "4,77\u00A0$",
+        savingsVsCurrent: 0.2,
+        unitInfo: null,
+      },
+      hasAnyFormatDiff: false,
+      unitBadge: null,
     });
-    assert.ok(r.dealScore >= 92);
-    assert.equal(r.tier, "exceptional");
+    assert.equal(r.dealScore10, 8.7);
+    assert.match(r.verdictSummary, /moins cher chez IGA/);
   });
 
-  it("gros surcoût (+50 %) → peu avantageux", () => {
-    const r = computeUnifiedDealScore({
-      quickScore10: 5.4,
-      percentVsRegular: null,
-      percentVsMedian: 20,
-      overpayPct: 52,
-      distinctBanners: 4,
-    });
-    assert.equal(r.tier, "weak");
-  });
-
-  it("rabais sur prix régulier bonifie une note grille moyenne", () => {
-    const r = computeUnifiedDealScore({
-      quickScore10: 5.4,
-      percentVsRegular: -30,
-      percentVsMedian: null,
-      overpayPct: null,
-      distinctBanners: 1,
-    });
-    assert.ok(r.dealScore >= 80);
+  it("le verdict suit le palier de la note de la grille", () => {
+    assert.equal(DEAL_TIER_VERDICT[dealTierFromScore10(9.2)], "Aubaine exceptionnelle");
+    assert.equal(DEAL_TIER_VERDICT[dealTierFromScore10(7.4)], "Très bon prix");
+    assert.equal(DEAL_TIER_VERDICT[dealTierFromScore10(5.4)], "Prix courant en spécial");
+    assert.equal(DEAL_TIER_VERDICT[dealTierFromScore10(4.5)], "Peu avantageux");
   });
 });
