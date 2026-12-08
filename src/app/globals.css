@@ -568,6 +568,10 @@ body {
   --tw-gradient-via: var(--bg-card);
   --tw-gradient-to: var(--bg-subtle);
 }
+/* Audit déc. 2026 (§9.4) : ligne d'article à l'offre expirée dans Ma liste (fond rosé clair). */
+:root[data-color-mode="dark"] .bg-\[\#FFF8F6\]:not(.qc-keep-light):not(.qc-keep-light *) {
+  background-color: color-mix(in srgb, var(--bg-card) 88%, #ef4444);
+}
 /* Encadrés d'avis ambre (« Formats mélangés » du Comparer, avis du Planificateur) : restaient crème en sombre. */
 :root[data-color-mode="dark"] .bg-\[\#FBF5E6\]:not(.qc-keep-light):not(.qc-keep-light *) {
   background-color: var(--accent-amber-soft);

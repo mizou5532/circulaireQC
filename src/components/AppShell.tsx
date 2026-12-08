@@ -74,6 +74,7 @@ import { isPriceMatchEligible, isUnpricedItem } from "@/lib/item-actions";
 import { merchantCanonicalKey } from "@/lib/product-matcher";
 import { BudgetView } from "./BudgetView";
 import { CompareView } from "./CompareView";
+import { resolveOfferTiming } from "@/lib/offer-timing";
 import { FavoritesView } from "./FavoritesView";
 import { FlyerGrid } from "./FlyerGrid";
 import { FlyerViewer, type FlyerFocusRequest } from "./FlyerViewer";
@@ -1239,6 +1240,21 @@ export function AppShell() {
 
   const handleAddToList = useCallback(
     (item: FlyerItem, rawOptions?: { isPriceMatch?: boolean }) => {
+      // Audit déc. 2026 (§9.4) : une offre expirée ne s'ajoute qu'après une confirmation claire ;
+      // elle reste hors du total et des économies de la liste.
+      const expiry = resolveOfferTiming({
+        validFrom: item.validFrom,
+        validTo: item.validTo,
+        saleStory: item.saleStory,
+        description: item.description,
+        name: item.name,
+      });
+      if (expiry.isExpired && typeof window !== "undefined") {
+        const ok = window.confirm(
+          `Cette offre de ${item.merchant} est expirée — ${expiry.detailLabel}.\n\nL'ajouter quand même comme rappel ? Son prix ne comptera pas dans le total ni dans les économies.`
+        );
+        if (!ok) return;
+      }
       // V3.5 (P1-10) : jamais d'Imbattable sans prix fixe ni chez le magasin Imbattable lui-même
       const unpriced = isUnpricedItem(item);
       const options = {

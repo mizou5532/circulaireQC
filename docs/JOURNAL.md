@@ -61,3 +61,8 @@ Une entrée : `## AAAA-MM-JJ HH:MM — titre`, puis 2 à 5 lignes.
 - Cause : l'état démarrait toujours à ON.
 - Correctif : nouveau `compare-prefs.ts` (lecture / écriture sur l'appareil), `CompareView.tsx`.
 - Preuves : 3 tests nouveaux ; Chromium : OFF (22 offres) → rechargement → toujours OFF (22 offres) → ON → rechargement → ON (12 offres, -10) ; lint 0/0, types OK, 496/496 tests.
+
+## 2026-12-08 01:09 — Audit §9.4 : offres expirées dans la liste
+- Cause : l'ajout ne vérifiait pas la date de fin ; `computeListMetrics` additionnait tout.
+- Correctif : `shopping-helpers.ts` (`isExpiredListItem`, `expiredCount`, expirés exclus des totaux), `AppShell.tsx` (confirmation), `ShoppingListView.tsx` (sous-totaux, note rouge, « Hors total », optimiseur, « 1 preuve » au singulier), `ai-tools.ts` (`confirmExpired`), `globals.css` (ligne expirée lisible en sombre).
+- Preuves : 4 tests nouveaux ; Chromium 1280 clair et 375 sombre : refus → rien ajouté ; accord → ajouté ; total 4,44 $ (beurre seul), piles Duracell 21,59 $ « Hors total », note « 1 article … pas compté » ; lint 0, types OK, 500/500.

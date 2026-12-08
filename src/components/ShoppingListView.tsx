@@ -36,6 +36,7 @@ import { getAisleEmoji } from "@/lib/search-taxonomy";
 import {
   AISLE_ROUTE_PRESETS,
   computeItemNetPricing,
+  isExpiredListItem,
   computeListMetrics,
   moveAisleInOrder,
   normalizeAisleOrder,
@@ -207,6 +208,8 @@ export function ShoppingListView({
     const byStore = new Map<string, { count: number; subtotal: number }>();
 
     for (const it of items) {
+      // Audit déc. 2026 (§9.4) : un article expiré ne compte dans aucun sous-total.
+      if (isExpiredListItem(it)) continue;
       const p = computeItemNetPricing(it);
       const key = it.isPriceMatch ? `${priceMatchStore} (Imbattable)` : it.merchant;
       const curr = byStore.get(key) ?? { count: 0, subtotal: 0 };
@@ -217,7 +220,10 @@ export function ShoppingListView({
       .map(([store, info]) => ({ store, ...info }))
       .sort((a, b) => b.count - a.count);
 
-    const distinctOriginalStores = new Set(items.map((i) => i.merchant)).size;
+    // §9.4 : l'optimiseur ignore aussi les articles expirés (ils ne seront pas achetés à ce prix).
+    const distinctOriginalStores = new Set(
+      items.filter((i) => !isExpiredListItem(i)).map((i) => i.merchant)
+    ).size;
 
     return {
       ...metrics,
@@ -684,6 +690,13 @@ export function ShoppingListView({
                 )}
               </div>
             </div>
+            {stats.expiredCount > 0 && (
+              <p className="text-[11px] font-semibold text-[#B83B19]">
+                ⛔ {stats.expiredCount} article{stats.expiredCount > 1 ? "s" : ""} à l&apos;offre expirée{" "}
+                {stats.expiredCount > 1 ? "ne sont" : "n'est"} pas compté{stats.expiredCount > 1 ? "s" : ""} dans le total
+                ni dans les économies.
+              </p>
+            )}
           </div>
         )}
 
@@ -893,7 +906,10 @@ export function ShoppingListView({
             faire {stats.distinctOriginalStores} arrêts, tu peux faire un seul arrêt chez{" "}
             <strong>{priceMatchStore}</strong> et présenter tes{" "}
             <strong>
-              {stats.priceMatchCount || stats.distinctOriginalStores - 1} preuves Imbattable
+              {(() => {
+                const n = stats.priceMatchCount || stats.distinctOriginalStores - 1;
+                return `${n} ${n > 1 ? "preuves" : "preuve"} Imbattable`;
+              })()}
             </strong>{" "}
             en plein écran directement à la caisse !
           </p>
@@ -1209,6 +1225,9 @@ export function ShoppingListView({
                                   <span className="font-sans text-[11px] font-bold text-[#8F5D0B]">Prix à vérifier</span>
                                 )}
                               </div>
+                            )}
+                            {timing?.isExpired && (
+                              <div className="text-[10px] font-bold text-[#B83B19]">Hors total</div>
                             )}
                           </div>
                           <button

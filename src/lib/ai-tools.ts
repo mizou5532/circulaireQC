@@ -1,5 +1,6 @@
 import { matchesQueryIntent, passesFoodGuard } from "./query-relevance";
 import { filterPlannerOffers, isPlannerHalalOffer, plannerHalalScope } from "./planner-engine";
+import { resolveOfferTiming } from "./offer-timing";
 import { buildProductAnalytics } from "./analytics";
 import { normalizeAppearance, type UserAppearanceSettings } from "./appearance";
 import { lookupBarcodeAndPromos } from "./barcode-service";
@@ -699,6 +700,11 @@ export const AI_TOOLS: readonly AiToolDefinition[] = [
         },
         flyerId: { type: "number", description: "Optionnel : ID du circulaire si ajout d'un article exact" },
         flyerItemId: { type: "number", description: "Optionnel : ID exact d'un article de circulaire" },
+        confirmExpired: {
+          type: "boolean",
+          description:
+            "À mettre à true SEULEMENT si l'utilisateur a confirmé vouloir ajouter une offre expirée (elle ne comptera pas dans le total).",
+        },
         listId: { type: "string", description: "ID de la liste cible (défaut : liste active)" },
         listName: { type: "string", description: "Nom de la liste cible (défaut : liste active)" },
         merchants: {
@@ -1891,6 +1897,14 @@ export async function executeAiTool(
           const found = detail.items.find((it) => it.id === flyerItemId);
           if (!found) {
             return { ok: false, error: `Article #${flyerItemId} introuvable dans le circulaire #${flyerId}.` };
+          }
+          // Audit déc. 2026 (§9.4) : une offre expirée exige la confirmation de l'utilisateur.
+          const expiry = resolveOfferTiming(found);
+          if (expiry.isExpired && !asBoolean(args.confirmExpired, false)) {
+            return {
+              ok: false,
+              error: `Offre expirée (${expiry.detailLabel}). Demande à l'utilisateur s'il veut l'ajouter quand même comme rappel (hors total), puis relance avec confirmExpired: true.`,
+            };
           }
           const isPM =
             explicitPM !== null

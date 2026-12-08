@@ -1,3 +1,4 @@
+import { resolveOfferTiming } from "./offer-timing";
 import type { GroceryAisle, ShoppingListItem } from "./types";
 
 export const ALL_GROCERY_AISLES: readonly GroceryAisle[] = [
@@ -155,9 +156,20 @@ export interface ShoppingListMetrics {
   unchecked: number;
   checkedCount: number;
   priceMatchCount: number;
+  /** Audit déc. 2026 (§9.4) : articles dont l'offre est expirée (exclus des totaux et des économies). */
+  expiredCount: number;
 }
 
-export function computeListMetrics(items: ShoppingListItem[]): ShoppingListMetrics {
+/** L'offre de cet article de liste est-elle expirée ? (un ajout manuel, sans dates, ne l'est jamais) */
+export function isExpiredListItem(item: ShoppingListItem, now: Date = new Date()): boolean {
+  if (!item.validTo && !item.validFrom) return false;
+  return resolveOfferTiming(
+    { validFrom: item.validFrom, validTo: item.validTo, saleStory: item.saleStory, name: item.name },
+    now
+  ).isExpired;
+}
+
+export function computeListMetrics(items: ShoppingListItem[], now: Date = new Date()): ShoppingListMetrics {
   let grossTotal = 0;
   let netTotal = 0;
   let flyerSavings = 0;
@@ -165,10 +177,17 @@ export function computeListMetrics(items: ShoppingListItem[]): ShoppingListMetri
   let unchecked = 0;
   let checkedCount = 0;
   let priceMatchCount = 0;
+  let expiredCount = 0;
 
   for (const it of items) {
     if (it.checked) checkedCount += 1;
     else unchecked += 1;
+    // Audit déc. 2026 (§9.4) : un article expiré reste dans la liste (étiqueté « ⛔ Offre expirée »)
+    // mais son prix, ses économies et son Imbattable ne comptent plus.
+    if (isExpiredListItem(it, now)) {
+      expiredCount += 1;
+      continue;
+    }
     if (it.isPriceMatch) priceMatchCount += 1;
 
     const p = computeItemNetPricing(it);
@@ -187,6 +206,7 @@ export function computeListMetrics(items: ShoppingListItem[]): ShoppingListMetri
     unchecked,
     checkedCount,
     priceMatchCount,
+    expiredCount,
   };
 }
 
