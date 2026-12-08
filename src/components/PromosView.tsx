@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useResettableState } from "@/lib/use-resettable-state";
 import {
   MapPin,
   AlertTriangle,
@@ -570,11 +571,11 @@ export function PromosView({
   onNavigateToFavorites,
 }: PromosViewProps) {
   const [aspect, setAspect] = useState<AspectTab>("surprises");
-  const [halalOnly, setHalalOnly] = useState(defaultHalal);
+  const [halalOnly, setHalalOnly] = useResettableState(defaultHalal);
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [noTrapsOnly, setNoTrapsOnly] = useState(false);
-  const [timingFilter, setTimingFilter] = useState<OfferTimingFilter>(defaultTimingFilter);
-  const [sortBy, setSortBy] = useState<DefaultPromosSortId>(defaultSort);
+  const [timingFilter, setTimingFilter] = useResettableState<OfferTimingFilter>(defaultTimingFilter);
+  const [sortBy, setSortBy] = useResettableState<DefaultPromosSortId>(defaultSort);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedBanner, setSelectedBanner] = useState<string | null>(null);
   const [showHowItWorks, setShowHowItWorks] = useState(false);

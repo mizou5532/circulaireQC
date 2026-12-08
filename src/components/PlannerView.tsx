@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useResettableState } from "@/lib/use-resettable-state";
 import {
   ArrowRight,
   Award,
@@ -85,7 +86,7 @@ export function PlannerView({
   onAddToList,
 }: PlannerViewProps) {
   const [newStaple, setNewStaple] = useState("");
-  const [newStapleHalal, setNewStapleHalal] = useState(halalPreference);
+  const [newStapleHalal, setNewStapleHalal] = useResettableState(halalPreference);
   const [plan, setPlan] = useState<PlannerResponse | null>(null);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);

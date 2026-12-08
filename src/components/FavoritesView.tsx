@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useResettableState } from "@/lib/use-resettable-state";
 import {
   ArrowRight,
   ArrowUpDown,
@@ -404,13 +405,23 @@ export function FavoritesView({
   const [newQuery, setNewQuery] = useState("");
   const [newTarget, setNewTarget] = useState("");
   const [newCategory, setNewCategory] = useState<FavoriteProductCategory | "auto">("auto");
-  const [timingFilter, setTimingFilter] = useState<OfferTimingFilter>(defaultTimingFilter);
+  const [timingFilter, setTimingFilter] = useResettableState<OfferTimingFilter>(defaultTimingFilter);
   const [collectionFilter, setCollectionFilter] = useState<string>("all"); // "all" | "buy" | "low" | FavoriteProductCategory | "stores"
   const [selectedFavId, setSelectedFavId] = useState<string | null>(focusFavoriteId);
   const [formatFilter, setFormatFilter] = useState<ProductFormatBucket | "all">("all");
   const [mobileDetailOpen, setMobileDetailOpen] = useState(
     () => Boolean(focusFavoriteId) && typeof window !== "undefined" && window.innerWidth < 1024
   );
+  // PERF-1 : l'onglet reste en mémoire ; un retour vers un favori précis (« ← Retour ») doit
+  // quand même le sélectionner.
+  const [prevFocusFavoriteId, setPrevFocusFavoriteId] = useState(focusFavoriteId);
+  if (focusFavoriteId !== prevFocusFavoriteId) {
+    setPrevFocusFavoriteId(focusFavoriteId);
+    if (focusFavoriteId) {
+      setSelectedFavId(focusFavoriteId);
+      setMobileDetailOpen(typeof window !== "undefined" && window.innerWidth < 1024);
+    }
+  }
 
   // V4.1 Photo picker & per-product customization panel states
   const [photoPickerFav, setPhotoPickerFav] = useState<FavoriteProduct | null>(null);

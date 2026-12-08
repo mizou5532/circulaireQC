@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Activity, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ArrowRight,
   BookOpen,
@@ -211,6 +211,25 @@ export function AppShell() {
   const [hydrated, setHydrated] = useState(false);
 
   const [activeTab, setActiveTab] = useState<NavTab>("circulaires");
+  // Audit déc. 2026 (PERF-1) : un onglet déjà ouvert reste en mémoire (caché par <Activity>) :
+  // filtres, tri, recherche et résultats sont intacts au retour, sans squelette.
+  const [visitedTabs, setVisitedTabs] = useState<ReadonlySet<NavTab>>(() => new Set<NavTab>(["circulaires"]));
+  if (!visitedTabs.has(activeTab)) setVisitedTabs(new Set([...visitedTabs, activeTab]));
+  // Défilement gardé par onglet (1re visite : en haut).
+  const tabScrollRef = useRef<Partial<Record<NavTab, number>>>({});
+  const scrollTabRef = useRef<NavTab>("circulaires");
+  useEffect(() => {
+    const onScroll = () => {
+      tabScrollRef.current[scrollTabRef.current] = window.scrollY;
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
+  useLayoutEffect(() => {
+    if (scrollTabRef.current === activeTab) return;
+    scrollTabRef.current = activeTab;
+    window.scrollTo(0, tabScrollRef.current[activeTab] ?? 0);
+  }, [activeTab]);
   const [showDesktopDrawer, setShowDesktopDrawer] = useState(true);
 
   const [flyers, setFlyers] = useState<FlyerSummary[]>([]);
@@ -2208,7 +2227,7 @@ export function AppShell() {
                 </div>
               ))}
 
-            {activeTab === "promos" && (
+            <TabPanel tab="promos" activeTab={activeTab} visited={visitedTabs}>
               <PromosView
                 postalCode={profile.postalCode}
                 defaultHalal={profile.halalPreference}
@@ -2231,9 +2250,9 @@ export function AppShell() {
                 }}
                 onNavigateToFavorites={() => navigateToTab("favoris")}
               />
-            )}
+            </TabPanel>
 
-            {activeTab === "comparer" && (
+            <TabPanel tab="comparer" activeTab={activeTab} visited={visitedTabs}>
               <CompareView
                 key={`cmp-${compareResetNonce}`}
                 postalCode={profile.postalCode}
@@ -2256,9 +2275,9 @@ export function AppShell() {
                 onPeekOffers={(offers, index, title) => openQuickLook(offers, index, { title })}
                 onOpenInFlyer={(offer) => void openOfferInFlyer(offer)}
               />
-            )}
+            </TabPanel>
 
-            {activeTab === "planificateur" && (
+            <TabPanel tab="planificateur" activeTab={activeTab} visited={visitedTabs}>
               <PlannerView
                 postalCode={profile.postalCode}
                 priceMatchStore={profile.priceMatchStore}
@@ -2301,9 +2320,9 @@ export function AppShell() {
                 onSelectItem={(it) => setSelectedItem(it)}
                 onAddToList={handleAddToList}
               />
-            )}
+            </TabPanel>
 
-            {activeTab === "liste" && (
+            <TabPanel tab="liste" activeTab={activeTab} visited={visitedTabs}>
               <div className="max-w-3xl mx-auto">
                 <ShoppingListView
                   priceMatchStore={profile.priceMatchStore}
@@ -2313,9 +2332,9 @@ export function AppShell() {
                   onArchiveBasket={handleArchiveCurrentBasket}
                 />
               </div>
-            )}
+            </TabPanel>
 
-            {activeTab === "favoris" && (
+            <TabPanel tab="favoris" activeTab={activeTab} visited={visitedTabs}>
               <FavoritesView
                 postalCode={profile.postalCode}
                 priceMatchStore={profile.priceMatchStore}
@@ -2454,9 +2473,9 @@ export function AppShell() {
                 onSelectItem={(it) => setSelectedItem(it)}
                 onAddToList={handleAddToList}
               />
-            )}
+            </TabPanel>
 
-            {activeTab === "budget" && (
+            <TabPanel tab="budget" activeTab={activeTab} visited={visitedTabs}>
               <BudgetView
                 weeklyBudgetTarget={profile.weeklyBudgetTarget}
                 budgetHistory={profile.budgetHistory}
@@ -2482,7 +2501,7 @@ export function AppShell() {
                   }))
                 }
               />
-            )}
+            </TabPanel>
             </ErrorBoundary>
           </div>
 
@@ -3080,5 +3099,28 @@ export function AppShell() {
         </div>
       )}
     </div>
+  );
+}
+
+/** Audit déc. 2026 (PERF-1) : onglet gardé en mémoire après sa 1re visite, caché quand inactif. */
+function TabPanel({
+  tab,
+  activeTab,
+  visited,
+  children,
+}: {
+  tab: NavTab;
+  activeTab: NavTab;
+  visited: ReadonlySet<NavTab>;
+  children: ReactNode;
+}) {
+  const active = tab === activeTab;
+  if (!active && !visited.has(tab)) return null;
+  return (
+    <Activity mode={active ? "visible" : "hidden"}>
+      <ErrorBoundary label="cet onglet" resetKey={active ? `${tab}-on` : `${tab}-off`}>
+        {children}
+      </ErrorBoundary>
+    </Activity>
   );
 }

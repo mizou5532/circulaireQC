@@ -71,3 +71,8 @@ Une entrée : `## AAAA-MM-JJ HH:MM — titre`, puis 2 à 5 lignes.
 - Cause : `isStrictlyRelevantToQuery` (`search-taxonomy.ts`) cherchait le mot n'importe où dans le nom (« eau » dans « couteaux »).
 - Correctif : le mot doit commencer un mot du nom ; « Mc » + mot accepté.
 - Preuves : 3 tests nouveaux ; 35 recherches réelles comparées avant / après : seuls couteaux, fauteuil, escabeau, traîneau, rouleaux, cadeaux, carrousel, menthes (« thé ») et Anthon Berg (« thon ») disparaissent ; Chromium « eau » 60 offres, 0 intrus ; 503/503.
+
+## 2026-12-08 01:19 — PERF-1 : onglets gardés en mémoire
+- Cause : `AppShell.tsx` détruisait la vue à chaque changement d'onglet (`{activeTab === … && <Vue/>}`).
+- Correctif : `TabPanel` (`<Activity>` + garde d'erreur par onglet) pour Aubaines, Comparer, Planificateur, Ma liste, Favoris, Budget ; défilement mémorisé par onglet ; `use-resettable-state.ts` (réglages par défaut toujours appliqués) ; FavoritesView suit le favori ciblé.
+- Preuves : Chromium 1280 clair et 375 sombre : retour aux Aubaines 0 squelette, filtre « poulet » et défilement (810 / 1500 px) conservés ; Comparer garde « beurre » (12 offres) ; 1re visite d'un onglet en haut de page ; tour des onglets ×2 sans erreur ; anciens parcours (§9.4, §7.6, §7.5, §6.2, §6.3) OK ; 503/503.

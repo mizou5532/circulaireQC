@@ -1,6 +1,7 @@
 "use client";
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useResettableState } from "@/lib/use-resettable-state";
 import {
   MapPin,
   Award,
@@ -180,13 +181,13 @@ export function CompareView({
   const [retryNonce, setRetryNonce] = useState(0);
   const [autoRetry, setAutoRetry] = useState<{ key: string; count: number }>({ key: "", count: 0 });
   const handledRetry = useRef(0);
-  const [sortBy, setSortBy] = useState<CompareSortKey>(defaultSort);
+  const [sortBy, setSortBy] = useResettableState<CompareSortKey>(defaultSort);
 
   // Store filter can be: "Tous" | "__FAVORITES__" | "preset:<id>" | "<exact merchant name>"
   const [storeFilter, setStoreFilter] = useState<string>("Tous");
   const [dietaryFilter, setDietaryFilter] = useState<DietaryTag | "all">("all");
   // V4 : filtre temporel intelligent (masque automatiquement les offres limitées expirées ex. fin de semaine Pharmaprix)
-  const [timingFilter, setTimingFilter] = useState<OfferTimingFilter>(defaultTimingFilter);
+  const [timingFilter, setTimingFilter] = useResettableState<OfferTimingFilter>(defaultTimingFilter);
   const [showExpired, setShowExpired] = useState(false);
   // Audit déc. 2026 (§7.6) : le réglage reste tel que laissé (cet appareil).
   const [strictRelevance, setStrictRelevance] = useState(() => readStrictRelevance());
