@@ -1634,7 +1634,9 @@ export function AppShell() {
               alt="CirculaireQC"
               className="h-9 w-9 rounded-xl shadow-xs border border-[#114B3C]/15"
             />
-            <div className="text-left">
+            {/* Sous 390 px, le mot « CirculaireQC » + les 4 boutons de droite (378 px) débordaient de
+                l'écran et coupaient le bouton Réglages : on garde l'icône seule (son alt nomme l'appli). */}
+            <div className="text-left hidden min-[390px]:block">
               <div className="font-extrabold text-base tracking-tight text-[#114B3C] leading-none whitespace-nowrap">
                 Circulaire<span className="text-[#D94E28]">QC</span>
               </div>
@@ -1684,6 +1686,7 @@ export function AppShell() {
                       key={tab.id}
                       type="button"
                       onClick={() => navigateToTab(tab.id)}
+                      title={tab.label}
                       className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
                         active
                           ? "bg-[#114B3C] text-white shadow-xs"
@@ -1699,7 +1702,13 @@ export function AppShell() {
                               : ""
                         }`}
                       />
-                      <span>{tab.label}</span>
+                      {/* Mode Complet : 7 onglets écrits + boutons de droite dépassaient de l'écran sous 1440 px
+                          (Réglages coupé à 1280, tout le côté droit à 1024). Sous 1440 px, seul l'onglet actif
+                          garde son nom écrit ; les autres gardent leur icône, et leur nom reste lu (sr-only) et en
+                          infobulle. */}
+                      <span className={!isEpure && !active ? "sr-only min-[1440px]:not-sr-only" : undefined}>
+                        {tab.label}
+                      </span>
                       {tab.id === "favoris" && profile.favoriteProducts.length > 0 && (
                         <span
                           className={`ml-0.5 rounded-full px-1.5 py-0.2 text-[10px] font-mono ${

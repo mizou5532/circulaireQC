@@ -566,6 +566,16 @@ body {
   --tw-gradient-via: var(--bg-card);
   --tw-gradient-to: var(--bg-subtle);
 }
+/* Encadrés d'avis ambre (« Formats mélangés » du Comparer, avis du Planificateur) : restaient crème en sombre. */
+:root[data-color-mode="dark"] .bg-\[\#FBF5E6\]:not(.qc-keep-light):not(.qc-keep-light *) {
+  background-color: var(--accent-amber-soft);
+}
+:root[data-color-mode="dark"] .border-\[\#E8D9B5\]:not(.qc-keep-light):not(.qc-keep-light *) {
+  border-color: var(--accent-amber-border);
+}
+:root[data-color-mode="dark"] .text-\[\#6B4E12\]:not(.qc-keep-light):not(.qc-keep-light *) {
+  color: var(--accent-amber-ink);
+}
 
 /* Keep cashier proof, loyalty barcodes & store logos crisp bright white in dark mode */
 .qc-keep-light {

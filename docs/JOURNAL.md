@@ -31,3 +31,8 @@ Une entrée : `## AAAA-MM-JJ HH:MM — titre`, puis 2 à 5 lignes.
 - Balayage de toutes les paires (données réelles en local) : 60 639 → 51 544 paires ; les 12 125 retirées et 3 030 ajoutées relues par groupe ; 58 intrus avant, 0 après.
 - Preuves : lint 0/0, types OK, 444/444 tests, construction OK ; Chromium : « bœuf haché » 10 cartes sans porc, gras sur 9/10, choix du gras 3+1+4+2 = 10 ; « poulet » 116 cartes sans porc ; fiche œufs Maxi : 7 offres, aucun intrus ; captures clair et sombre 320, 375, 390, 1280.
 - Reste vu : en-tête trop large à 320 et 375 px (déjà là avant), quelques familles encore larges (tartinades, mélange à purée Betty Crocker) — §5.4.
+
+## 2026-12-08 00:40 — Affichage : plus rien ne dépasse de l'écran
+- Cause : en-tête de 378 px de contenu (mot « CirculaireQC » + 4 boutons) sur des écrans de 320 et 375 px ; mode Complet : 7 onglets écrits trop larges sous 1440 px ; rangée de boutons des cartes du Comparer trop large à 320 px.
+- Correctifs : `AppShell.tsx` (mot caché sous 390 px, onglets inactifs en icône sous 1440 px en mode Complet), `CompareView.tsx` (rangée qui passe à la ligne sous 360 px), `globals.css` (encadrés ambre en sombre).
+- Preuves : Chromium, largeur de page = largeur d'écran dans les 5 onglets à 320, 375, 1024 et 1280 px, et en mode Complet à 1024, 1280 et 1440 px ; captures vues en clair et en sombre ; lint 0/0, types OK, 444/444 tests.

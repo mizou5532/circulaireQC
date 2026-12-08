@@ -1497,7 +1497,9 @@ export function CompareView({
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-1.5 pt-2.5 border-t border-[#EFEAE0]">
+                  {/* À 320 px, Ajouter + Imbattable + 3 icônes dépassaient de la carte de 8 px : sous 360 px,
+                      « Ajouter » prend toute la ligne et les autres boutons passent dessous. */}
+                  <div className="flex flex-wrap items-center gap-1.5 pt-2.5 border-t border-[#EFEAE0]">
                     <button
                       type="button"
                       onClick={(e) => {
@@ -1505,7 +1507,7 @@ export function CompareView({
                         onAddToList(it);
                       }}
                       title={unpriced ? "Prix à vérifier en magasin : ajouté comme rappel (hors total)" : undefined}
-                      className={`flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-extrabold transition cursor-pointer ${
+                      className={`flex-1 max-[359px]:basis-full inline-flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-extrabold transition cursor-pointer ${
                         added
                           ? "bg-[#E6F2EE] text-[#114B3C]"
                           : "bg-[#114B3C] text-white hover:bg-[#0C392D]"
