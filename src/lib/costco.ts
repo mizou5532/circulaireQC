@@ -239,6 +239,96 @@ export function parseCostcoCaption(
   };
 }
 
+/* ---------------------- Audit déc. 2026 (§8.3) : dates ---------------------- */
+
+const FR_MONTHS: Record<string, number> = {
+  janvier: 1, fevrier: 2, mars: 3, avril: 4, mai: 5, juin: 6, juillet: 7, aout: 8,
+  septembre: 9, octobre: 10, novembre: 11, decembre: 12,
+};
+const MONTH_RE = "(janvier|f[ée]vrier|mars|avril|mai|juin|juillet|ao[uû]t|septembre|octobre|novembre|d[ée]cembre)";
+
+function monthNumber(word: string): number {
+  return FR_MONTHS[word.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")] ?? 0;
+}
+
+/** Décalage horaire de Montréal (« -05:00 » ou « -04:00 ») pour ce jour-là. */
+function montrealOffset(y: number, m: number, d: number): string {
+  try {
+    const part = new Intl.DateTimeFormat("en-US", { timeZone: "America/Toronto", timeZoneName: "shortOffset" })
+      .formatToParts(new Date(Date.UTC(y, m - 1, d, 12)))
+      .find((p) => p.type === "timeZoneName")?.value;
+    const h = Number(part?.match(/GMT([+-]\d+)/)?.[1] ?? -5);
+    return `${h < 0 ? "-" : "+"}${String(Math.abs(h)).padStart(2, "0")}:00`;
+  } catch {
+    return "-05:00";
+  }
+}
+
+function localIso(y: number, m: number, d: number, time: string): string {
+  return `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}T${time}${montrealOffset(y, m, d)}`;
+}
+
+/**
+ * Période annoncée dans le titre d'un article du blogue (« 30 novembre – 6 décembre 2026 »,
+ * « 04-06 décembre 2026 », « du 26 novembre au 2 décembre »). `null` si le titre n'en donne pas,
+ * ou si elle ne colle pas à la date de publication (autre année, plus de 45 jours, déjà finie).
+ */
+export function parseCostcoTitlePeriod(
+  title: string,
+  postDateIso: string
+): { validFrom: string; validTo: string } | null {
+  const t = title.replace(/\s+/g, " ");
+  const post = new Date(postDateIso);
+  if (Number.isNaN(post.getTime())) return null;
+  const SEP = "\\s*(?:–|—|-|au|à)\\s*";
+  const two = new RegExp(`(\\d{1,2})(?:er)?\\s+${MONTH_RE}${SEP}(\\d{1,2})(?:er)?\\s+${MONTH_RE}(?:\\s+(\\d{4}))?`, "i").exec(t);
+  const one = two ? null : new RegExp(`(\\d{1,2})(?:er)?${SEP}(\\d{1,2})(?:er)?\\s+${MONTH_RE}(?:\\s+(\\d{4}))?`, "i").exec(t);
+  let d1: number, m1: number, d2: number, m2: number, yEnd: number;
+  if (two) {
+    [d1, m1, d2, m2] = [Number(two[1]), monthNumber(two[2]), Number(two[3]), monthNumber(two[4])];
+    yEnd = two[5] ? Number(two[5]) : post.getUTCFullYear() + (m2 < post.getUTCMonth() + 1 - 6 ? 1 : 0);
+  } else if (one) {
+    [d1, d2, m2] = [Number(one[1]), Number(one[2]), monthNumber(one[3])];
+    m1 = m2;
+    yEnd = one[4] ? Number(one[4]) : post.getUTCFullYear();
+  } else {
+    return null;
+  }
+  if (!m1 || !m2 || d1 < 1 || d1 > 31 || d2 < 1 || d2 > 31) return null;
+  const yStart = m1 > m2 ? yEnd - 1 : yEnd;
+  const validFrom = localIso(yStart, m1, d1, "00:00:00");
+  const validTo = localIso(yEnd, m2, d2, "23:59:59");
+  const from = Date.parse(validFrom);
+  const to = Date.parse(validTo);
+  const span = to - from;
+  if (!(span > 0) || span > 45 * 86_400_000) return null;
+  // La période doit entourer la publication (à quelques jours près) : sinon c'est un autre sujet.
+  if (to < post.getTime() - 86_400_000 || from > post.getTime() + 7 * 86_400_000) return null;
+  return { validFrom, validTo };
+}
+
+/**
+ * Une seule source de vérité : chaque article reste dans la période de son circulaire.
+ * - fin propre plus tôt → gardée ; plus tard (ou inconnue) → fin du circulaire ;
+ * - déjà expiré avant le début du circulaire (vieille offre republiée) → retiré.
+ */
+export function reconcileCostcoItemDates<T extends { validFrom: string | null; validTo: string | null }>(
+  items: T[],
+  flyerValidFrom: string,
+  flyerValidTo: string
+): T[] {
+  const from = Date.parse(flyerValidFrom);
+  const to = Date.parse(flyerValidTo);
+  const out: T[] = [];
+  for (const it of items) {
+    const own = it.validTo ? Date.parse(it.validTo) : NaN;
+    if (Number.isFinite(own) && own < from) continue;
+    const validTo = Number.isFinite(own) && own < to ? (it.validTo as string) : flyerValidTo;
+    out.push({ ...it, validFrom: flyerValidFrom, validTo });
+  }
+  return out;
+}
+
 function parseCostcoFigures(
   post: CocoPost,
   flyerId: number,
@@ -363,18 +453,28 @@ async function loadCostcoBundleOnce(postalCode: string): Promise<CostcoBundle> {
       if (flyers.length >= 3) break;
       const flyerId = COSTCO_FLYER_ID_BASE + post.id;
       const postDate = new Date(post.date);
-      const validFrom = Number.isNaN(postDate.getTime())
-        ? new Date().toISOString()
-        : postDate.toISOString();
-      const validToDate = new Date(
-        (Number.isNaN(postDate.getTime()) ? Date.now() : postDate.getTime()) + 7 * 86400 * 1000
-      );
-      const validTo = validToDate.toISOString();
+      const title = cleanPostTitle(post.title?.rendered ?? "Circulaire Costco Québec");
+      // Audit déc. 2026 (§8.3) : la période du titre (« 30 novembre – 6 décembre 2026 ») est la
+      // seule source de vérité ; à défaut, publication + 7 jours (comme avant).
+      const titled = Number.isNaN(postDate.getTime())
+        ? null
+        : parseCostcoTitlePeriod(title, postDate.toISOString());
+      const validFrom =
+        titled?.validFrom ??
+        (Number.isNaN(postDate.getTime()) ? new Date().toISOString() : postDate.toISOString());
+      const validTo =
+        titled?.validTo ??
+        new Date(
+          (Number.isNaN(postDate.getTime()) ? Date.now() : postDate.getTime()) + 7 * 86400 * 1000
+        ).toISOString();
 
-      const items = parseCostcoFigures(post, flyerId, validFrom, validTo);
+      const items = reconcileCostcoItemDates(
+        parseCostcoFigures(post, flyerId, validFrom, validTo),
+        validFrom,
+        validTo
+      );
       if (items.length < 15) continue;
 
-      const title = cleanPostTitle(post.title?.rendered ?? "Circulaire Costco Québec");
       const ageHours = (Date.now() - Date.parse(validFrom)) / 3600000;
 
       flyers.push({

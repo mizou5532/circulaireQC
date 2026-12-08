@@ -91,3 +91,8 @@ Une entrée : `## AAAA-MM-JJ HH:MM — titre`, puis 2 à 5 lignes.
 - Mesure : rapport à froid 4,9 s sur le serveur local (1,3 Mo, 143 Ko compressés), puis 0,03 s.
 - Correctif : `promos-prefetch.ts` (demande partagée, préchargement), `PromosView.tsx`, `AppShell.tsx` (préchargement au repos).
 - Preuves : 4 tests nouveaux ; serveur redémarré + navigateur neuf : Aubaines touchées 7 s après l'accueil → affichées en 1,0 s sans squelette (1 seul appel) ; touchées après 1,5 s → 2,9 s de squelette (1 seul appel partagé) ; 514/514.
+
+## 2026-12-08 01:45 — §8.3 : dates Costco
+- Cause : `costco.ts` inventait la fin du circulaire (publication + 7 j) et gardait la date « EXPIRES ON » de chaque article, parfois avant la publication (dates inversées) ou d'une autre année.
+- Correctif : `parseCostcoTitlePeriod`, `reconcileCostcoItemDates` dans `costco.ts`.
+- Preuves : 3 tests nouveaux ; vraies données : Black Friday 30 nov. → 6 déc. (titre) avec 336 articles tous dans la période (avant : fins au 20 déc., 3 janv., 2023-08-13…) ; balayage de 40 recherches (3 072 offres) : 0 date inversée (avant : 8) ; 517/517.
