@@ -41,3 +41,8 @@ Une entrée : `## AAAA-MM-JJ HH:MM — titre`, puis 2 à 5 lignes.
 - Cause : l'en-tête prenait le prix total le plus bas du format majoritaire ; le tri « Prix croissant » comparait des $/lb à des prix à la pièce ; la pastille « #1 Meilleur » suivait la 1re carte de n'importe quel tri.
 - Correctif : `compare-sort.ts` (tri « Meilleur prix unitaire », offres au choix détectées, sections), `CompareView.tsx` (en-tête = 1re carte, intertitres, pastille), `SettingsModal.tsx` (libellé).
 - Preuves : 19 tests nouveaux (vraies offres de la semaine) ; Chromium, 8 recherches de référence : en-tête = carte nº 1 pour 8/8 (beurre Metro 0,98 $/100 g, lait MarchesTAU 0,42 $/100 ml, Red Bull Walmart 0,85 $/100 ml, poulet 1,68 $/lb, poulet halal 1,95 $/lb) ; captures 320, 390, 1280 clair et sombre ; lint 0/0, types OK, 463/463 tests.
+
+## 2026-12-08 00:41 — Audit §6.3 : badges et « moins cher chez » d'après la liste affichée
+- Cause : le serveur calculait « Bas », médiane et « moins cher chez » sur un ensemble (historique, Statistique Canada, offres expirées, 30 offres) différent de la liste affichée (18 offres actives).
+- Correctif : nouveau `listed-offers.ts` (statistiques, offre moins chère, phrase), `analytics.ts` (offres expirées retirées, offre citée renvoyée), `FlyerInspectorPanel.tsx`, `ProductModal.tsx`, `FavoritesView.tsx` ; `food-guard.ts` (vaisselle à vin) ; prix longs qui passent à la ligne dans les listes d'offres.
+- Preuves : 14 tests nouveaux ; 115 fiches via l'API : 67 « moins cher chez », 0 cite une offre absente ; Chromium, 20 produits de l'inspecteur en clair et en sombre : 0 défaut ; lint 0/0, types OK, 477/477 tests.

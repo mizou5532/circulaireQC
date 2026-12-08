@@ -300,6 +300,11 @@ export interface ProductAnalyticsResponse {
   storeStats?: StoreHistoryStats;
   statcanBenchmark?: StatCanBenchmarkInfo | null;
   comparables: ComparableOffer[];
+  /**
+   * Audit déc. 2026 (§6.3) : l'offre citée par « moins cher chez » dans `verdictSummary` (null si aucune).
+   * L'écran vérifie qu'elle est dans la liste qu'il affiche ; sinon il réécrit la phrase.
+   */
+  verdictOffer?: { id: number; flyerId: number } | null;
   shrinkflation?: ShrinkflationAlert | null;
 }
 

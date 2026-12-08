@@ -2,6 +2,8 @@ import { getRealSnapshotsForKeyStore, recordPriceSnapshotsStore } from "./storag
 import { enrichFlyerItemsWithDetails, fetchItemDetail, searchFlyerItems } from "./flipp";
 import { DEAL_TIER_VERDICT, dealTierFromScore10 } from "./deal-score";
 import { offerScore10 } from "./offer-score";
+import { resolveOfferTiming } from "./offer-timing";
+import { cheaperListedOffer, isCheapestAmongListed } from "./listed-offers";
 import {
   classifyAisle,
   detectShrinkflation,
@@ -168,6 +170,11 @@ export function resolveOfferVerdict(params: {
   > | null;
   hasAnyFormatDiff: boolean;
   unitBadge: string | null;
+  /**
+   * Audit déc. 2026 (§6.3) : l'offre est la moins chère des offres LISTÉES (au moins une autre).
+   * Sans ça, jamais « meilleur prix observé » (avant : affiché avec Adonis listé moins cher).
+   */
+  isCheapestListed?: boolean;
 }): { dealScore10: number; verdict: DealVerdict; verdictSummary: string } {
   if (params.isRebateOnly || params.price === null) {
     return {
@@ -188,6 +195,7 @@ export function resolveOfferVerdict(params: {
   const cheaper = params.cheapestComparable;
 
   let verdictSummary = "Offre dans la norme des circulaires actuels au Québec.";
+  const bestListed = params.isCheapestListed === true;
   if (cheaper) {
     const bestUnit = cheaper.unitInfo?.displayBadge;
     if (params.hasAnyFormatDiff && bestUnit && params.unitBadge) {
@@ -200,14 +208,16 @@ export function resolveOfferVerdict(params: {
   } else if (tier === "exceptional") {
     verdictSummary =
       percentVsRegular !== null && percentVsRegular <= -25
-        ? `${Math.abs(percentVsRegular)} % sous le prix régulier (${formatCAD(
-            regularPrice
-          )}) et meilleur prix observé cette semaine au Québec.`
+        ? `${Math.abs(percentVsRegular)} % sous le prix régulier (${formatCAD(regularPrice)})${
+            bestListed ? " et meilleur prix des offres de la semaine listées ici." : "."
+          }`
         : statcanLatestPrice && price < statcanLatestPrice * 0.85
           ? `${Math.round(((statcanLatestPrice - price) / statcanLatestPrice) * 100)} % sous la moyenne québécoise Statistique Canada (${formatCAD(
               statcanLatestPrice
             )}).`
-          : "Meilleur prix observé parmi les bannières québécoises suivies.";
+          : bestListed
+            ? "Meilleur prix des offres de la semaine listées ici."
+            : "Excellent prix d'après le rabais et l'historique des prix.";
   } else if (tier === "very_good") {
     verdictSummary =
       percentVsRegular !== null && percentVsRegular < 0
@@ -522,12 +532,21 @@ export async function buildProductAnalytics(params: {
     });
   }
 
+  // Audit déc. 2026 (§6.3) : la liste renvoyée = la liste affichée (sans offres expirées, 18 au plus).
+  // « Moins cher chez », « meilleur prix » et le résumé ne citent QUE ces offres.
+  const nowForTiming = new Date();
   const comparables: ComparableOffer[] = Array.from(byMerchantAndBrand.values())
     .sort((a, b) => (a.price ?? 999) - (b.price ?? 999))
     .map(({ _sim: _unused, ...rest }) => {
       void _unused;
       return rest;
-    });
+    })
+    .filter(
+      (c) =>
+        (merchantCanonicalKey(c.merchant) === merchantKey && (c.id === (itemId ?? 0) || c.id === 0)) ||
+        !resolveOfferTiming(c, nowForTiming).isExpired
+    )
+    .slice(0, 18);
 
   // 4. Filter real historical snapshots from Supabase/SQLite with strict family + outlier checks
   const cutoffTime = Date.now() - (RANGE_DAYS[range] ?? 95) * 86400 * 1000;
@@ -757,31 +776,9 @@ export async function buildProductAnalytics(params: {
   // La comparaison avec les autres magasins ne change plus la note : elle est dite en mots.
   // Find best truly comparable alternative (by $/100g or $/100ml when formats differ!)
   const hasAnyFormatDiff = comparables.some((c) => c.formatDiffers);
-  const targetUnitVal = getComparableUnitValue(computedUnitInfo);
-
-  const cheapestComparable = (() => {
-    if (isRebateOnly || price === null) return null;
-    const others = comparables.filter(
-      (c) => merchantCanonicalKey(c.merchant) !== merchantKey && c.price !== null && c.price > 0
-    );
-    if (!others.length) return null;
-
-    if (hasAnyFormatDiff && targetUnitVal !== null) {
-      const unitRanked = others
-        .map((c) => ({ offer: c, uVal: getComparableUnitValue(c.unitInfo) }))
-        .filter((x): x is { offer: ComparableOffer; uVal: number } => x.uVal !== null)
-        .sort((a, b) => a.uVal - b.uVal);
-      if (unitRanked.length > 0 && unitRanked[0].uVal < targetUnitVal * 0.94) {
-        return unitRanked[0].offer;
-      }
-      return null;
-    }
-
-    const sameFormatCheaper = others
-      .filter((c) => !c.formatDiffers && c.price !== null && c.price < price - 0.05)
-      .sort((a, b) => (a.price ?? 999) - (b.price ?? 999));
-    return sameFormatCheaper[0] ?? null;
-  })();
+  const listedRef = { merchant, price: isRebateOnly ? null : price, unitInfo: computedUnitInfo };
+  const cheapestComparable = isRebateOnly ? null : (cheaperListedOffer(listedRef, comparables)?.offer ?? null);
+  const isCheapestListed = !isRebateOnly && isCheapestAmongListed(listedRef, comparables);
 
   const { dealScore10, verdict, verdictSummary } = resolveOfferVerdict({
     score10: params.score10,
@@ -810,6 +807,7 @@ export async function buildProductAnalytics(params: {
     cheapestComparable,
     hasAnyFormatDiff,
     unitBadge: computedUnitInfo?.displayBadge ?? null,
+    isCheapestListed,
   });
 
   const dealScore = Math.round(dealScore10 * 10);
@@ -847,7 +845,9 @@ export async function buildProductAnalytics(params: {
     storeHistory,
     storeStats,
     statcanBenchmark,
-    comparables: comparables.slice(0, 18),
+    comparables,
+    // §6.3 : l'offre citée par « moins cher chez » (l'écran vérifie qu'elle est bien affichée)
+    verdictOffer: cheapestComparable ? { id: cheapestComparable.id, flyerId: cheapestComparable.flyerId } : null,
     shrinkflation,
   };
 }

@@ -17,6 +17,7 @@ import {
 import { getClientCache, setClientCache } from "@/lib/client-cache";
 import { isPriceMatchEligible, isUnpricedItem } from "@/lib/item-actions";
 import { resolveOfferTiming } from "@/lib/offer-timing";
+import { listedOfferStats, summaryForShownOffers } from "@/lib/listed-offers";
 import { formatCAD } from "@/lib/pricing";
 import { analyticsCacheKey, analyticsRequestParams } from "@/lib/analytics-request";
 import { DEAL_TIER_VERDICT, dealTierFromScore10 } from "@/lib/deal-score";
@@ -157,19 +158,24 @@ export function FlyerInspectorPanel({
   const referencePeek = offerPeekFromFlyerItem(item);
   const allPeeks = allActiveComparables.map((e) => e.peek);
 
+  // Audit déc. 2026 (§6.3) : « Bas », « Haut » et médiane = l'offre regardée + les offres LISTÉES
+  // ci-dessous (même format) ; pas de médiane sans autre offre. Le résumé ne cite qu'une offre affichée.
+  const shownOffers = allActiveComparables.map((e) => e.offer);
+  const listedRef = { merchant: item.merchant, price: unpriced ? null : item.price, unitInfo: item.unitInfo };
+  const weekStats = listedOfferStats(listedRef, shownOffers);
+  const shownSummary = cachedAnalytics
+    ? summaryForShownOffers(cachedAnalytics.verdictSummary, cachedAnalytics.verdictOffer, listedRef, shownOffers)
+    : "";
+
   // Compute gauge position (0 = lowest/best, 100 = highest)
   let gaugePct: number | null = null;
   if (
-    cachedAnalytics &&
-    cachedAnalytics.currentPrice !== null &&
-    cachedAnalytics.minPrice !== null &&
-    cachedAnalytics.maxPrice !== null &&
-    cachedAnalytics.maxPrice > cachedAnalytics.minPrice
+    listedRef.price !== null &&
+    weekStats.minPrice !== null &&
+    weekStats.maxPrice !== null &&
+    weekStats.maxPrice > weekStats.minPrice
   ) {
-    const raw =
-      ((cachedAnalytics.currentPrice - cachedAnalytics.minPrice) /
-        (cachedAnalytics.maxPrice - cachedAnalytics.minPrice)) *
-      100;
+    const raw = ((listedRef.price - weekStats.minPrice) / (weekStats.maxPrice - weekStats.minPrice)) * 100;
     gaugePct = Math.max(4, Math.min(96, Math.round(raw)));
   }
 
@@ -355,9 +361,12 @@ export function FlyerInspectorPanel({
           <div className="rounded-xl border border-[#EFEAE0] bg-[#FAF8F4] p-2.5 space-y-2">
             <div className="flex items-center justify-between gap-2">
               <span className="font-extrabold text-[#114B3C]">{DEAL_TIER_VERDICT[dealTierFromScore10(displayScore)]}</span>
-              {cachedAnalytics.medianPrice !== null && (
-                <span className="text-[10px] font-mono text-[#535C57]">
-                  Méd. {formatCAD(cachedAnalytics.medianPrice)}
+              {weekStats.medianPrice !== null && (
+                <span
+                  className="text-[10px] font-mono text-[#535C57]"
+                  title="Médiane des prix de cette offre et des offres listées ci-dessous (même format)"
+                >
+                  Méd. {formatCAD(weekStats.medianPrice)}
                 </span>
               )}
             </div>
@@ -377,14 +386,14 @@ export function FlyerInspectorPanel({
                   />
                 </div>
                 <div className="flex justify-between text-[10px] font-mono text-[#7F8782]">
-                  <span>Bas {formatCAD(cachedAnalytics.minPrice)}</span>
-                  <span>Haut {formatCAD(cachedAnalytics.maxPrice)}</span>
+                  <span>Bas {formatCAD(weekStats.minPrice)}</span>
+                  <span>Haut {formatCAD(weekStats.maxPrice)}</span>
                 </div>
               </div>
             )}
 
             <p className="text-[11px] text-[#535C57] leading-snug">
-              {cachedAnalytics.verdictSummary}
+              {shownSummary}
             </p>
           </div>
 
@@ -499,8 +508,9 @@ export function FlyerInspectorPanel({
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-1 shrink-0">
-                        <span className="font-mono font-black text-[#D94E28] tabular-nums">
+                      {/* Un prix long (« 1,33 $/unité (3 pour 4 $) ») passe à la ligne au lieu d'écraser le nom. */}
+                      <div className="flex items-center gap-1 shrink-0 max-w-[45%]">
+                        <span className="font-mono font-black text-[#D94E28] tabular-nums text-right leading-tight">
                           {offer.priceDisplay}
                         </span>
                         {onAddComparableToList && (

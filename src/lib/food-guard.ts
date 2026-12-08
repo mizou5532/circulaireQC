@@ -145,6 +145,13 @@ const NON_FOOD_PRODUCT_RE = new RegExp(
     "tasses? (?:en papier|jetables?|isothermes?)",
     "assiettes? (?:en papier|jetables?)",
     "ustensiles",
+    // Audit déc. 2026 : vaisselle à vin ou à bière (Stokes « Verres à vin » comparé à du vin).
+    "verres? a (?:vin|biere|eau|cocktails?|martini|whisky|scotch|cognac|champagne|gin)",
+    "flutes? a champagne",
+    "wine glass(?:es)?",
+    "tire[\\s-]?bouchons?",
+    "carafes? a (?:decanter|vin)",
+    "decanteurs?",
     "cafetieres?",
     "moulins? a (?:cafe|epices|poivre)",
     "machines? a (?:cafe|espresso|pain|glacons)",
@@ -188,7 +195,7 @@ const NON_FOOD_PRODUCT_RE = new RegExp(
 
 /** Requêtes qui visent explicitement un produit non alimentaire / maison (ne pas filtrer). */
 const NON_FOOD_QUERY_RE =
-  /\b(papier|essuie|detergent|lessive|savon|shampo|dentifrice|couches?|mouchoirs?|nettoyant|deodorant|lotion|creme pour|maquillage|litiere|chats?|chiens?|oiseaux|guitare|outil|gobelet|cafetiere|moulin|friteuse|poele|jouet|lego|vetement|pharmacie|vitamine|medicament|batterie|pile)\b/;
+  /\b(papier|essuie|detergent|lessive|savon|shampo|dentifrice|couches?|mouchoirs?|nettoyant|deodorant|lotion|creme pour|maquillage|litiere|chats?|chiens?|oiseaux|guitare|outil|gobelet|cafetiere|moulin|friteuse|poele|jouet|lego|vetement|pharmacie|vitamine|medicament|batterie|pile|verres? a|flutes?|tire[\s-]?bouchons?|carafes?|vaisselle)\b/;
 
 export interface FoodGuardInput {
   name: string;

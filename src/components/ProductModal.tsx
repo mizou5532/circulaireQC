@@ -28,6 +28,7 @@ import {
 } from "lucide-react";
 import { getClientCache, setClientCache } from "@/lib/client-cache";
 import { formatInstantRebateLabel } from "@/lib/offer-pricing";
+import { summaryForShownOffers } from "@/lib/listed-offers";
 import { detectFlyerTraps, formatCAD } from "@/lib/pricing";
 import { analyticsCacheKey, analyticsRequestParams } from "@/lib/analytics-request";
 import { DEAL_TIER_VERDICT, dealTierFromScore10 } from "@/lib/deal-score";
@@ -427,6 +428,16 @@ export function ProductModal({
         ? bestOfferUnitVal < itemUnitVal * 0.94
         : cheapestOffer.price < item.price - 0.04)
   );
+
+  // Audit déc. 2026 (§6.3) : le résumé ne cite qu'une offre affichée dans la liste ci-dessous.
+  const shownVerdictSummary = analytics
+    ? summaryForShownOffers(
+        analytics.verdictSummary,
+        analytics.verdictOffer,
+        { merchant: item.merchant, price: isRebateOnly ? null : item.price, unitInfo: effectiveItemUnit },
+        storeOffers
+      )
+    : "";
 
   const isBestInQuebec = Boolean(
     !isRebateOnly &&
@@ -1190,10 +1201,10 @@ export function ProductModal({
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-2 shrink-0 ml-auto">
-                        <div className="text-right">
+                      <div className="flex items-center gap-2 shrink-0 ml-auto max-w-[45%]">
+                        <div className="text-right min-w-0">
                           <div
-                            className={`font-mono font-extrabold text-base tabular-nums ${
+                            className={`font-mono font-extrabold text-base tabular-nums leading-tight ${
                               isCheapestRow ? "text-[#114B3C]" : "text-[#181C1A]"
                             }`}
                           >
@@ -1507,7 +1518,7 @@ export function ProductModal({
                             )}
                         </div>
                         <p className="text-xs sm:text-sm mt-1 leading-relaxed opacity-90">
-                          {analytics.verdictSummary}
+                          {shownVerdictSummary}
                         </p>
                       </div>
                     </div>
@@ -1592,7 +1603,7 @@ export function ProductModal({
                             {verdictLabel}
                           </div>
                           <p className="text-xs mt-0.5 leading-relaxed opacity-90">
-                            {analytics.verdictSummary}
+                            {shownVerdictSummary}
                           </p>
                         </div>
                       </div>

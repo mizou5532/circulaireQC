@@ -51,6 +51,7 @@ import {
   type OfferTimingInfo,
 } from "@/lib/offer-timing";
 import { formatCAD, normalizeSearchText } from "@/lib/pricing";
+import { summaryForShownOffers } from "@/lib/listed-offers";
 import { analyticsCacheKey, analyticsRequestParams } from "@/lib/analytics-request";
 import { formatScore10, offerScore10 } from "@/lib/offer-score";
 import {
@@ -1377,7 +1378,25 @@ export function FavoritesView({
             </div>
 
             <p className="text-[11px] font-semibold text-[#535C57] leading-snug">
-              {selectedAnalytics?.verdictSummary ?? row.signalReason}
+              {selectedAnalytics && bestSelectedOffer
+                ? summaryForShownOffers(
+                    selectedAnalytics.verdictSummary,
+                    selectedAnalytics.verdictOffer,
+                    {
+                      merchant: bestSelectedOffer.merchant,
+                      price: bestSelectedOffer.isRebateOnly ? null : bestSelectedOffer.price,
+                      unitInfo: bestSelectedOffer.unitInfo,
+                    },
+                    row.offers.map((o) => ({
+                      ...o.item,
+                      formatDiffers: Boolean(
+                        o.item.unitInfo &&
+                          bestSelectedOffer.unitInfo &&
+                          o.item.unitInfo.quantity !== bestSelectedOffer.unitInfo.quantity
+                      ),
+                    }))
+                  )
+                : row.signalReason}
             </p>
           </div>
 
