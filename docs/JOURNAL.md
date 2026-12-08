@@ -102,3 +102,9 @@ Une entrée : `## AAAA-MM-JJ HH:MM — titre`, puis 2 à 5 lignes.
 - Cause 9.2 : trois règles de cible selon l'endroit (prix, prix × 0,95, aucune).
 - Correctif : `listedPriceRange`, `gaugePercentInRange` (listed-offers.ts) ; `defaultFavoriteTarget` (item-actions.ts) branché aux 6 points d'ajout.
 - Preuves : 8 tests nouveaux (dont un balayage du code qui interdit « * 0.95 ») ; navigateur : Bas/Haut = min/max des offres listées pour bleuets, framboises, lait, beurre, souvlaki ; 525/525.
+
+## 2026-12-08 05:02 — §9.3 : appariement et signaux des favoris
+- Causes : correspondance par simple mot (« framboise » dans « Bûche pistache framboise ») ; « Fais le plein ! » décidé par la note seule, sans regarder la cible ; aucun état « en recherche » (les lignes sans réponse tombaient dans « Hors circulaire ») ; jauge de ligne à valeurs fixes (14/18/46/78).
+- Correctif : `isOnlyMentionedIn` (alert-matching.ts) ; nouveau `favorite-signal.ts` ; FavoritesView (état « Recherche… », filtre « Cible atteinte », jauge sur les offres listées) ; messages d'ajout/retrait (AppShell).
+- Représentant : déjà déterministe (tri prix → note → numéro) ; prouvé par un test (ordre inversé = même gagnant) et dans le navigateur (retrait d'un autre favori : Sheng Tai 1,68 $/lb reste en tête).
+- Preuves : 18 tests nouveaux ; balayage de 50 recherches réelles (146/2 623 écartées, relues) ; navigateur 1280 px : framboises 13 offres sans bûche ni eau ni thé, « Bon rabais » au-dessus de la cible 1,88 $, « Recherche… » pendant 5 s de latence, pas de « (0) ».

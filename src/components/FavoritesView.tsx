@@ -55,6 +55,7 @@ import { formatCAD, normalizeSearchText } from "@/lib/pricing";
 import { gaugePercentInRange, listedPriceRange, summaryForShownOffers } from "@/lib/listed-offers";
 import { analyticsCacheKey, analyticsRequestParams } from "@/lib/analytics-request";
 import { formatScore10, offerScore10 } from "@/lib/offer-score";
+import { favoriteSignal, type RadarSignal } from "@/lib/favorite-signal";
 import {
   analyzeProductAnatomy,
   suggestFavoriteCategory,
@@ -147,7 +148,6 @@ const PANTRY_CATEGORIES: Array<{ id: FavoriteProductCategory; emoji: string }> =
   { id: "Autres", emoji: "🏷️" },
 ];
 
-type RadarSignal = "buy" | "ok" | "wait" | "none";
 
 interface EnrichedWatchOffer {
   item: FlyerItem;
@@ -183,7 +183,9 @@ function evaluateWatchProduct(
   rawOffers: FlyerItem[],
   timingFilter: OfferTimingFilter,
   defaultSort: FavoriteOfferSort,
-  now: Date
+  now: Date,
+  /** Audit déc. 2026 (§9.3) : la recherche de ce favori n'a pas encore répondu. */
+  pending = false
 ): EvaluatedWatchRow {
   const category: FavoriteProductCategory =
     fav.category ?? suggestFavoriteCategory(fav.label || fav.query);
@@ -252,16 +254,18 @@ function evaluateWatchProduct(
       filterPills,
       best: null,
       signal: "none",
-      signalBadge:
-        filteredOutCount > 0
+      signalBadge: pending
+        ? "⏳ Recherche…"
+        : filteredOutCount > 0
           ? "🎛️ Filtré (0 exact)"
           : bestUp
             ? `🟣 Sem. proc. (${upcomingPreviewOffers.length})`
             : timingFilter === "upcoming"
               ? "⚪ Pas en avant-première"
               : "⚪ Hors circulaire",
-      signalReason:
-        filteredOutCount > 0
+      signalReason: pending
+        ? "Recherche dans les circulaires du Québec en cours…"
+        : filteredOutCount > 0
           ? `${filteredOutCount} offre${filteredOutCount > 1 ? "s" : ""} masquée${filteredOutCount > 1 ? "s" : ""} par tes filtres personnalisés — élargis en mode Général si besoin.`
           : bestUp
             ? `Pas en spécial aujourd'hui, mais ${upcomingPreviewOffers.length} offre${upcomingPreviewOffers.length > 1 ? "s" : ""} dès la semaine prochaine (${bestUp.item.priceDisplay} chez ${bestUp.item.merchant}) !`
@@ -275,46 +279,24 @@ function evaluateWatchProduct(
   }
 
   const bestPrice = best.item.price;
-  const hitTarget =
-    fav.targetPrice !== null &&
-    (bestPrice <= fav.targetPrice ||
-      (best.anatomy.perContainerPrice !== null &&
-        fav.targetPrice <= 4 &&
-        best.anatomy.perContainerPrice <= fav.targetPrice));
-
-  let signal: RadarSignal;
-  let signalBadge: string;
-  let signalReason: string;
-  let gaugePct: number;
-
-  if (hitTarget) {
-    signal = "buy";
-    signalBadge = "🟢 Objectif atteint !";
-    signalReason = `Sous ta cible de ${formatCAD(fav.targetPrice)} chez ${best.item.merchant}.`;
-    gaugePct = 14;
-  } else if (best.score10 >= 8.2) {
-    signal = "buy";
-    signalBadge = "🟢 Fais le plein !";
-    signalReason = `Excellente aubaine (${formatScore10(best.score10)}/10) chez ${best.item.merchant}.`;
-    gaugePct = 18;
-  } else if (
-    best.score10 >= 6.8 ||
-    (fav.targetPrice !== null && bestPrice <= fav.targetPrice * 1.15)
-  ) {
-    signal = "ok";
-    signalBadge = "🟡 Prix correct";
-    signalReason = fav.targetPrice
-      ? `Légèrement au-dessus de ta cible (${formatCAD(fav.targetPrice)}).`
-      : `Bon prix courant (${formatScore10(best.score10)}/10).`;
-    gaugePct = 46;
-  } else {
-    signal = "wait";
-    signalBadge = "🔴 Attends";
-    signalReason = fav.targetPrice
-      ? `Encore loin de ta cible (${formatCAD(fav.targetPrice)}) — patiente un peu.`
-      : "Rabais modeste cette semaine — mieux vaut attendre un vrai spécial.";
-    gaugePct = 78;
-  }
+  // Audit déc. 2026 (§9.3) : au-dessus de ta cible, jamais « Fais le plein ! » ni « En aubaine ».
+  const {
+    signal,
+    badge: signalBadge,
+    reason: signalReason,
+    hitTarget,
+  } = favoriteSignal({
+    targetPrice: fav.targetPrice,
+    bestPrice,
+    perContainerPrice: best.anatomy.perContainerPrice,
+    score10: best.score10,
+    merchant: best.item.merchant,
+  });
+  // Même jauge que la fiche (§9.1) : position du meilleur prix parmi les offres listées.
+  const listedRange = listedPriceRange(enriched.map((o) => o.item));
+  const gaugePct =
+    gaugePercentInRange(bestPrice, listedRange.minPrice, listedRange.maxPrice) ??
+    (signal === "buy" ? 14 : signal === "ok" ? 46 : 78);
 
   const urgencyRank =
     signal === "buy" ? 0 : fav.pantryStatus === "low" ? 1 : signal === "ok" ? 2 : 3;
@@ -509,13 +491,24 @@ export function FavoritesView({
     const now = new Date();
     return favoriteProducts
       .map((fav) =>
-        evaluateWatchProduct(fav, rawByFavId[fav.id] ?? [], timingFilter, defaultOfferSort, now)
+        evaluateWatchProduct(
+          fav,
+          rawByFavId[fav.id] ?? [],
+          timingFilter,
+          defaultOfferSort,
+          now,
+          checking && rawByFavId[fav.id] === undefined
+        )
       )
       .sort((a, b) => a.urgencyRank - b.urgencyRank);
-  }, [favoriteProducts, rawByFavId, timingFilter, defaultOfferSort]);
+  }, [favoriteProducts, rawByFavId, timingFilter, defaultOfferSort, checking]);
 
   const buyCount = useMemo(
     () => evaluatedRows.filter((r) => r.signal === "buy").length,
+    [evaluatedRows]
+  );
+  const targetCount = useMemo(
+    () => evaluatedRows.filter((r) => r.hitTarget).length,
     [evaluatedRows]
   );
   const lowPantryCount = useMemo(
@@ -528,6 +521,7 @@ export function FavoritesView({
     return evaluatedRows.filter((row) => {
       if (collectionFilter === "all" || collectionFilter === "stores") return true;
       if (collectionFilter === "buy") return row.signal === "buy";
+      if (collectionFilter === "target") return row.hitTarget;
       if (collectionFilter === "low") return row.fav.pantryStatus === "low";
       return row.category === collectionFilter;
     });
@@ -2011,7 +2005,12 @@ export function FavoritesView({
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
           {[
             { id: "all", label: `Tous (${favoriteProducts.length})` },
-            { id: "buy", label: `🟢 En aubaine (${buyCount})` },
+            // Audit déc. 2026 (§9.3) : pas de faux « (0) » pendant la recherche ; « Cible atteinte »
+            // compte à part les favoris dont le prix est sous ta cible.
+            { id: "buy", label: `🟢 En aubaine (${checking ? "…" : buyCount})` },
+            ...(targetCount > 0 || favoriteProducts.some((f) => f.targetPrice !== null)
+              ? [{ id: "target", label: `🎯 Cible atteinte (${checking ? "…" : targetCount})` }]
+              : []),
             { id: "low", label: `🧺 Bientôt vide (${lowPantryCount})` },
             ...PANTRY_CATEGORIES.filter((c) =>
               evaluatedRows.some((r) => r.category === c.id)

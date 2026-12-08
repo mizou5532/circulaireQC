@@ -494,9 +494,10 @@ export function AppShell() {
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
+    // Un message long reste le temps d'être lu (≈ 15 caractères par seconde, 7 s au plus).
     setTimeout(() => {
       setToast((curr) => (curr === msg ? null : curr));
-    }, 2600);
+    }, Math.min(7000, Math.max(2600, msg.length * 65)));
   }, []);
 
   // ==================== V4.3 — NAVIGATION UNIVERSELLE DES OFFRES ====================
@@ -1476,7 +1477,9 @@ export function AppShell() {
           ...prev,
           favoriteProducts: prev.favoriteProducts.filter((p) => p.id !== existing.id),
         }));
-        showToast(`Retiré de Mes Favoris`);
+        // Audit déc. 2026 (§9.3) : un favori = un produit, suivi dans tous les magasins ; toutes ses
+        // offres basculent ensemble et comptent pour 1 favori. Le message le dit.
+        showToast(`Retiré de Mes Favoris : « ${existing.label} » (toutes ses offres)`);
         return;
       }
       const plan = resolveFavoriteComparisonPlan({
@@ -1506,8 +1509,8 @@ export function AppShell() {
       }));
       showToast(
         targetPrice
-          ? `⭐ Suivi dans Mes Favoris : ${query} — cible ≤ ${formatCAD(targetPrice)} (le prix de cette offre ; modifiable dans Favoris)`
-          : `⭐ Suivi dans Mes Favoris (${query}) !`
+          ? `⭐ « ${cleanLabel} » suivi dans tous les magasins (toutes ses offres = 1 favori) — cible ≤ ${formatCAD(targetPrice)}, le prix de cette offre, modifiable dans Favoris`
+          : `⭐ « ${cleanLabel} » suivi dans tous les magasins (toutes ses offres = 1 favori)`
       );
     },
     [profile.favoriteProducts, commitProfileImmediately, showToast]

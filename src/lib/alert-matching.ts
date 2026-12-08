@@ -1,6 +1,7 @@
 import { matchesOfferTimingFilter, resolveOfferTiming } from "./offer-timing";
 import { sortPlannerOffers } from "./planner-engine";
 import { normalizeSearchText } from "./pricing";
+import { classifyProductIdentity } from "./product-matcher";
 import { detectQueryIntentLoose, matchesQueryIntent, passesFoodGuard } from "./query-relevance";
 import { isStrictlyRelevantToQuery as matchesQueryTokens } from "./search-taxonomy";
 import type { FlyerItem, OfferTimingFilter } from "./types";
@@ -49,6 +50,60 @@ export function parseAlertInput(raw: string, explicitTarget?: string | null): Pa
   };
 }
 
+/**
+ * Audit déc. 2026 (§9.3) — Le produit suivi doit être le produit lui-même, pas une saveur, un
+ * ingrédient ni un article d'un lot mêlé : « framboises » ≠ « Bûche pistache framboise »,
+ * « Eau pétillante framboise », « Croissant aux framboises », « Citrons, carottes, tomates et framboise ».
+ * Un produit « porteur » nommé dans la requête reste permis (« eau pétillante framboise »).
+ */
+const CARRIER_WORDS =
+  /\b(buches?|eaux?|thes? (?:glaces?|verts?|noirs?)|tisanes?|infusions?|jus|cocktails?|limonades?|sodas?|kombuchas?|smoothies?|nectars?|croissants?|muffins?|gateaux?|tartes?|tartelettes?|mousses?|yog(?:h|ou)?urts?|yaourts?|kefirs?|confitures?|gelees?|tartinades?|sirops?|sorbets?|cremes?|cereales?|biscuits?|galettes?|beignes?|beignets?|crepes?|gaufres?|poudings?|compotes?|vinaigrettes?|sauces?|pizzas?|bonbons?|croustilles?|craquelins?|chocolats?|chaussons?|brioches?|pains?|bagels?|scones?|sucettes?|popsicles?)\b/g;
+const FLAVOR_CONNECTOR = /(?:^|\s)(?:aux?|a la|a l'|saveurs?|parfums?|gouts?|aromes?|aromatisee?s?)\s*$/;
+const QUERY_STOP_WORDS = new Set(["de", "du", "des", "la", "le", "les", "et", "ou", "au", "aux", "a", "en"]);
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+export function isOnlyMentionedIn(name: string, query: string): boolean {
+  // Une marque (« Red Bull », « Tropicana ») se trouve dans « Boisson énergisante Red Bull » : pas une saveur.
+  if (classifyProductIdentity({ name: query, price: null }).brand) return false;
+  const queryNorm = normalizeSearchText(query).replace(/[’]/g, "'");
+  const queryWords = queryNorm.split(/[^a-z0-9']+/).filter((w) => w.length >= 2 && !QUERY_STOP_WORDS.has(w));
+  // « framboises » trouve aussi « framboise » (singulier dans le titre).
+  const head = queryWords[0]?.length > 4 ? queryWords[0].replace(/[sx]$/, "") : queryWords[0];
+  if (!head) return false;
+  const headRe = new RegExp(`(?:^|[^a-z0-9])${escapeRegExp(head)}`, "g");
+  let found = false;
+  // Chaque mention compte : « Tartinade de fromage OU … fromage à la crème » reste du fromage.
+  // « Au Pain Doré » est une boulangerie, pas une saveur.
+  const nameNorm = normalizeSearchText(name).replace(/[’]/g, "'").replace(/\bau pain dore\b/g, "aupaindore");
+  for (const segment of nameNorm.split("|")) {
+    for (const match of segment.matchAll(headRe)) {
+      found = true;
+      const prefix = segment.slice(0, match.index + (match[0].length - head.length));
+      if (!isMentionPrefix(prefix, queryNorm)) return false;
+    }
+  }
+  return found;
+}
+
+function isMentionPrefix(prefix: string, queryNorm: string): boolean {
+  if (!prefix.trim()) return false;
+  // « Boisson à l'eau pétillante », « Boisson au café » : la boisson EST le produit.
+  if (/(?:^|\s)boissons? (?:aux?|a la|a l'|de|d')\s*$/.test(prefix)) return false;
+  // « Croissant fourré aux framboises », « Croustilles saveur ketchup »
+  if (FLAVOR_CONNECTOR.test(prefix)) return true;
+  // « Bûche pistache framboise », « Eau pétillante framboise », « Thé glacé (framboise/…) ».
+  // Seulement dans le même choix : « Bagels OU muffins anglais », « Crème sure …, fromage cottage ».
+  const clause = prefix.split(/,|\)|\bou\b/).pop() ?? "";
+  for (const carrier of clause.match(CARRIER_WORDS) ?? []) {
+    if (!queryNorm.includes(carrier)) return true;
+  }
+  // Lot mêlé « Citrons, carottes, tomates et framboise » (une liste « A, B ou C » reste un choix).
+  return /,[^,]*\bet\s*$/.test(prefix);
+}
+
 export function selectAlertMatches(
   items: FlyerItem[],
   query: string,
@@ -67,6 +122,7 @@ export function selectAlertMatches(
       const timing = resolveOfferTiming(it, now);
       if (!matchesOfferTimingFilter(timing, timingFilter, includeExpired)) return false;
     }
+    if (isOnlyMentionedIn(it.name, query)) return false;
     if (hasIntent) return matchesQueryIntent(it, query, { loose: true });
     return matchesQueryTokens(it, query);
   });
