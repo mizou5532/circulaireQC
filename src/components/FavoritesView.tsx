@@ -31,7 +31,7 @@ import {
   Zap,
 } from "lucide-react";
 import { parseAlertInput, selectAlertMatches } from "@/lib/alert-matching";
-import { getClientCache, setClientCache } from "@/lib/client-cache";
+import { getClientCache, getStaleClientCache, setClientCache } from "@/lib/client-cache";
 import { dedupeFavoriteMerchants } from "@/lib/dedupe";
 import {
   applyFavoriteProductFilters,
@@ -452,7 +452,9 @@ export function FavoritesView({
   const cachedRawByFavId = useMemo(() => {
     void cacheTick;
     return favoriteProducts.length
-      ? getClientCache<Record<string, FlyerItem[]>>(favSignature)
+      ? // PERF-3 : dernier résultat connu (gardé sur l'appareil) pendant la mise à jour.
+        getClientCache<Record<string, FlyerItem[]>>(favSignature) ??
+          getStaleClientCache<Record<string, FlyerItem[]>>(favSignature)
       : {};
   }, [favoriteProducts.length, favSignature, cacheTick]);
   const rawByFavId = useMemo(() => cachedRawByFavId ?? {}, [cachedRawByFavId]);

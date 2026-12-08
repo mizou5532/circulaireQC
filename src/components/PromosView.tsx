@@ -32,7 +32,7 @@ import {
 import { selectAlertMatches } from "@/lib/alert-matching";
 import type { DefaultPromosSortId } from "@/lib/appearance";
 import { offerPeekFromFlyerItem, type OfferPeek } from "@/lib/offer-navigation";
-import { getClientCache, setClientCache } from "@/lib/client-cache";
+import { getClientCache, getStaleClientCache, setClientCache } from "@/lib/client-cache";
 import { isHalalBadgedDeal } from "@/lib/deal-filters";
 import { resolveFavoriteComparisonPlan } from "@/lib/favorite-filters";
 import { classifyFlyerSchedule, resolveOfferTiming } from "@/lib/offer-timing";
@@ -600,7 +600,11 @@ export function PromosView({
   void cacheTick;
   // Le dernier rapport reçu reste affiché quand le cache expire : jamais d'écran vide en pleine visite.
   const data =
-    getClientCache<WeeklyPromosResponse>(cacheKey) ?? lastPromosByKey.get(cacheKey) ?? null;
+    getClientCache<WeeklyPromosResponse>(cacheKey) ??
+    lastPromosByKey.get(cacheKey) ??
+    // PERF-3 : après un rechargement, le dernier rapport gardé sur l'appareil (≤ 24 h).
+    getStaleClientCache<WeeklyPromosResponse>(cacheKey) ??
+    null;
   const loading = !data && !errorMsg;
 
   useEffect(() => {

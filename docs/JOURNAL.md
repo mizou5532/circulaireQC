@@ -76,3 +76,8 @@ Une entrée : `## AAAA-MM-JJ HH:MM — titre`, puis 2 à 5 lignes.
 - Cause : `AppShell.tsx` détruisait la vue à chaque changement d'onglet (`{activeTab === … && <Vue/>}`).
 - Correctif : `TabPanel` (`<Activity>` + garde d'erreur par onglet) pour Aubaines, Comparer, Planificateur, Ma liste, Favoris, Budget ; défilement mémorisé par onglet ; `use-resettable-state.ts` (réglages par défaut toujours appliqués) ; FavoritesView suit le favori ciblé.
 - Preuves : Chromium 1280 clair et 375 sombre : retour aux Aubaines 0 squelette, filtre « poulet » et défilement (810 / 1500 px) conservés ; Comparer garde « beurre » (12 offres) ; 1re visite d'un onglet en haut de page ; tour des onglets ×2 sans erreur ; anciens parcours (§9.4, §7.6, §7.5, §6.2, §6.3) OK ; 503/503.
+
+## 2026-12-08 01:30 — PERF-3 : données gardées sur l'appareil
+- Cause : `client-cache.ts` = mémoire seulement, vidée à chaque rechargement.
+- Correctif : `client-cache.ts` (IndexedDB, `getStaleClientCache`, `hydrateClientCacheWithin`), `AppShell.tsx` (relecture avant les onglets, liste des circulaires périmée affichée pendant la mise à jour), PromosView, CompareView, RecordsStrip, TopDealsStrip, FavoritesView (dernier résultat connu affiché).
+- Preuves : 4 tests nouveaux ; Chromium (service worker bloqué, `/api/promos` et `/api/flyers` ralentis à 10 s au rechargement) : Aubaines affichées en 0,8 s sans squelette, à 1280 clair et 375 sombre ; données fraîches → 0 appel réseau ; horloge +20 min → affichage immédiat puis 1 appel de mise à jour ; anciens parcours OK ; 507/507.

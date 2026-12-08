@@ -11,7 +11,7 @@ import {
   Scale,
   Store,
 } from "lucide-react";
-import { getClientCache, setClientCache } from "@/lib/client-cache";
+import { getClientCache, getStaleClientCache, setClientCache } from "@/lib/client-cache";
 import type { FlyerItem, GroceryAisle } from "@/lib/types";
 
 interface TopDealsStripProps {
@@ -55,7 +55,9 @@ export function TopDealsStrip({
   const requestKey = `deals:${postalCode}:${aisle}:${halalOnly ? "1" : "0"}`;
 
   void cacheTick;
-  const cachedDeals = getClientCache<FlyerItem[]>(requestKey);
+  // PERF-3 : dernière réponse connue affichée pendant la mise à jour.
+  const cachedDeals =
+    getClientCache<FlyerItem[]>(requestKey) ?? getStaleClientCache<FlyerItem[]>(requestKey);
   const deals = cachedDeals ?? [];
   const loading = cachedDeals === undefined;
 

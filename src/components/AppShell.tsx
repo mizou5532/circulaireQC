@@ -29,7 +29,12 @@ import {
   normalizeAppearance,
   type UserAppearanceSettings,
 } from "@/lib/appearance";
-import { getClientCache, setClientCache } from "@/lib/client-cache";
+import {
+  getClientCache,
+  getStaleClientCache,
+  hydrateClientCacheWithin,
+  setClientCache,
+} from "@/lib/client-cache";
 import {
   DEFAULT_FLYER_DEVICE_NAV_PREFS,
   loadDeviceFlyerNavPrefs,
@@ -790,6 +795,10 @@ export function AppShell() {
         }
       }
 
+      // Audit déc. 2026 (PERF-3) : relire les données gardées sur l'appareil AVANT le 1er affichage
+      // des onglets (au plus 0,6 s) : circulaires, Aubaines et recherches s'affichent tout de suite.
+      await hydrateClientCacheWithin(600);
+
       if (cancelled) return;
       const initialAppearance = normalizeAppearance(initial.appearance);
       profileRef.current = initial;
@@ -1004,8 +1013,22 @@ export function AppShell() {
       };
     }
 
+    // PERF-3 : dernière liste connue (gardée sur l'appareil) affichée pendant la mise à jour.
+    const stale = getStaleClientCache<{ flyers: FlyerSummary[]; dbStats?: typeof dbStats }>(cacheKey);
+    if (stale) {
+      Promise.resolve().then(() => {
+        if (cancelled) return;
+        setFlyers(stale.flyers);
+        if (stale.dbStats) setDbStats(stale.dbStats);
+        setFlyersLoading(false);
+      });
+    }
+
     fetch(`/api/flyers?postalCode=${encodeURIComponent(profile.postalCode)}`)
-      .then((res) => res.json())
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json();
+      })
       .then((data: { flyers?: FlyerSummary[]; dbStats?: typeof dbStats }) => {
         if (cancelled) return;
         const list = data.flyers ?? [];
@@ -2043,6 +2066,9 @@ export function AppShell() {
           }`}
         >
           <div className="flex-1 min-w-0">
+            {/* PERF-3 : rien n'est monté avant la relecture du profil et des données de l'appareil
+                (sinon chaque onglet partait chercher sur le réseau avec le profil par défaut). */}
+            {hydrated && (
             <ErrorBoundary label="cet onglet" resetKey={activeTab}>
             {activeTab === "circulaires" &&
               (splitViewActive ? (
@@ -2503,6 +2529,7 @@ export function AppShell() {
               />
             </TabPanel>
             </ErrorBoundary>
+            )}
           </div>
 
           {/* Desktop Persistent Live Multi-List Sidebar */}

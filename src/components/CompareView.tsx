@@ -25,7 +25,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { getClientCache, setClientCache } from "@/lib/client-cache";
+import { getClientCache, getStaleClientCache, setClientCache } from "@/lib/client-cache";
 import { filterCompareItems, REFINEMENT_LABELS } from "@/lib/compare-view";
 import type { SearchTruncation } from "@/lib/flipp";
 import { resolveOfferTiming } from "@/lib/offer-timing";
@@ -203,7 +203,12 @@ export function CompareView({
 
   const searchResult = useMemo(() => {
     void cacheTick;
-    return getClientCache<CachedSearch>(searchKey) ?? lastSearchByKey.get(searchKey) ?? null;
+    return (
+      getClientCache<CachedSearch>(searchKey) ??
+      lastSearchByKey.get(searchKey) ??
+      getStaleClientCache<CachedSearch>(searchKey) ??
+      null
+    );
   }, [searchKey, cacheTick]);
 
   const rawItems = useMemo(() => searchResult?.items ?? [], [searchResult]);

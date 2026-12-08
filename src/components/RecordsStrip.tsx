@@ -13,7 +13,7 @@ import {
   Store,
   Trophy,
 } from "lucide-react";
-import { getClientCache, setClientCache } from "@/lib/client-cache";
+import { getClientCache, getStaleClientCache, setClientCache } from "@/lib/client-cache";
 import { formatCAD } from "@/lib/pricing";
 import type {
   FavoriteMerchant,
@@ -58,7 +58,9 @@ export function RecordsStrip({
 
   const requestKey = `records:v1:${postalCode}:${halalOnly ? "1" : "0"}:${favMerchantParam}`;
   void cacheTick;
-  const cached = getClientCache<WeeklyRecordsResponse>(requestKey);
+  // PERF-3 : dernière réponse connue affichée pendant la mise à jour.
+  const cached =
+    getClientCache<WeeklyRecordsResponse>(requestKey) ?? getStaleClientCache<WeeklyRecordsResponse>(requestKey);
   const loading = cached === undefined;
 
   useEffect(() => {
