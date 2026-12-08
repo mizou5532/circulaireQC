@@ -387,7 +387,11 @@ export interface ItemClassification {
   skinStyle: SkinStyle;
   pricingMode: PricingMode;
   dairyStyle: "salted" | "unsalted" | "block" | "shredded" | "slices" | "lactose_free" | null;
-  beefLean: "extra_lean" | "lean" | "medium" | null;
+  /**
+   * Teneur en gras du bœuf haché. `unspecified` : bœuf haché nature dont l'offre ne précise pas le gras
+   * (audit déc. 2026 §5.3 : la facette doit couvrir toutes les offres, pas seulement celles qui le disent).
+   */
+  beefLean: "extra_lean" | "lean" | "medium" | "regular" | "unspecified" | null;
   coffeeForm: "beans" | "ground" | "pods" | "instant" | null;
   produceForm: "fresh" | "frozen" | "canned" | null;
   shortTag: { emoji: string; label: string; tone: "emerald" | "amber" | "slate" | "blue" } | null;
@@ -398,7 +402,11 @@ function normText(s: string): string {
   return s
     .toLowerCase()
     .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "");
+    .replace(/[\u0300-\u036f]/g, "")
+    // Audit déc. 2026 (§5.3) : « BŒUF » s'écrit souvent avec la ligature ; sans ce remplacement,
+    // « Bœuf haché mi-maigre » n'était reconnu ni comme viande ni comme bœuf haché.
+    .replace(/œ/g, "oe")
+    .replace(/æ/g, "ae");
 }
 
 export function classifyItemAttributes(item: FlyerItem): ItemClassification {
@@ -407,11 +415,17 @@ export function classifyItemAttributes(item: FlyerItem): ItemClassification {
   );
   const titleOnly = normText(item.name);
 
+  const meatWordRe =
+    /\b(poulet|poitrine|cuisse|pilon|aile|dinde|dindon|boeuf|steak|hache|veau|agneau|porc|saumon|truite|crevette|chicken|beef|pork|turkey)\b/;
+  // « BŒUF » se lit maintenant (ligature) ; pour garder le reste tel quel, un plat préparé
+  // (« mini sandwichs Reuben », « plateau d'arancini ») ne devient pas une viande à cause d'un
+  // « bœuf » écrit seulement dans sa description.
+  const ligatureOnlyInDescription =
+    /\b(sandwichs?|plateaux?|arancini|wraps?)\b/.test(titleOnly) &&
+    !meatWordRe.test(titleOnly) &&
+    !meatWordRe.test(full.replace(/\bboeuf\b/g, " "));
   const isMeatOrPoultry =
-    item.aisle === "Viandes & poissons" ||
-    /\b(poulet|poitrine|cuisse|pilon|aile|dinde|dindon|boeuf|steak|hache|veau|agneau|porc|saumon|truite|crevette|chicken|beef|pork|turkey)\b/.test(
-      full
-    );
+    item.aisle === "Viandes & poissons" || (meatWordRe.test(full) && !ligatureOnlyInDescription);
 
   // 1. Preparation Form (critical to separate raw chicken breast from sliced deli roast or frozen nuggets!)
   let prepForm: PrepForm = "other";
@@ -497,19 +511,33 @@ export function classifyItemAttributes(item: FlyerItem): ItemClassification {
   else if (/\b(sans lactose|lactose free|lactose-free)\b/.test(full)) dairyStyle = "lactose_free";
   else if (/\b(bloc|brique|brick|block|cheddar|mozzarella)\b/.test(full)) dairyStyle = "block";
 
-  // 6. Beef lean grade
-  let beefLean: ItemClassification["beefLean"] = null;
-  if (/\b(extra-maigre|extra maigre|extra lean)\b/.test(full)) beefLean = "extra_lean";
-  else if (/\b(mi-maigre|mi maigre|medium)\b/.test(full)) beefLean = "medium";
-  else if (/\b(maigre|lean)\b/.test(full)) beefLean = "lean";
+  // 6. Beef lean grade — le titre d'abord (la description énumère souvent les autres formats offerts).
+  const isPlainGroundBeef =
+    /\b(boeuf|beef)\b/.test(titleOnly) &&
+    /\b(hache|hachee|haches|hachees|ground)\b/.test(titleOnly) &&
+    !/\b(porc|pork|veau|veal|agneau|lamb|poulet|chicken|dinde|turkey|melange|blend|duo|simili|vegetal|vegetale|vegetalien|plantes?|plant|beyond|burgers?|galettes?|boulettes?|sauces?|lasagnes?|tourtieres?|pates?|chili|empanadas?|samoussas?|tacos?|pizzas?|soupes?|repas|cigares?|pains? de viande)\b/.test(
+      titleOnly
+    );
+  const leanOf = (t: string): ItemClassification["beefLean"] => {
+    if (/\b(extra-maigre|extra maigre|extra lean)\b/.test(t)) return "extra_lean";
+    if (/\b(mi-maigre|mi maigre|medium)\b/.test(t)) return "medium";
+    if (/\b(maigre|lean)\b/.test(t)) return "lean";
+    if (isPlainGroundBeef && /\b(regulier|ordinaire|regular)\b/.test(t)) return "regular";
+    return null;
+  };
+  let beefLean: ItemClassification["beefLean"] = leanOf(titleOnly) ?? leanOf(full);
+  if (!beefLean && isPlainGroundBeef) beefLean = "unspecified";
 
-  // 7. Coffee form
-  let coffeeForm: ItemClassification["coffeeForm"] = null;
-  if (/\b(capsule|capsules|k-cup|kcup|dosette|nespresso|keurig|tassimo)\b/.test(full))
-    coffeeForm = "pods";
-  else if (/\b(grain|grains|whole bean)\b/.test(full)) coffeeForm = "beans";
-  else if (/\b(instantane|instant)\b/.test(full)) coffeeForm = "instant";
-  else if (/\b(moulu|moulue|ground|filtre)\b/.test(full)) coffeeForm = "ground";
+  // 7. Coffee form — le titre d'abord : « CAFÉ EN GRAINS » dont la description mentionne aussi
+  // « capsules K-Cup » reste du café en grains (audit déc. 2026 §5.1).
+  const coffeeFormOf = (t: string): ItemClassification["coffeeForm"] => {
+    if (/\b(capsule|capsules|k-cup|kcup|dosette|nespresso|keurig|tassimo)\b/.test(t)) return "pods";
+    if (/\b(grain|grains|whole bean)\b/.test(t)) return "beans";
+    if (/\b(instantane|instant)\b/.test(t)) return "instant";
+    if (/\b(moulu|moulue|ground|filtre)\b/.test(t)) return "ground";
+    return null;
+  };
+  const coffeeForm: ItemClassification["coffeeForm"] = coffeeFormOf(titleOnly) ?? coffeeFormOf(full);
 
   // 8. Produce form
   let produceForm: ItemClassification["produceForm"] = null;
@@ -530,6 +558,16 @@ export function classifyItemAttributes(item: FlyerItem): ItemClassification {
       shortTag = { emoji: "🥫", label: "Conserve / bouillon", tone: "slate" };
     } else if (prepForm === "marinated_cooked") {
       shortTag = { emoji: "🥘", label: "Mariné / prêt-à-cuire", tone: "amber" };
+    } else if (isPlainGroundBeef && beefLean) {
+      // Audit déc. 2026 (§5.3) : le gras se voit dans le classement (extra-maigre ≠ mi-maigre).
+      const leanLabel: Record<NonNullable<ItemClassification["beefLean"]>, string> = {
+        extra_lean: "Frais · Extra-maigre",
+        lean: "Frais · Maigre",
+        medium: "Frais · Mi-maigre",
+        regular: "Frais · Régulier",
+        unspecified: "Frais · Gras non précisé",
+      };
+      shortTag = { emoji: "🥩", label: leanLabel[beefLean], tone: beefLean === "unspecified" ? "slate" : "emerald" };
     } else if (boneStyle === "boneless") {
       shortTag = {
         emoji: "✨",
@@ -749,6 +787,8 @@ export function buildRefinementSteps(
         extra_lean: { emoji: "🥩", label: "Extra-maigre" },
         lean: { emoji: "🥩", label: "Maigre" },
         medium: { emoji: "🥩", label: "Mi-maigre" },
+        regular: { emoji: "🥩", label: "Régulier" },
+        unspecified: { emoji: "❔", label: "Non précisé" },
       };
       steps.push({
         key: "beefLean",

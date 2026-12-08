@@ -555,6 +555,17 @@ body {
 :root[data-color-mode="dark"] .bg-\[\#181C1A\]:not(.qc-keep-light):not(.qc-keep-light *) {
   background-color: #273532;
 }
+/* Audit déc. 2026 : panneaux en dégradé clair (« Affiner … étape par étape », bandeaux
+   Aubaines / Favoris / Réglages). Sans ceci, ils restaient clairs en sombre et leurs
+   textes (déjà passés en encre claire) devenaient illisibles. */
+:root[data-color-mode="dark"] .from-\[\#F4FAF7\]:not(.qc-keep-light):not(.qc-keep-light *),
+:root[data-color-mode="dark"] .from-\[\#F3FAF7\]:not(.qc-keep-light):not(.qc-keep-light *),
+:root[data-color-mode="dark"] .from-\[\#FFF6F2\]:not(.qc-keep-light):not(.qc-keep-light *) {
+  /* Seulement ces panneaux : la zone d'image des records (from-white to-[#FAF8F4]) reste claire. */
+  --tw-gradient-from: var(--bg-card);
+  --tw-gradient-via: var(--bg-card);
+  --tw-gradient-to: var(--bg-subtle);
+}
 
 /* Keep cashier proof, loyalty barcodes & store logos crisp bright white in dark mode */
 .qc-keep-light {

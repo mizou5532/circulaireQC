@@ -260,7 +260,9 @@ const EXTRA_PATTERN_SERIES: Array<{
   },
   {
     include: /\bcrevettes?\b/,
-    exclude: /\b(croustille|chips|soupe|ramen|sauce)\b/,
+    // Audit déc. 2026 : rouleaux impériaux, dim sum, nouilles… aux crevettes ne sont pas des crevettes.
+    exclude:
+      /\b(croustilles?|chips|soupes?|ramens?|sauces?|rouleaux?|printemps|imperiaux|dim sum|dumplings?|wontons?|har gow|shao mai|siu mai|nouilles?|riz|pates?|pad thai|sushis?|salades?|pizzas?|craquelins?|crackers?|sechee?s?|seches?|tempura|panee?s?)\b/,
     series: {
       memberId: 79,
       labelFr: "Crevettes, 300 g (moy. Québec)",
@@ -381,7 +383,9 @@ const EXTRA_PATTERN_SERIES: Array<{
   },
   {
     include: /\bfarine\b/,
-    exclude: /\b(tortilla|pate|melange|gateau|biscuit)\b/,
+    // Audit déc. 2026 (§5.1) : la série « farine blanche » ne vaut pas pour la farine de maïs, de manioc…
+    exclude:
+      /\b(tortilla|pate|melange|gateau|biscuit|mais|masa|masarica|manioc|cassava|tapioca|riz|amandes?|pois chiches?|coco|sarrasin|seigle|epeautre|avoine|sans gluten|ble entier)\b/,
     series: {
       memberId: 59,
       labelFr: "Farine blanche, 2,5 kg (moy. Québec)",
@@ -403,7 +407,10 @@ const EXTRA_PATTERN_SERIES: Array<{
   },
   {
     include: /\briz\b/,
-    exclude: /\b(galette|croustille|gateau|pouding|vinaigre|nouille|boisson|lait|crisp|krispies)\b/,
+    // Audit déc. 2026 : riz à cuire seulement (ni cuiseur, ni vermicelles ou bâtonnets de riz, ni riz frit,
+    // ni « légumes en riz », ni plat « poulet et riz ») ; pluriels acceptés.
+    exclude:
+      /\b(galettes?|croustilles?|gateaux?|poudings?|puddings?|vinaigres?|nouilles?|boissons?|lait|crisps?|krispies|cuiseurs?|autocuiseurs?|vermicelles?|batonnets?|frits?|legumes|poulet|boeuf|porc|crevettes?|croutes?|assiettes?|brochettes?)\b/,
     series: {
       memberId: 94,
       labelFr: "Riz blanc, 2 kg (moy. Québec)",
@@ -471,6 +478,9 @@ export function matchStatCanQuebecSeries(params: {
     unitInfo: params.unitInfo,
   });
 
+  // Audit déc. 2026 (§5.1) : un lot « A OU B » de natures différentes n'a pas de moyenne officielle.
+  if (identity.isMixedLot) return null;
+
   // Special case: milk size selector (1L vs 2L vs 4L)
   if (identity.family === "milk_dairy") {
     const ml = params.unitInfo?.rawUnit === "ml" ? params.unitInfo.quantity : 2000;
@@ -524,8 +534,25 @@ export function matchStatCanQuebecSeries(params: {
     };
   }
 
-  if (identity.family !== "other") {
+  // Audit déc. 2026 (§5.1) : la série « fromage en bloc » est celle des fromages de tous les jours
+  // (cheddar, mozzarella, marbré…), pas du brie, de la feta ni de la raclette.
+  if (identity.family === "block_cheese" && !identity.kinds.includes("everyday")) return null;
+
+  // Familles fines ajoutées en déc. 2026 (farine, poisson en conserve, légumineuses) : elles gardent
+  // les séries par mots-clés qu'elles avaient quand elles étaient classées « other ».
+  const PATTERN_FAMILIES: ProductFamily[] = ["other", "flour", "canned_fish", "canned_legumes"];
+  if (!PATTERN_FAMILIES.includes(identity.family)) {
     return FAMILY_TO_STATCAN[identity.family] ?? null;
+  }
+
+  // Audit déc. 2026 : les séries par mots-clés visent des denrées de base, jamais un plat préparé
+  // (« salade grecque … oignons », « rouleaux impériaux aux crevettes », « plateau de sandwichs »).
+  if (
+    /\b(salades?|plateaux?|portions?|sandwichs?|rouleaux?|repas|assiettes?|pizzas?|soupes?|tartes?|quiches?|muffins?|gateaux?|raviolis?|boulettes?|dumplings?|wontons?|gyozas?|bouchees?)\b/.test(
+      normalizeSearchText(params.name)
+    )
+  ) {
+    return null;
   }
 
   // Fallback extra patterns only when product didn't land in an incompatible known family

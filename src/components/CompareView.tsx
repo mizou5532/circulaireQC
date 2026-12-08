@@ -25,7 +25,7 @@ import {
   X,
 } from "lucide-react";
 import { getClientCache, setClientCache } from "@/lib/client-cache";
-import { filterCompareItems } from "@/lib/compare-view";
+import { filterCompareItems, REFINEMENT_LABELS } from "@/lib/compare-view";
 import type { SearchTruncation } from "@/lib/flipp";
 import { resolveOfferTiming } from "@/lib/offer-timing";
 import { detectFlyerTraps, formatCAD } from "@/lib/pricing";
@@ -112,36 +112,6 @@ const DIETARY_FILTERS: Array<{ id: DietaryTag | "all"; label: string; emoji: str
 ];
 
 const PRESET_EMOJIS = ["🏪", "🚗", "🌙", "💰", "⭐", "🏠", "🥩", "🛒"];
-
-const REFINEMENT_LABELS: Record<string, string> = {
-  raw_fresh: "🥩 Viande fraîche",
-  deli_sliced: "🥪 Charcuterie / tranché",
-  breaded_frozen: "❄️ Pané / surgelé",
-  marinated_cooked: "🥘 Mariné / cuit",
-  canned_pantry: "🥫 Conserve / bouillon",
-  boneless: "✨ Désossée (sans os)",
-  bone_in: "🦴 Avec os / dos",
-  skinless: "✨ Sans peau",
-  skin_on: "🍗 Avec peau",
-  per_weight: "⚖️ Au poids ($/lb)",
-  fixed_pack: "📦 Emballage fixe",
-  salted: "🧂 Salé",
-  unsalted: "🧈 Non salé",
-  block: "🧀 En bloc",
-  shredded: "🧀 Râpé",
-  slices: "🥪 En tranches",
-  lactose_free: "🥛 Sans lactose",
-  extra_lean: "🥩 Extra-maigre",
-  lean: "🥩 Maigre",
-  medium: "🥩 Mi-maigre",
-  beans: "🫘 En grains",
-  ground: "☕ Moulu",
-  pods: "🧋 Capsules",
-  instant: "⚡ Instantané",
-  fresh: "🌱 Frais",
-  frozen: "❄️ Surgelé",
-  canned: "🥫 En conserve",
-};
 
 function tagToneClass(tone: "emerald" | "amber" | "slate" | "blue"): string {
   switch (tone) {

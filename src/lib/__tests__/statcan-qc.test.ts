@@ -62,3 +62,26 @@ describe("statcan-qc.ts — Official Statistics Canada Table 18-10-0245-01 Quebe
     assert.equal(scaledSmall, null);
   });
 });
+
+describe("statcan-qc.ts — audit déc. 2026 : la série « Riz blanc » ne vise que du riz", () => {
+  it("ni cuiseur à riz, ni vermicelles ou bâtonnets de riz, ni riz frit, ni légumes en riz, ni poulet et riz", () => {
+    for (const name of [
+      "Cuiseur à riz Micom de Salton 20 tasse",
+      "VERMICELLE DE RIZ LUCKY KOI | LUCKY KOI RICE VERMICELLI",
+      "BÂTONNETS DE RIZ 4 MM",
+      "RIZ FRIT AUX CREVETTES DE YANGZHOU(GRAND)",
+      "BULDAK RIZ FRIT EPICE",
+      "Légumes de base, légumes en riz ou à-côtés comme au restaurant Géant Vert",
+      "POULET ET RIZ",
+      "SÉRIES DE CROÛTE DE RIZ",
+    ]) {
+      assert.equal(matchStatCanQuebecSeries({ name })?.memberId === 94, false, `${name} : pas la série « Riz blanc »`);
+    }
+  });
+});
+
+describe("statcan-qc.ts — audit déc. 2026 : pas de série « Crevettes » pour un plat préparé", () => {
+  it("« BOULETTE POISSON FARCIE / RAVIOLI ASIAT CREVETTE » : aucune série", () => {
+    assert.equal(matchStatCanQuebecSeries({ name: "BOULETTE POISSON FARCIE/ RAVIOLI ASIAT CREVETTE, 454G", description: "(congelée)" }), null);
+  });
+});

@@ -102,3 +102,40 @@ export function filterCompareItems(raw: FlyerItem[], o: CompareFilterOptions): C
     excludedByRelevance,
   };
 }
+
+/**
+ * Libellé de la pastille d'un filtre de précision actif (« bœuf haché → 🥩 Maigre »).
+ * Chaque valeur que `buildRefinementSteps` peut proposer doit avoir le sien : sans lui, la pastille
+ * affichait le code interne (« regular », « unspecified »).
+ */
+export const REFINEMENT_LABELS: Record<string, string> = {
+  raw_fresh: "🥩 Viande fraîche",
+  deli_sliced: "🥪 Charcuterie / tranché",
+  breaded_frozen: "❄️ Pané / surgelé",
+  marinated_cooked: "🥘 Mariné / cuit",
+  canned_pantry: "🥫 Conserve / bouillon",
+  boneless: "✨ Désossée (sans os)",
+  bone_in: "🦴 Avec os / dos",
+  skinless: "✨ Sans peau",
+  skin_on: "🍗 Avec peau",
+  per_weight: "⚖️ Au poids ($/lb)",
+  fixed_pack: "📦 Emballage fixe",
+  salted: "🧂 Salé",
+  unsalted: "🧈 Non salé",
+  block: "🧀 En bloc",
+  shredded: "🧀 Râpé",
+  slices: "🥪 En tranches",
+  lactose_free: "🥛 Sans lactose",
+  extra_lean: "🥩 Extra-maigre",
+  lean: "🥩 Maigre",
+  medium: "🥩 Mi-maigre",
+  regular: "🥩 Régulier",
+  unspecified: "❔ Gras non précisé",
+  beans: "🫘 En grains",
+  ground: "☕ Moulu",
+  pods: "🧋 Capsules",
+  instant: "⚡ Instantané",
+  fresh: "🌱 Frais",
+  frozen: "❄️ Surgelé",
+  canned: "🥫 En conserve",
+};

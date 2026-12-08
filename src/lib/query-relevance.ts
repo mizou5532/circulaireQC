@@ -26,6 +26,11 @@ interface QueryIntent {
   excludes?: RegExp;
   /** Accepte un article classé « other » s'il respecte ce garde-fou (ex. poulet BBQ rôti au rayon viandes). */
   allowOther?: (titleNorm: string, identity: ProductIdentity) => boolean;
+  /**
+   * Audit déc. 2026 (§5.2) : écarte tout produit qui contient du porc (« côtes levées OU ailes de poulet »,
+   * « shao mai poulet/porc », « duo haché porc et bœuf ») des recherches de viande pure.
+   */
+  noPork?: boolean;
 }
 
 const CHICKEN_FAMILIES: ProductFamily[] = [
@@ -37,7 +42,14 @@ const CHICKEN_FAMILIES: ProductFamily[] = [
   "chicken_deli",
 ];
 
-const CHEESE_FAMILIES: ProductFamily[] = ["block_cheese", "shredded_cheese", "cream_cheese", "sliced_cheese"];
+const CHEESE_FAMILIES: ProductFamily[] = [
+  "block_cheese",
+  "shredded_cheese",
+  "cream_cheese",
+  "sliced_cheese",
+  // Audit déc. 2026 (§5.1) : Cheez Whiz et fromages fondus à tartiner ont leur propre famille.
+  "processed_cheese",
+];
 
 const QUERY_INTENTS: QueryIntent[] = [
   { id: "butter", test: /^beurres?(?: laitiers?| sale| non sale| doux)?$/, families: ["dairy_butter"] },
@@ -60,23 +72,33 @@ const QUERY_INTENTS: QueryIntent[] = [
     id: "coffee",
     test: /^cafes?(?: moulu| en grains| instantane)?$/,
     families: ["coffee_ground_beans", "coffee_pods", "coffee_instant"],
+    // Audit déc. 2026 : les boissons au café prêtes à boire ne sont plus du « café moulu » pour les
+    // comparaisons, mais restent trouvables avec la recherche « café ».
+    allowOther: (t) => /\bcafes?\b/.test(t) && /\b(boissons?|drinks?|frappuccinos?|lattes?|iced coffee)\b/.test(t),
   },
   {
     id: "chicken",
     test: /^poulets?$/,
     families: CHICKEN_FAMILIES,
+    noPork: true,
     allowOther: (t, id) =>
       id.aisle === "Viandes & poissons" &&
       /\b(poulets?|chicken)\b/.test(t) &&
       !/\b(soupe|bouillon|sandwich|sous-marin|sauce|assaisonnement|plumeur|pizza|repas)\b/.test(t),
   },
-  { id: "chicken_breast", test: /^poitrines? de poulet$/, families: ["chicken_breast_raw", "chicken_breaded_frozen", "chicken_deli"] },
+  {
+    id: "chicken_breast",
+    test: /^poitrines? de poulet$/,
+    families: ["chicken_breast_raw", "chicken_breaded_frozen", "chicken_deli"],
+    noPork: true,
+  },
   {
     id: "chicken_breaded",
     test: /^(?:pepites?|croquettes?|languettes?|lanieres?|popcorn)(?: (?:ou (?:pepites?|croquettes?|languettes?|lanieres?|burgers?) )*(?:de )?poulet(?: pane| panee| panes| panees| surgele| surgelee| surgeles)?)?$/,
     families: ["chicken_breaded_frozen"],
+    noPork: true,
   },
-  { id: "chicken_wings", test: /^ailes? de poulet$/, families: ["chicken_wings"] },
+  { id: "chicken_wings", test: /^ailes? de poulet$/, families: ["chicken_wings"], noPork: true },
   { id: "eggs", test: /^oeufs?$/, families: ["eggs"] },
   {
     id: "cheese",
@@ -86,7 +108,7 @@ const QUERY_INTENTS: QueryIntent[] = [
   },
   // « fromage cheddar » vise le cheddar en bloc / râpé (pas les « produits de fromage fondu » tranchés)
   { id: "cheddar", test: /^(?:fromage )?cheddar(?: fort| doux| mi-fort| marbre)?$/, families: ["block_cheese", "shredded_cheese"], requires: /\bcheddar\b/ },
-  { id: "ground_beef", test: /^boeuf hache$/, families: ["ground_beef"] },
+  { id: "ground_beef", test: /^boeuf hache$/, families: ["ground_beef"], noPork: true },
   { id: "bacon", test: /^bacon$/, families: ["bacon"] },
   { id: "salmon", test: /^saumons?$/, families: ["salmon_fresh", "salmon_smoked"] },
   { id: "yogurt", test: /^yog(?:ou|h)?urts?$/, families: ["yogurt"] },
@@ -183,7 +205,10 @@ export function matchesQueryIntent(
     return false;
   }
   const identity = identityOf(item);
-  if (intent.families.includes(identity.family)) return true;
+  if (intent.noPork && identity.containsPork) return false;
+  // Un lot « A OU B » reste trouvable par une recherche sur A comme sur B (`lotFamilies` = [family]
+  // pour un produit simple) ; c'est la fiche qui refuse de le comparer à un produit simple.
+  if (intent.families.some((f) => identity.lotFamilies.includes(f))) return true;
   if (identity.family === "other" && intent.allowOther) {
     return intent.allowOther(normalizeSearchText(item.name), identity);
   }

@@ -532,8 +532,20 @@ export function resolveFavoriteComparisonPlan(
     soft_drink: "boissons gazeuses",
   };
 
+  // Familles fines ajoutées en déc. 2026 (farine, poisson en conserve, friandises glacées…) : leur mot de
+  // famille ne distingue pas la sorte (farine de blé ≠ farine de maïs, thon ≠ sardines) ; le favori garde
+  // sa propre recherche, comme quand ces produits étaient classés « other ».
+  const FINE_FAMILIES = new Set<typeof identity.family>([
+    "flour",
+    "canned_fish",
+    "canned_legumes",
+    "ice_cream_novelty",
+    "processed_cheese",
+    "ground_meat_mix",
+    "plant_based_protein",
+  ]);
   const broadFamilyQuery =
-    identity.family !== "other" && identity.family !== "non_food"
+    identity.family !== "other" && identity.family !== "non_food" && !FINE_FAMILIES.has(identity.family)
       ? (FAMILY_INTENT_QUERY[identity.family] ?? smartQueries[0] ?? null)
       : null;
 

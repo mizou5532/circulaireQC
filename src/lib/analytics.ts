@@ -349,6 +349,10 @@ export async function buildProductAnalytics(params: {
     if (targetIdentity.family !== "other" && candIdentity.family !== targetIdentity.family) {
       continue;
     }
+    // Audit déc. 2026 (§5.1, §5.2) : ni lot « A OU B » de natures différentes, ni produit au porc,
+    // face à un produit simple qui n'en contient pas (même règle que evaluateProductMatch).
+    if (candIdentity.isMixedLot && !targetIdentity.isMixedLot) continue;
+    if (candIdentity.containsPork && !targetIdentity.containsPork) continue;
     if (
       (targetIdentity.prepForm !== "other" || candIdentity.prepForm !== "other") &&
       targetIdentity.prepForm !== candIdentity.prepForm

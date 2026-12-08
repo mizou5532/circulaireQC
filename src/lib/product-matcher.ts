@@ -76,6 +76,13 @@ export type ProductFamily =
   | "deli_meats"
   | "condiments_sauces"
   | "canned_soup_beans"
+  | "canned_fish"
+  | "canned_legumes"
+  | "flour"
+  | "ice_cream_novelty"
+  | "processed_cheese"
+  | "ground_meat_mix"
+  | "plant_based_protein"
   | "rice_grains"
   | "frozen_meals"
   | "jam_spreads"
@@ -91,6 +98,20 @@ export interface ProductIdentity {
   pricingBasis: "per_weight" | "fixed_pack";
   aisle: GroceryAisle;
   brand: DetectedBrand | null;
+  /**
+   * Audit déc. 2026 (§5.1) : offre « A OU B » dont les choix sont de natures différentes
+   * (« œufs Burnbrae OU lait Neilson 1 L », « miel OU café »). `family` est alors celle du produit
+   * vedette (le premier nommé) ; `lotFamilies` liste toutes les natures du lot.
+   */
+  isMixedLot: boolean;
+  lotFamilies: ProductFamily[];
+  /**
+   * Audit déc. 2026 (§5.1) : sorte précise dans la famille (fromage : raclette, feta, ricotta… ;
+   * farine : blé, maïs, manioc… ; fruits de mer : crevette, poisson…). Vide quand la famille n'en a pas.
+   */
+  kinds: string[];
+  /** Audit déc. 2026 (§5.2) : le produit contient du porc (mélange haché, côtes levées, shao mai…). */
+  containsPork: boolean;
 }
 
 export interface ProductMatchInput {
@@ -186,7 +207,16 @@ const FAMILY_META: Record<ProductFamily, { label: string | null; queries: string
   seafood_shrimp: { label: "Crevettes & fruits de mer", queries: ["crevettes"] },
   deli_meats: { label: "Charcuteries & viandes froides", queries: ["jambon", "charcuterie"] },
   condiments_sauces: { label: "Condiments & sauces", queries: ["mayonnaise", "ketchup"] },
-  canned_soup_beans: { label: "Soupes & conserves", queries: ["soupe", "conserves"] },
+  canned_soup_beans: { label: "Soupes & bouillons", queries: ["soupe", "conserves"] },
+  // Familles fines (audit déc. 2026) : sans requête large quand un seul mot tromperait
+  // (« thon » pour des sardines, « végétal » pour Beyond Beef) ; les mots du titre suffisent.
+  canned_fish: { label: "Poisson en conserve", queries: [] },
+  canned_legumes: { label: "Légumineuses", queries: [] },
+  flour: { label: "Farine", queries: ["farine"] },
+  ice_cream_novelty: { label: "Barres et friandises glacées", queries: ["friandises glacees", "barres creme glacee"] },
+  processed_cheese: { label: "Fromage fondu / tartinade de fromage", queries: ["fromage fondu", "cheez whiz"] },
+  ground_meat_mix: { label: "Mélange de viandes hachées", queries: [] },
+  plant_based_protein: { label: "Simili-viande végétale", queries: [] },
   rice_grains: { label: "Riz & céréales sèches", queries: ["riz"] },
   frozen_meals: { label: "Repas surgelés", queries: ["repas surgele"] },
   jam_spreads: { label: "Tartinades & confitures", queries: ["nutella", "confiture"] },
@@ -472,19 +502,71 @@ function makeMinimalFlyerItem(input: ProductMatchInput): FlyerItem {
   };
 }
 
-export function classifyProductIdentity(input: ProductMatchInput): ProductIdentity {
+// ---------------------------------------------------------------------------
+// Audit déc. 2026 (§5.1 à §5.3) : « le même produit ailleurs » exige la même NATURE de produit.
+// ---------------------------------------------------------------------------
+
+/** Mots d'un produit transformé ou aromatisé : un fruit frais n'est jamais un muffin aux bleuets. */
+const PRODUCE_PREPARED_TITLE_RE =
+  /\b(muffins?|eaux?|petillantes?|boissons?|jus|confitures?|gelees?|sirops?|tartes?|tartelettes?|gateaux?|chaussons?|croustades?|strudels?|danoises?|croissants?|fourree?s?|beignes?|beignets?|biscuits?|barres?|cereales?|compotes?|purees?|chocolats?|crepes?|gaufres?|pains?|crumbles?|poudings?|yogourts?|yogurts?|yaourts?|cremes?|glacee?s?|sorbets?|smoothies?|kombuchas?|cidres?|vinaigres?|vinaigrettes?|sauces?|thes?(?= (?:glaces?|verts?|noirs?|blancs?|chai|matcha|rooibos|earl|infusion|aux?|a la|de)\b)|tisanes?|sechee?s?|seches?|deshydratee?s?|lyophilisee?s?|bonbons?|gommes?|jujubes?|patisseries?|feuilletes?|bouchees?|trempettes?|salsas?|limonades?|cocktails?|kefirs?|liqueurs?|saveurs?|aromes?|aromatisee?s?|parfums?|galettes?|rondelles?|frites?|croquettes?)\b/;
+/** « aux pommes », « à la framboise » : le fruit parfume un autre produit. */
+const PRODUCE_FLAVOUR_PREP_RE =
+  /\b(?:aux?|a la|a l['’ ]?)\s*(?:fraises?|bleuets?|framboises?|pommes?|bananes?|avocats?|tomates?)\b/;
+
+/** Viande végétale (simili-bœuf « à base de plantes », Beyond, tofu…), à distinguer des viandes. */
+const PLANT_BASED_RE =
+  /\b(a base de plantes?|vegetal(?:e|es|ien|ienne|iens|iennes)?|vegan(?:e|es|s)?|vegetarien(?:ne|nes|s)?|plant[\s-]*based|sans viande|meatless|beyond(?: meat| beef| burger)?|impossible burger|tofu|seitan|tempeh|gardein|lightlife)\b/;
+const MEAT_WORD_RE =
+  /\b(poulet|chicken|boeuf|beef|porc|pork|saucisses?|burgers?|hachee?s?|viandes?|steaks?|bacon|pepites?|nuggets?|croquettes?|dinde|turkey)\b/;
+const MEAT_SPECIES_RE = /\b(boeuf|porc|veau|agneau|poulet|dinde|beef|pork|veal|lamb)\b/g;
+
+/** Audit déc. 2026 (§5.2) : le produit contient-il du porc ? */
+export function textContainsPork(text: string): boolean {
+  const t = normalizeSearchText(text);
+  if (/\b(porc|pork|porcelet|prosciutto|pancetta|chorizo|mortadelle|capicollo|coppa|guanciale)\b/.test(t)) {
+    return true;
+  }
+  const withoutOtherMeats = t
+    .replace(/\b(bacon|jambon|cretons?|lardons?)\s+(?:de\s+|d['’])?(?:dinde|poulet|boeuf|turkey|chicken|beef|vegetal\w*)\b/g, " ")
+    .replace(/\b(?:turkey|chicken|dinde|poulet)\s+(?:bacon|ham)\b/g, " ")
+    .replace(/\bcotes?\s+levees?\s+(?:de\s+)?(?:boeuf|beef)\b/g, " ");
+  return /\b(bacon|jambon|ham|cretons?|lardons?|cotes?\s+levees?|spare\s*ribs?|back\s*ribs?)\b/.test(withoutOtherMeats);
+}
+
+/** Mélange haché de plusieurs viandes (« porc, bœuf et veau », « duo porc et bœuf ») — pas « bœuf OU veau ». */
+function isGroundMeatMix(title: string): boolean {
+  return title
+    .split(/\s+(?:ou|or)\s+/)
+    .some((part) => new Set(part.match(MEAT_SPECIES_RE) ?? []).size >= 2);
+}
+
+/** Partie française d'un titre bilingue Flipp (« FR | EN »). */
+function frenchTitle(name: string): string {
+  return normalizeSearchText(name).split("|")[0].trim();
+}
+
+interface FamilyCore {
+  family: ProductFamily;
+  isFlavoredOrSpecialty: boolean;
+  attrs: ReturnType<typeof classifyItemAttributes>;
+  minimal: FlyerItem;
+  full: string;
+  title: string;
+}
+
+const CHICKEN_WORD_RE =
+  /\b(poulet|chicken|pilon|pilons|cuisse|cuisses|poitrine|poitrines|aile|ailes|pepite|pepites|croquette|croquettes|languette|languettes|nugget|nuggets)\b/;
+const CHICKEN_NOT_RAW_RE =
+  /\b(bouillon|soupe|broth|soup|ramen|nouilles|sauce|chat|chien|cat|dog|epice|assaisonnement|tourtiere|pate au poulet|pizza|poutine|lasagne|salade|burrito|wrap|empanada|dumpling|gyoza|samosa)\b/;
+
+function classifyFamilyCore(input: ProductMatchInput): FamilyCore {
   const minimal = makeMinimalFlyerItem(input);
   const attrs = classifyItemAttributes(minimal);
   const full = normalizeSearchText(
     `${input.name} ${input.description ?? ""} ${input.saleStory ?? ""} ${input.postPriceText ?? ""}`
   );
   const title = normalizeSearchText(input.name);
-  const brand = extractBrand(input.name, input.brand);
-  const isOrganic = /\b(bio|biologique|biologiques|organic)\b/.test(full);
-  const pricingBasis: "per_weight" | "fixed_pack" =
-    attrs.pricingMode === "per_weight" || input.unitInfo?.rawUnit === "lb"
-      ? "per_weight"
-      : "fixed_pack";
+  const titleFr = frenchTitle(input.name);
 
   let family: ProductFamily = "other";
   let isFlavoredOrSpecialty = false;
@@ -532,15 +614,23 @@ export function classifyProductIdentity(input: ProductMatchInput): ProductIdenti
     }
   }
 
+  // --- 1b. Audit déc. 2026 (§5.2) : simili-viande végétale, jamais rangée avec les viandes ---
+  else if (MEAT_WORD_RE.test(title) && PLANT_BASED_RE.test(full)) {
+    family = "plant_based_protein";
+  }
+
   // --- 2. CHICKEN & POULTRY ---
   else if (
-    /\b(poulet|chicken|pilon|pilons|cuisse|cuisses|poitrine|poitrines|aile|ailes|pepite|pepites|croquette|croquettes|languette|languettes|nugget|nuggets)\b/.test(
-      full
-    ) &&
-    !/\b(bouillon|soupe|broth|soup|ramen|nouilles|sauce|chat|chien|cat|dog|epice|assaisonnement|tourtiere|pate au poulet|pizza|poutine|lasagne|salade|burrito|wrap|empanada|dumpling|gyoza|samosa)\b/.test(
-      full
-    ) &&
-    !/\b(boeuf|porc|dinde|dindon|saumon|thon)\b/.test(title)
+    // Audit déc. 2026 (§5.1) : le titre d'abord. « AILES DE POULET ST-HUBERT », dont la description cite
+    // les autres produits de l'annonce (« bâtonnets de fromage », « bouchées de poutine »), reste du poulet.
+    // Un « plateau d'ailes de poulet » (traiteur) n'est pas du poulet à cuire.
+    ((CHICKEN_WORD_RE.test(title) && !CHICKEN_NOT_RAW_RE.test(title) && !/\bplateaux?\b/.test(title)) ||
+      (CHICKEN_WORD_RE.test(full) && !CHICKEN_NOT_RAW_RE.test(full))) &&
+    !/\b(boeuf|porc|dinde|dindon|saumon|thon|pork|beef)\b/.test(title) &&
+    // Audit déc. 2026 (§5.2) : shao mai, dim sum, simili-poulet (pain de viande) ne sont pas du poulet.
+    !/\b(shao mai|siu mai|shu mai|siumai|dim sum|har gow|wontons?|dumplings|gyozas|egg rolls?|simili)\b/.test(title) &&
+    // « pépites de chocolat » (brisures) : le mot « pépites » ne suffit pas à faire du poulet.
+    !/\b(pepites? (?:de |au |aux )?(?:chocolat|caramel|beurre|butterscotch)|chocolate chips?)\b/.test(title)
   ) {
     if (attrs.prepForm === "deli_sliced") {
       family = "chicken_deli";
@@ -570,7 +660,8 @@ export function classifyProductIdentity(input: ProductMatchInput): ProductIdenti
     /\bhachee?s?\b/.test(full) &&
     !/\b(burgers?|hamburgers?|boulettes?|lasagnes?|sauces?|pates?|tourtieres?|repas|galettes?)\b/.test(full)
   ) {
-    family = "ground_beef";
+    // Audit déc. 2026 (§5.2) : un mélange porc-bœuf-veau n'est pas du bœuf haché.
+    family = isGroundMeatMix(titleFr) || /\b(porc|pork)\b/.test(titleFr) ? "ground_meat_mix" : "ground_beef";
   } else if (
     /\bbacon\b/.test(full) &&
     !/\b(chips|croustille|craquelin|sauce|soupe|trempette|pizza|salade|saveur|aromatise|mayo|fromage|burger)\b/.test(
@@ -609,21 +700,46 @@ export function classifyProductIdentity(input: ProductMatchInput): ProductIdenti
     /\boeufs?\b/.test(full) &&
     !/\b(chocolat|nouilles|pates|salade|liquide|paques|kinder|cadbury|rouleaux|egg roll)\b/.test(
       full
-    )
+    ) &&
+    // Audit déc. 2026 (§5.1) : ni œufs de caille, ni blancs d'œufs liquides, ni œufs de poisson.
+    !/\b(cailles?|quail|liquides?|liquid|blancs? d['’ ]?oeufs?|egg whites?|oeufs? de (?:poisson|lompe|saumon|truite|capelan)|caviar|tobiko|masago|a l['’ ]?eau)\b/.test(
+      full
+    ) &&
+    // Jouets (« œuf surprise », « à faire éclore »), œufs de cane salés et plats où l'œuf n'est qu'un
+    // ingrédient (« tartelettes aux œufs », « raviolis enveloppés d'œuf »).
+    !/\b(surprises?|eclore|jeux?|coffrets?|jouets?|yoshi|canard|cane|duck|sales?|centenaires?)\b/.test(title) &&
+    !/\b(?:aux?\s|(?:enveloppee?s?|creme|jaunes?) d['’ ]\s?)oeufs?\b/.test(title)
   ) {
     family = "eggs";
   } else if (
-    /\b(fromage|cheddar|mozzarella|marbre|monterey|gouda|havarti|suisse|parmigiano|parmesan|reggiano|pecorino|brie|camembert)\b/.test(full) &&
+    /\b(fromages?|cheddar|mozzarella|marbre|monterey|gouda|havarti|suisse|parmigiano|parmesan|reggiano|pecorino|brie(?!-)|camembert|cheez whiz|velveeta)\b/.test(full) &&
     !/\b(pizza|croustille|craquelin|sauce|macaroni|lasagne|burger|bagel|pain|bouch|batonnet|biscuit|soupe|gateau|cheesecake)\b/.test(
       full
+    ) &&
+    // Le titre d'abord : « YOGOURT MÉDITERRANÉE » dont la description cite « fromages frais » reste un yogourt,
+    // et « barres de chocolat suisse » reste du chocolat.
+    !(/\b(yogourts?|yaourts?|yogurts?|chocolats?|bonbons?|saucisses?|saucissons?|hors-d'?oeuvres?|livres?)\b/.test(title) && !/\bfromages?\b/.test(title)) &&
+    // Annonces de comptoir (« Fromages fins et charcuteries », « Découvrez notre offre de fromages »).
+    !/\b(charcuteries?|decouvrez|notre offre)\b/.test(title) &&
+    // Audit déc. 2026 (§5.1) : trempette au cottage, fondue, collation effilochable… ne sont pas un fromage à comparer.
+    !/\b(pizzas|croustilles|craquelins|sauces|lasagnes|burgers|bagels|pains|batonnets|biscuits|soupes|gateaux|trempettes?|fondues?|collations?|effilochables?|ficelles?|quiches?|raviolis?|tortellinis?|gnocchis?|pates|salades?|sandwichs?|croquettes?|feuilletes?|nachos|dips?|focaccias?|portions?|bouchees?|croissants?|saucisses?|couteaux?)\b/.test(
+      title
     )
   ) {
-    if (/\b(a la creme|cream cheese|philadelphia)\b/.test(full)) {
+    if (
+      /\b(cheez whiz|velveeta|tartinade de fromage|fromage fondu a tartiner|fromage tartinable|cheese spread)\b/.test(full) &&
+      !/\b(a la creme|cream cheese)\b/.test(title)
+    ) {
+      family = "processed_cheese";
+    } else if (/\b(a la creme|cream cheese|philadelphia)\b/.test(full)) {
       family = "cream_cheese";
     } else if (/\b(rape|rapee|rapes|shredded)\b/.test(full)) {
       family = "shredded_cheese";
-    } else if (/\b(tranche|tranches|slices|single|singles|fondu)\b/.test(full)) {
+    } else if (/\b(tranche|tranches|slices|single|singles)\b/.test(full)) {
       family = "sliced_cheese";
+    } else if (/\bfondu\b/.test(full)) {
+      // « Produit de fromage fondu » sans tranches : un fromage fondu, pas des tranches.
+      family = "processed_cheese";
     } else {
       family = "block_cheese";
     }
@@ -654,12 +770,26 @@ export function classifyProductIdentity(input: ProductMatchInput): ProductIdenti
     family = "olive_oil";
   } else if (/\bhuile\b/.test(full) && /\b(vegetale|canola|tournesol|mais)\b/.test(full) && !/\b(thon|sardine)\b/.test(full)) {
     family = "vegetable_oil";
-  } else if (/\bcafe\b/.test(full) && !/\b(creme|cremier|cremiers|colorant|coffee mate|biscuit|gateau|glace|glaces|yogourt|filtre|filtres|tasse|cafetiere|liqueur|gobelets?|lait|latte frappe)\b/.test(full)) {
+  } else if (
+    /\bcafe\b/.test(full) &&
+    !/\b(creme|cremier|cremiers|colorant|coffee mate|biscuit|gateau|glace|glaces|yogourt|filtre|filtres|tasse|cafetiere|liqueur|gobelets?|lait|latte frappe)\b/.test(full) &&
+    // Audit déc. 2026 : « bûche pralinée au café », « chocolat au café » ne sont pas du café.
+    !/\b(buches?|pralinee?s?|chocolats?|gateaux|muffins?|biscottis?|barres?|bonbons?|truffes?|tiramisu)\b/.test(title) &&
+    !/\b(?:au|aux|a la|saveurs?(?: de)?|aromes?(?: de)?)\s+cafe\b/.test(title)
+  ) {
     if (attrs.coffeeForm === "pods") family = "coffee_pods";
     else if (attrs.coffeeForm === "instant") family = "coffee_instant";
     else family = "coffee_ground_beans";
   } else if (
+    /\bfarines?\b/.test(titleFr) &&
+    !/\b(melanges?|tortillas?|chapelure|panure|enrobage|galettes?|crepes?|gateaux?|biscuits?|pates? a)\b/.test(titleFr)
+  ) {
+    // Audit déc. 2026 (§5.1) : farine de blé, de maïs, de manioc… (sorte dans `kinds`).
+    family = "flour";
+  } else if (
     /\b(pates|spaghetti|macaroni|penne|fusilli|rigatoni|linguine|fettuccine|rotini)\b/.test(title) &&
+    // « courge spaghetti » est un légume (audit déc. 2026 §5.4).
+    !/\bcourges?\b/.test(title) &&
     !/\b(sauce|salade|repas|surgele|lasagne|ravioli|tortellini|frais|fraiches|soupe)\b/.test(full)
   ) {
     family = "dry_pasta";
@@ -667,17 +797,25 @@ export function classifyProductIdentity(input: ProductMatchInput): ProductIdenti
     family = "pasta_sauce";
   } else if (/\bpizza\b/.test(title) && !/\b(sauce|pate a|fromage|pepperoni|craquelin|croustille|pochette)\b/.test(full)) {
     family = "frozen_pizza";
-  } else if (/\b(creme glacee|ice cream|dessert glace)\b/.test(full)) {
-    family = "ice_cream";
+  } else if (
+    /\b(creme glacee|ice cream|dessert glace)\b/.test(full) ||
+    /\b(friandises? glacees?|sucettes? glacees?|popsicles?|fudgsicles?|revello|drumstick|klondike)\b/.test(title)
+  ) {
+    // Audit déc. 2026 (§5.1) : un bac de crème glacée n'est pas une boîte de barres ou de cornets.
+    family = /\b(barres?|bars?|batonnets?|cornets?|cones?|sandwichs?|friandises?|sucettes?|bouchees?|bites?|mochis?|pops?|sticks?|popsicles?|fudgsicles?|revello|drumstick|klondike|magnum)\b/.test(
+      title
+    )
+      ? "ice_cream_novelty"
+      : "ice_cream";
   } else if (/\bpapier hygienique\b/.test(full) || (/\b(cashmere|royale|charmin)\b/.test(full) && /\b(roul|rouleaux|papier)\b/.test(full))) {
     family = "toilet_paper";
   } else if (/\b(essuie[\s-]*tout|paper towel|bounty|spongetowels?)\b/.test(full)) {
     family = "paper_towels";
   } else if (/\b(detergent|lessive)\b/.test(full) && !/\b(vaisselle|lave-vaisselle)\b/.test(full)) {
     family = "laundry_detergent";
-  } else if (/\b(craquelins?|crackers?|ritz|triscuit|breton|premium plus|wheat thins|stoned wheat)\b/.test(full)) {
+  } else if (/\b(craquelins?|crackers?(?!\s+barrel)|ritz|triscuit|(?<!du )breton|premium plus|wheat thins|stoned wheat)\b/.test(full)) {
     if (/\b(ritz|club house crackers|beurre|buttery)\b/.test(full)) family = "crackers_buttery";
-    else if (/\b(triscuit|ble entier|whole ?grain|wheat thins|stoned wheat|breton)\b/.test(full)) family = "crackers_wholegrain";
+    else if (/\b(triscuit|ble entier|whole ?grain|wheat thins|stoned wheat|(?<!du )breton)\b/.test(full)) family = "crackers_wholegrain";
     else family = "crackers_other";
   } else if (
     /\bpains?\b/.test(title) &&
@@ -687,7 +825,14 @@ export function classifyProductIdentity(input: ProductMatchInput): ProductIdenti
   }
 
   // --- 7. FRESH PRODUCE ---
-  else if (attrs.produceForm !== "frozen" && attrs.produceForm !== "canned") {
+  // Audit déc. 2026 (§5.1) : « muffins aux bleuets », « eau pétillante framboise », « fines fleurs
+  // aux pommes » nomment un fruit sans être ce fruit frais.
+  else if (
+    attrs.produceForm !== "frozen" &&
+    attrs.produceForm !== "canned" &&
+    !PRODUCE_PREPARED_TITLE_RE.test(title) &&
+    !PRODUCE_FLAVOUR_PREP_RE.test(title)
+  ) {
     if (/\bfraises?\b/.test(title) && !/\b(yogourt|confiture|sirop|cereal|biscuit|gateau|boisson|jus|limonade|creme|chocolat|tarte|compote)\b/.test(full)) {
       family = "strawberries_fresh";
     } else if (/\bbleuets?\b/.test(title) && !/\b(yogourt|confiture|muffin|cereal|biscuit|gateau|boisson|jus|creme|tarte)\b/.test(full)) {
@@ -742,7 +887,9 @@ export function classifyProductIdentity(input: ProductMatchInput): ProductIdenti
     } else if (
       /\b(croustilles?|chips|doritos|tostitos|ruffles|lay'?s|miss vickie|pringles|yum\s*yum|cheetos|smartfood|popcorn|mais\s+souffle|bretzels?)\b/.test(
         full
-      )
+      ) &&
+      // « pépites de chocolat | chocolate chips » : des brisures à cuisson, pas des croustilles.
+      !/\b(chocolate chips?|pepites?|brisures?)\b/.test(full)
     ) {
       family = "chips_snacks";
     } else if (
@@ -764,12 +911,21 @@ export function classifyProductIdentity(input: ProductMatchInput): ProductIdenti
     ) {
       family = "cereal_breakfast";
     } else if (
-      /\b(nutella|confiture|tartinade|miel|sirop\s+d'?erable|bonne\s+maman|smucker)\b/.test(full)
+      (/\b(nutella|confiture|tartinade|sirop\s+d'?erable|bonne\s+maman|smucker)\b/.test(full) ||
+        // Audit déc. 2026 (§5.1) : le miel nommé dans le titre, pas une saveur (« thé vert au miel »,
+        // « arachides glacées au miel », « mandarine de miel ») ni un miel cité dans la description d'un lot.
+        (/\bmiel\b/.test(title) && !/\b(?:au|aux|et|de) miel\b/.test(title))) &&
+      // Audit déc. 2026 (§5.4) : « mini sandwichs Reuben (… tartinade à l'ail) », « beignes au miel ».
+      !/\b(sandwichs?|beignes?|beignets?|muffins?|gateaux?|biscuits?|croissants?|crepes?|gaufres?|salades?|plateaux?|portions?|pains?|lactantia|becel|olivina|margarines?|fromages?|houmous|hummus|melons?|cantaloups?|boissons?|tartes?|tartelettes?)\b/.test(title)
     ) {
       family = "jam_spreads";
     } else if (
       /\b(crevettes?|shrimp|homard|crabe|petoncles?|moules?|calmar|tilapia|morue|aiglefin|truite)\b/.test(
         full
+      ) &&
+      // Audit déc. 2026 (§5.1) : rouleaux de printemps, crevettes séchées, simili-crabe… ne sont pas des fruits de mer à comparer.
+      !/\b(rouleaux?|printemps|imperiaux|egg rolls?|dumplings?|gyozas?|wontons?|har gow|shao mai|siu mai|nouilles?|ramens?|soupes?|chips|croustilles?|craquelins?|crackers?|sauces?|pates?|sushis?|salades?|riz|pad thai|pizzas?|sandwichs?|tartinades?|trempettes?|bouillons?|saveurs?|aromatisee?s?|sechee?s?|seches?|dried|simili|goberge|surimi|imitation|chaudree|chowder|bisque|beignets?|burgers?|quiches?|raviolis?|bouchees?)\b/.test(
+        title
       )
     ) {
       family = "seafood_shrimp";
@@ -777,7 +933,8 @@ export function classifyProductIdentity(input: ProductMatchInput): ProductIdenti
       /\b(porc|cotelettes?\s+de\s+porc|filet\s+de\s+porc|epaule\s+de\s+porc|roti\s+de\s+porc|cotes?\s+levees?)\b/.test(
         full
       ) &&
-      !/\b(haricots?|feves?\s+au\s+lard|soupe)\b/.test(full)
+      !/\b(haricots?|feves?\s+au\s+lard|soupe)\b/.test(full) &&
+      !(/\b(boeuf|beef|poulet|chicken|veau|veal|agneau|lamb|dinde|turkey)\b/.test(title) && !/\b(porc|pork|cotes?\s+levees?)\b/.test(title))
     ) {
       family = "pork_fresh";
     } else if (
@@ -794,13 +951,26 @@ export function classifyProductIdentity(input: ProductMatchInput): ProductIdenti
     ) {
       family = "condiments_sauces";
     } else if (
-      /\b(soupe|bouillon|haricots?\s+en\s+conserve|pois\s+chiches?|lentilles?|thon\s+en\s+conserve|campbell|habitant)\b/.test(
-        full
-      )
+      // Audit déc. 2026 (§5.1) : le thon en conserve n'est pas une soupe.
+      // « Clover Leaf tuna » : certains magasins n'écrivent que le nom anglais.
+      (/\b(thon|tuna)\b/.test(title) ||
+        (/\b(sardines?|maquereaux?|anchois|kippers?|saumon)\b/.test(title) &&
+          /\b(conserve|en boite|boite|dans l'?huile|a l'?huile|dans l'?eau|sauce tomate|a la tomate|ligo|brunswick|clover leaf|gold seal|rio mare|cedar|ocean'?s|connors|king oscar|millionaire|filets? d'?anchois)\b/.test(full))) &&
+      !/\b(steaks?|longes?|sushis?|sashimis?|pokes?|salades?|sandwichs?|chat|chien|cat|dog|soupes?|pizzas?|pates?|frais|fraiches?|fresh|tel quel|vivants?|portions?)\b/.test(title)
     ) {
+      family = "canned_fish";
+    } else if (/\b(soupe|bouillon|campbell|habitant)\b/.test(full) && !/\bthon\s+en\s+conserve\b/.test(title)) {
       family = "canned_soup_beans";
     } else if (
-      /\b(riz|basmati|jasmin|quinoa|couscous|ben'?s\s+original|minute\s+rice)\b/.test(title)
+      /\b(haricots?\s+en\s+conserve|pois\s+chiches?|lentilles?)\b/.test(full) &&
+      !/\b(trempettes?|houmous|hummus|tourtieres?|salades?|soupes?|pates?|burgers?|galettes?|chips|croustilles?|farines?|craquelins?|crackers?|repas|plats?|cari|curry|dahl?)\b/.test(title)
+    ) {
+      family = "canned_legumes";
+    } else if (
+      /\b(riz|basmati|jasmin|quinoa|couscous|ben'?s\s+original|minute\s+rice)\b/.test(title) &&
+      // Audit déc. 2026 (§5.1) : pouding au riz, riz frit aux crevettes, cuiseur à riz, vermicelles de riz
+      // et assiettes « servies avec riz » ne sont pas du riz à cuire.
+      !/\b(poudings?|puddings?|tapioca|frits?|cuiseurs?|autocuiseurs?|vermicelles?|nouilles?|batonnets?|assiettes?|brochettes?|servie?s?|legumes|croutes?|galettes?|craquelins?|crackers?|chips|poulet|boeuf|porc|crevettes?|lait|boissons?|vinaigre|farines?)\b/.test(title)
     ) {
       family = "rice_grains";
     } else if (
@@ -812,15 +982,138 @@ export function classifyProductIdentity(input: ProductMatchInput): ProductIdenti
     }
   }
 
+  return { family, isFlavoredOrSpecialty, attrs, minimal, full, title };
+}
+
+/**
+ * Audit déc. 2026 (§5.1) : les choix d'une offre « A, B OU C » (titre seulement, sans les
+ * parenthèses : « (300 ou 320 g) » n'est pas un choix de produit).
+ */
+function splitLotOptions(name: string): string[] {
+  const fr = frenchTitle(name)
+    .replace(/\([^)]*\)/g, " ")
+    .replace(/[«»"“”]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!/\s(?:ou|or)\s/.test(fr)) return [fr];
+  return fr
+    .split(/\s+(?:ou\/or|ou|or)\s+|,\s+/)
+    .map((part) => part.trim())
+    .filter((part) => part.length >= 2);
+}
+
+const CHEESE_KIND_RULES: Array<[string, RegExp]> = [
+  ["feta", /\bfeta\b/],
+  ["raclette", /\braclette\b/],
+  ["brie", /\b(brie|camembert)\b/],
+  ["bleu", /\b(?<!menu )(bleu|blue|gorgonzola|roquefort|stilton)\b/],
+  ["chevre", /\b(chevre|goat)\b/],
+  ["halloumi", /\bhalloumi\b/],
+  ["paneer", /\bpaneer\b/],
+  ["ricotta", /\bricotta\b/],
+  ["cottage", /\bcottage\b/],
+  ["mascarpone", /\bmascarpone\b/],
+  ["bocconcini", /\b(bocconcini|burrata|fior di latte)\b/],
+  ["grana", /\b(parmesan|parmigiano|reggiano|grana padano|pecorino|romano|asiago)\b/],
+  ["suisse", /\b(suisse|emmental|emmenthal|gruyere|jarlsberg|swiss)\b/],
+  ["gouda", /\b(gouda|edam)\b/],
+  ["havarti", /\bhavarti\b/],
+  ["provolone", /\bprovolone\b/],
+  ["oka", /\boka\b/],
+  ["grains", /\b(en grains|en crottes|curds?)\b/],
+  ["fromage_frais", /\b(fromage frais|quark|labneh)\b/],
+];
+/** Cheddar, mozzarella, marbré, P'tit Québec… : les fromages de tous les jours, comparables entre eux. */
+const CHEESE_EVERYDAY_RE = /\b(cheddar|marbre|mozzarella|brick|colby|monterey|jack|doux|mild|p'?tit quebec)\b/;
+
+const FLOUR_KIND_RULES: Array<[string, RegExp]> = [
+  ["mais", /\b(mais|masa|masarica|harina|cornmeal|polenta)\b/],
+  ["manioc", /\b(manioc|cassava|tapioca|gari|attieke)\b/],
+  ["riz", /\briz\b/],
+  ["amande", /\bamandes?\b/],
+  ["pois_chiches", /\b(pois chiches?|besan)\b/],
+  ["coco", /\b(coco|noix de coco)\b/],
+  ["sarrasin", /\bsarrasin\b/],
+  ["seigle", /\bseigle\b/],
+  ["epeautre", /\bepeautre\b/],
+  ["avoine", /\bavoine\b/],
+  ["sans_gluten", /\bsans gluten\b/],
+  ["ble_entier", /\b(ble entier|whole wheat|integrale?)\b/],
+];
+
+const SEAFOOD_KIND_RULES: Array<[string, RegExp]> = [
+  ["crevette", /\b(crevettes?|shrimps?|prawns?)\b/],
+  ["homard", /\b(homards?|lobsters?)\b/],
+  ["crabe", /\b(crabes?|crabs?)\b/],
+  ["petoncle", /\b(petoncles?|scallops?)\b/],
+  ["moule", /\b(moules?|mussels?)\b/],
+  ["calmar", /\b(calmars?|calamars?|squid)\b/],
+  ["poisson", /\b(poissons?|fish|tilapia|morue|aiglefin|truite|sole|goberge|pangasius|basa|fletan|dore|perchaude|merlu|turbot|vivaneau)\b/],
+];
+
+/** Sortes nommées dans le titre (français) ; la sorte « par défaut » quand rien n'est précisé. */
+function productKinds(family: ProductFamily, name: string): string[] {
+  const t = frenchTitle(name);
+  const pick = (rules: Array<[string, RegExp]>) => rules.filter(([, re]) => re.test(t)).map(([k]) => k);
+  if (family === "block_cheese" || family === "shredded_cheese" || family === "sliced_cheese") {
+    const kinds = pick(CHEESE_KIND_RULES);
+    if (CHEESE_EVERYDAY_RE.test(t) || kinds.length === 0) kinds.push("everyday");
+    return Array.from(new Set(kinds));
+  }
+  if (family === "flour") {
+    const kinds = pick(FLOUR_KIND_RULES);
+    return kinds.length ? kinds : ["ble"];
+  }
+  if (family === "seafood_shrimp") {
+    return pick(SEAFOOD_KIND_RULES);
+  }
+  return [];
+}
+
+export function classifyProductIdentity(input: ProductMatchInput): ProductIdentity {
+  const core = classifyFamilyCore(input);
+  const { attrs, full, minimal } = core;
+  const brand = extractBrand(input.name, input.brand);
+  const isOrganic = /\b(bio|biologique|biologiques|organic)\b/.test(full);
+  const pricingBasis: "per_weight" | "fixed_pack" =
+    attrs.pricingMode === "per_weight" || input.unitInfo?.rawUnit === "lb"
+      ? "per_weight"
+      : "fixed_pack";
+
+  // Audit déc. 2026 (§5.1) : un lot « A OU B » de natures différentes garde la famille de son
+  // produit vedette (le premier nommé) et le dit (`isMixedLot`).
+  const lotFamilies: ProductFamily[] = [];
+  const options = splitLotOptions(input.name);
+  let headlineKnown = false;
+  if (options.length >= 2) {
+    for (const [index, option] of options.entries()) {
+      // « … OU AU BROCOLI ET AU FROMAGE », « classique OU AU CHOCOLAT » : une saveur du même produit,
+      // pas un deuxième produit.
+      if (index > 0 && /^(?:a|au|aux|a la|a l['’ ]?|de|du|des|d['’]|en|avec|sans|saveurs?)\b/.test(option)) continue;
+      const f = classifyFamilyCore({ name: option, price: input.price, merchant: input.merchant }).family;
+      const known = f !== "other" && f !== "non_food";
+      // Le produit vedette (premier nommé) doit être reconnu : sinon (« assiette de brochettes … servies
+      // avec patates ou riz »), on garde la famille du titre entier.
+      if (index === 0) headlineKnown = known;
+      if (known && !lotFamilies.includes(f)) lotFamilies.push(f);
+    }
+  }
+  const isMixedLot = lotFamilies.length >= 2 && headlineKnown && core.family !== "non_food";
+  const family: ProductFamily = isMixedLot ? lotFamilies[0] : core.family;
+
   return {
     family,
     familyLabel: FAMILY_META[family].label,
     prepForm: attrs.prepForm,
     isOrganic,
-    isFlavoredOrSpecialty,
+    isFlavoredOrSpecialty: core.isFlavoredOrSpecialty,
     pricingBasis,
     aisle: minimal.aisle,
     brand,
+    isMixedLot,
+    lotFamilies: isMixedLot ? lotFamilies : [family],
+    kinds: productKinds(family, input.name),
+    containsPork: textContainsPork(`${input.name} ${input.description ?? ""}`),
   };
 }
 
@@ -992,6 +1285,31 @@ export function evaluateProductMatch(
     };
   }
 
+  // 0b. Audit déc. 2026 (§5.1) : un lot de natures différentes (« œufs OU lait 1 L », « miel OU café »)
+  // n'est jamais présenté comme le même produit qu'un article simple.
+  if (cId.isMixedLot && !tId.isMixedLot) {
+    return {
+      compatible: false,
+      score: 0.05,
+      isSameBrand,
+      isExactMatch: false,
+      formatDiffers,
+      reason: `mixed_lot_candidate:${cId.lotFamilies.join("+")}`,
+    };
+  }
+
+  // 0c. Audit déc. 2026 (§5.2) : jamais de porc parmi les équivalents d'un produit qui n'en contient pas.
+  if (cId.containsPork && !tId.containsPork) {
+    return {
+      compatible: false,
+      score: 0,
+      isSameBrand,
+      isExactMatch: false,
+      formatDiffers,
+      reason: "contains_pork",
+    };
+  }
+
   // 1. Hard family mismatch (e.g. dairy_butter vs flavored_butter/vegan_butter; chicken_breaded_frozen vs chicken_breast_raw!)
   if (tId.family !== "other" && cId.family !== "other" && tId.family !== cId.family) {
     return {
@@ -1014,6 +1332,43 @@ export function evaluateProductMatch(
       formatDiffers,
       reason: `candidate_outside_family:${tId.family}`,
     };
+  }
+
+  // 2b. Audit déc. 2026 (§5.1) : même famille, mais pas la même sorte (raclette ≠ feta, farine de blé ≠
+  // farine de maïs, crevettes ≠ lot « poisson OU crevettes »). Les sortes du candidat doivent toutes
+  // être offertes par le produit de départ.
+  if (
+    tId.family === cId.family &&
+    tId.kinds.length > 0 &&
+    cId.kinds.length > 0 &&
+    !cId.kinds.every((k) => tId.kinds.includes(k))
+  ) {
+    return {
+      compatible: false,
+      score: 0.1,
+      isSameBrand,
+      isExactMatch: false,
+      formatDiffers,
+      reason: `kind_mismatch:${tId.kinds.join("+")}!=${cId.kinds.join("+")}`,
+    };
+  }
+
+  // 2c. Audit déc. 2026 (§5.3) : bœuf haché extra-maigre, maigre, mi-maigre et régulier ne sont pas
+  // comparés entre eux quand les deux offres précisent leur teneur en gras.
+  if (tId.family === "ground_beef" && cId.family === "ground_beef") {
+    const tLean = classifyItemAttributes(makeMinimalFlyerItem(target)).beefLean;
+    const cLean = classifyItemAttributes(makeMinimalFlyerItem(candidate)).beefLean;
+    const explicit = (v: typeof tLean) => v !== null && v !== "unspecified";
+    if (explicit(tLean) && explicit(cLean) && tLean !== cLean) {
+      return {
+        compatible: false,
+        score: 0.2,
+        isSameBrand,
+        isExactMatch: false,
+        formatDiffers,
+        reason: `fat_level_mismatch:${tLean}!=${cLean}`,
+      };
+    }
   }
 
   // 3. Hard meat/poultry prepForm mismatch (raw_fresh vs breaded_frozen vs deli_sliced vs canned_pantry)
