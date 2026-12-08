@@ -79,7 +79,11 @@ export function parsePositiveAmount(raw: string | number | null | undefined): nu
   }
   const trimmed = raw.trim();
   if (!trimmed || /^-/.test(trimmed)) return null;
-  const cleaned = trimmed.replace(",", ".").replace(/[^0-9.]/g, "");
+  // « 1,299.99 » : la virgule sépare les milliers ; « 4,99 » : c'est la décimale.
+  const decimalized = /,\d{3}(?:\.|$)/.test(trimmed) && trimmed.includes(".")
+    ? trimmed.replace(/,/g, "")
+    : trimmed.replace(",", ".");
+  const cleaned = decimalized.replace(/[^0-9.]/g, "");
   const parsed = Number.parseFloat(cleaned);
   return Number.isFinite(parsed) && parsed > 0 ? round2(parsed) : null;
 }
@@ -126,9 +130,18 @@ export function detectMultiBuy(input: OfferPricingInput, amount: number | null):
   if (quantity === null) {
     const storyMatch = joinText([input.saleStory, input.prePriceText]).match(MULTI_BUY_STORY_RE);
     if (storyMatch) {
-      quantity = Number.parseInt(storyMatch[1], 10);
+      const storyQuantity = Number.parseInt(storyMatch[1], 10);
       const storyTotal = toNumber(storyMatch[2]);
-      if (total === null || Math.abs(total - storyTotal) < 0.01) total = storyTotal;
+      // Relecture déc. 2026 : le prix affiché est soit celui du lot (5 $), soit déjà celui d'une
+      // unité (2,50 $ pour « 2 pour 5 $ »). Un prix qui ne colle à aucun des deux : l'histoire
+      // parle d'autre chose, on n'invente pas d'offre groupée.
+      const matchesLot = total === null || Math.abs(total - storyTotal) < 0.01;
+      const matchesUnit =
+        total !== null && storyQuantity > 0 && Math.abs(total - storyTotal / storyQuantity) < 0.02;
+      if (matchesLot || matchesUnit) {
+        quantity = storyQuantity;
+        total = storyTotal;
+      }
     }
   }
 

@@ -1175,8 +1175,9 @@ export function PromosView({
             ))}
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
-            <div className="inline-flex items-center rounded-full border border-[#E5DFD3] bg-[#FAF8F4] p-0.5">
+          <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
+            {/* 320 px : les trois choix passent sur deux lignes plutôt que de sortir de la carte. */}
+            <div className="flex max-w-full flex-wrap items-center rounded-2xl border border-[#E5DFD3] bg-[#FAF8F4] p-0.5 sm:inline-flex sm:rounded-full">
               {(
                 [
                   { id: "active", label: `🟢 En cours${data ? ` (${timingCounts.active})` : ""}` },
@@ -1188,7 +1189,7 @@ export function PromosView({
                   key={pill.id}
                   type="button"
                   onClick={() => setTimingFilter(pill.id)}
-                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold transition cursor-pointer whitespace-nowrap ${
+                  className={`rounded-full px-1.5 py-0.5 text-[11px] font-bold transition cursor-pointer whitespace-nowrap sm:px-2.5 ${
                     timingFilter === pill.id
                       ? pill.id === "upcoming"
                         ? "bg-[#6D28D9] text-white"
@@ -1508,8 +1509,8 @@ export function PromosView({
                 >
                   <div className="space-y-2.5">
                     {/* Store Header */}
-                    <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#EFEAE0]">
-                      <div className="flex items-center gap-2 min-w-0">
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#EFEAE0]">
+                      <div className="flex min-w-[9rem] flex-1 items-center gap-2">
                         <div className="qc-keep-light h-8 w-16 rounded-lg border border-[#EFEAE0] bg-white px-1.5 py-0.5 flex items-center justify-center shrink-0">
                           {spot.logo ? (
                             // eslint-disable-next-line @next/next/no-img-element
@@ -1531,8 +1532,10 @@ export function PromosView({
                             {spot.merchant}
                           </div>
                           <div className="text-[10px] font-bold text-[#114B3C]">
-                            {spot.totalCount} aubaines
-                            {spot.frontPageCount > 0 ? ` · ${spot.frontPageCount} Page 1` : ""}
+                            <span className="whitespace-nowrap">{spot.totalCount} aubaines</span>
+                            {spot.frontPageCount > 0 ? (
+                              <span className="whitespace-nowrap">{` · ${spot.frontPageCount} Page 1`}</span>
+                            ) : null}
                           </div>
                         </div>
                       </div>

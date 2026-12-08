@@ -1898,7 +1898,7 @@ export function FavoritesView({
           <div className="flex flex-wrap items-center gap-2">
             {/* Global Temporal Filter: En cours | Semaine prochaine | Tous */}
             <div
-              className="inline-flex rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] p-0.5 text-xs font-bold"
+              className="inline-flex max-w-full overflow-x-auto rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] p-0.5 text-xs font-bold"
               role="group"
               aria-label="Période des offres"
             >
@@ -1913,7 +1913,7 @@ export function FavoritesView({
                   key={t.id}
                   type="button"
                   onClick={() => setTimingFilter(t.id)}
-                  className={`rounded-lg px-2.5 py-1.5 transition cursor-pointer whitespace-nowrap ${
+                  className={`rounded-lg px-2 py-1.5 transition cursor-pointer whitespace-nowrap sm:px-2.5 ${
                     timingFilter === t.id
                       ? t.id === "upcoming"
                         ? "bg-[#7C3AED] text-white shadow-xs"

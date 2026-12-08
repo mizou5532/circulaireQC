@@ -126,3 +126,9 @@ Une entrée : `## AAAA-MM-JJ HH:MM — titre`, puis 2 à 5 lignes.
 - `upToCeiling` et `FLIPP_ONLY_MAX_PCT` (offer-pricing.ts) : 9/5 494 rabais changent, relus.
 - product-matcher.ts : exclusions « purée », « goût de beurre », Miracle Whip → condiments ; 2/5 494 familles changent.
 - Preuves : 591/591, lint 0, types OK.
+
+## 2026-12-08 05:53 — Batterie §13, relecture, captures
+- Batterie §13 : 14/14 (scripts dans le bloc-notes de séance : battery/api.mjs, pages.mts, run-ui.sh).
+- Relecture deuxième IA : detectMultiBuy (prix unitaire + histoire « N pour X $ »), parsePositiveAmount (« 1,299.99 »), no-store sur /api/profile. Test : audit-2026-12-review-fixes.
+- Captures 56 (clair/sombre × 320/375/390/1280) : PromosView (barre période à 320, en-têtes Vedettes à 1280), FavoritesView (barre période à 320).
+- Preuves : 595/595, lint 0, types OK, construction OK.

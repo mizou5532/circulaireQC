@@ -17,7 +17,7 @@ export async function GET(request: NextRequest) {
       syncCode: generateSyncCode(),
       exists: false,
       backend: getStorageBackend(),
-    });
+    }, { headers: { "Cache-Control": "no-store" } });
   }
 
   const profile = await getUserProfileStore(code);
@@ -28,7 +28,7 @@ export async function GET(request: NextRequest) {
         exists: false,
         backend: getStorageBackend(),
       },
-      { status: 404 }
+      { status: 404, headers: { "Cache-Control": "no-store" } }
     );
   }
 
