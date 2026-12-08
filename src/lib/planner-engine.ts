@@ -1,6 +1,8 @@
 import { isSoldByWeight } from "./compare-sort";
-import { formatCAD, formatPackSizeLabel } from "./pricing";
-import { matchesQueryIntent, passesFoodGuard } from "./query-relevance";
+import { isHalalBadgedDeal } from "./deal-filters";
+import { containsPorkOrAlcohol, formatCAD, formatPackSizeLabel, normalizeSearchText } from "./pricing";
+import { detectQueryIntentLoose, matchesQueryIntent, passesFoodGuard } from "./query-relevance";
+import { isStrictlyRelevantToQuery as matchesQueryTokens } from "./search-taxonomy";
 import type { FlyerItem, LoyaltyProgram } from "./types";
 
 /**
@@ -14,7 +16,38 @@ import type { FlyerItem, LoyaltyProgram } from "./types";
  * 3. Rend l'unité explicite sur chaque ligne (« prix au /lb · estimé 1 lb », « 454 g », « 12 un. »).
  */
 
-const PORK_ALCOHOL_RE = /\b(porc|pork|bacon|jambon|ham|biere|bière|vin|lard|pepperoni|salami)\b/i;
+/**
+ * Audit déc. 2026 (§7.5) — Mode Halal. Deux cas :
+ * - « certified » : viandes et charcuteries ; seulement les offres qui portent le badge 🌙 Halal
+ *   (aucun repli sur une viande ordinaire : s'il n'y en a pas, on le dit) ;
+ * - « natural » : lait, œufs, fruits, épicerie… ; halal par nature tant qu'il n'y a ni porc, ni alcool,
+ *   ni gélatine.
+ */
+export type PlannerHalalScope = "certified" | "natural";
+
+const CERTIFIED_HALAL_RE =
+  /\b(viandes?|poulets?|boeuf|agneau|veau|dinde|haches?|steaks?|saucisses?|merguez|escalopes?|biftecks?|charcuteries?|pepperoni|salami|kefta|kafta|shawarma|cuisses?|poitrines?|pilons?|ailes?|cotelettes?|rotis?|brochettes?|burgers?|hamburgers?|smoked meat|mouton|halal)\b/;
+const GELATIN_RE = /\b(gelatine|gelatin)\b/;
+
+export function plannerHalalScope(stapleQuery: string): PlannerHalalScope {
+  return CERTIFIED_HALAL_RE.test(normalizeSearchText(stapleQuery)) ? "certified" : "natural";
+}
+
+/** L'offre convient-elle en Mode Halal pour cet incontournable ? */
+export function isPlannerHalalOffer(stapleQuery: string, item: FlyerItem): boolean {
+  if (plannerHalalScope(stapleQuery) === "certified") return isHalalBadgedDeal(item);
+  const text = `${item.name} ${item.description ?? ""}`;
+  return !containsPorkOrAlcohol(text) && !GELATIN_RE.test(normalizeSearchText(text));
+}
+
+/** Mention halal affichée sur la suggestion (`null` hors Mode Halal). */
+export function plannerHalalNote(stapleQuery: string, halal: boolean, found: boolean): string | null {
+  if (!halal) return null;
+  if (plannerHalalScope(stapleQuery) === "natural") return "🌙 Halal par nature : sans porc, alcool ni gélatine.";
+  return found
+    ? "🌙 Halal certifié : seulement les offres qui portent le badge Halal."
+    : "🌙 Aucune offre halal certifiée cette semaine : rien n'est proposé à la place.";
+}
 
 export function effectivePlannerPrice(item: FlyerItem, activeLoyalty: Set<LoyaltyProgram>): number | null {
   if (item.price === null) return null;
@@ -22,6 +55,16 @@ export function effectivePlannerPrice(item: FlyerItem, activeLoyalty: Set<Loyalt
     return item.loyaltyInfo.netPrice;
   }
   return item.price;
+}
+
+/** Mots utiles d'un incontournable : sans « halal », parenthèses, formats ni quantités. */
+function plannerTokenQuery(stapleQuery: string): string {
+  return stapleQuery
+    .replace(/\(.*?\)/g, " ")
+    .replace(/\bhalal\b/gi, " ")
+    .replace(/\b\d+(?:[.,]\d+)?\s*(?:%|kg|g|ml|l|lb|lbs|un\.?|oz)?(?=\s|$|\/)/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 export function filterPlannerOffers(
@@ -33,7 +76,10 @@ export function filterPlannerOffers(
     if (it.price === null || it.price <= 0 || it.isRebateOnly) return false;
     if (!passesFoodGuard(it, stapleQuery)) return false;
     if (!matchesQueryIntent(it, stapleQuery, { loose: true })) return false;
-    if (options.halal && PORK_ALCOHOL_RE.test(`${it.name} ${it.description ?? ""}`)) return false;
+    // Audit déc. 2026 : sans famille connue (« saucisses », « riz basmati »), le mot cherché doit être
+    // dans l'offre — Flipp renvoie aussi des « sauce St-Hubert » pour « saucisses ».
+    if (!detectQueryIntentLoose(stapleQuery) && !matchesQueryTokens(it, plannerTokenQuery(stapleQuery))) return false;
+    if (options.halal && !isPlannerHalalOffer(stapleQuery, it)) return false;
     return true;
   });
 }

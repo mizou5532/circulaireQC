@@ -504,6 +504,8 @@ export interface PlannerStapleResult {
   unitNote?: string | null;
   /** V3.5 : coût de la ligne (quantité × prix net, ou livres estimées × $/lb). */
   bestLineCost?: number | null;
+  /** Audit déc. 2026 (§7.5) : mention halal de la suggestion en Mode Halal (`null` sinon). */
+  halalNote?: string | null;
 }
 
 export interface TripSimulationOption {

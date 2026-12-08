@@ -221,7 +221,39 @@ export function matchesQueryIntent(
  */
 export function isStrictlyRelevantToQuery(item: RelevanceItem, query: string): boolean {
   if (!passesFoodGuard(item, query)) return false;
+  // Audit déc. 2026 (§7.1) : « agneau halal » = « agneau » + badge 🌙 Halal (le mot n'est pas
+  // toujours dans le nom : « Gigot d'agneau » Adonis est badgé Halal).
+  const halalBase = halalAttributeBaseQuery(query);
+  if (halalBase) {
+    return ((item as { dietaryTags?: string[] | null }).dietaryTags ?? []).includes("halal") && isStrictlyRelevantToQuery(item, halalBase);
+  }
   // Requête à intention connue : la famille suffit (titres Flipp anglais « Fresh chicken drumstick »).
   if (detectQueryIntent(query)) return matchesQueryIntent(item, query);
   return matchesQueryTokens(item as FlyerItem, query);
+}
+
+/**
+ * Audit déc. 2026 (§7.1) — « halal » tapé dans une recherche = le filtre 🌙 Halal. Flipp ne trouve que
+ * les offres dont le NOM contient « halal » ; le bœuf haché Adonis porte le badge sans le mot.
+ * Renvoie la recherche sans « halal » (à faire en plus de la recherche telle quelle), ou `null`.
+ */
+export function halalAttributeBaseQuery(query: string): string | null {
+  if (!/\bhalal\b/i.test(query)) return null;
+  const base = query.replace(/\bhalal\b/gi, " ").replace(/\s+/g, " ").trim();
+  return base.length >= 2 ? base : null;
+}
+
+/** Résultats d'une recherche « … halal » : seulement les offres badgées 🌙 Halal, sans doublon. */
+export function keepHalalBadged<T extends { id: number; flyerId: number; dietaryTags?: string[] | null }>(
+  batches: T[][]
+): T[] {
+  const seen = new Set<string>();
+  const out: T[] = [];
+  for (const it of batches.flat()) {
+    const key = `${it.flyerId}:${it.id}`;
+    if (seen.has(key) || !(it.dietaryTags ?? []).includes("halal")) continue;
+    seen.add(key);
+    out.push(it);
+  }
+  return out;
 }

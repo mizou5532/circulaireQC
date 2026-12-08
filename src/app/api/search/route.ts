@@ -9,7 +9,7 @@ import {
 } from "@/lib/flipp";
 import { sortFlyerItemsStable } from "@/lib/dedupe";
 import { cacheHeadersFor } from "@/lib/http-cache";
-import { passesFoodGuard } from "@/lib/query-relevance";
+import { halalAttributeBaseQuery, keepHalalBadged, passesFoodGuard } from "@/lib/query-relevance";
 import { recordPriceSnapshotsStore } from "@/lib/storage";
 import type { FlyerItem } from "@/lib/types";
 
@@ -83,17 +83,25 @@ async function runSearch(q: string, label: string, broad: boolean, postalCode: s
   }
 
   // Recherche simple (Comparer). Une panne Flipp remonte en erreur (502) : jamais un faux « 0 résultat ».
-  const search = await searchFlyerItemsWithStatus(q, postalCode);
-  const rawItems = search.items.filter((it) => passesFoodGuard(it, q));
+  // Audit déc. 2026 (§7.1) : « halal » tapé = le filtre 🌙 Halal. On cherche aussi sans le mot (le bœuf
+  // haché Adonis est badgé sans « halal » dans son nom) et on ne garde que les offres badgées.
+  const halalBase = halalAttributeBaseQuery(q);
+  const [search, baseSearch] = await Promise.all([
+    searchFlyerItemsWithStatus(q, postalCode),
+    halalBase ? searchFlyerItemsWithStatus(halalBase, postalCode) : Promise.resolve(null),
+  ]);
+  const merged = baseSearch ? keepHalalBadged([search.items, baseSearch.items]) : search.items;
+  const rawItems = merged.filter((it) => passesFoodGuard(it, q));
   const enrichment = await enrichItemsWithDetails(rawItems, postalCode, { maxItems: MAX_DETAILED_RESULTS });
   const incompleteCount = enrichment.failedCount;
+  const items = halalBase ? keepHalalBadged([enrichment.items]) : enrichment.items;
   return {
     query: q,
     postalCode,
-    items: enrichment.items,
-    complete: search.complete && incompleteCount === 0,
+    items,
+    complete: search.complete && (baseSearch?.complete ?? true) && incompleteCount === 0,
     incompleteCount,
-    truncated: search.truncated,
+    truncated: search.truncated ?? baseSearch?.truncated ?? null,
   };
 }
 

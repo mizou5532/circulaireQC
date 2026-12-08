@@ -9,7 +9,7 @@ import {
   plannerLineCost,
   sortPlannerOffers,
 } from "../planner-engine";
-import { classifyAisle, estimateQuickDealScore10, formatPriceDisplay, parseNormalizedUnit } from "../pricing";
+import { classifyAisle, detectDietaryTags, estimateQuickDealScore10, formatPriceDisplay, parseNormalizedUnit } from "../pricing";
 import { detectQueryIntentLoose } from "../query-relevance";
 import type { FlyerItem } from "../types";
 
@@ -35,7 +35,8 @@ function item(o: Partial<FlyerItem> & { name: string }): FlyerItem {
     unitInfo:
       o.unitInfo !== undefined ? o.unitInfo : parseNormalizedUnit(price, o.name, o.description, o.postPriceText),
     aisle: classifyAisle(o.name, o.description),
-    dietaryTags: [],
+    // Comme le vrai site : le badge 🌙 Halal est calculé d'après le nom et la bannière (audit déc. 2026, §7.5).
+    dietaryTags: detectDietaryTags(o.name, o.merchant ?? "Maxi", o.description ?? null),
     loyaltyInfo: o.loyaltyInfo,
     isRebateOnly: o.isRebateOnly,
   } as unknown as FlyerItem;

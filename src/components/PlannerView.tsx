@@ -96,7 +96,7 @@ export function PlannerView({
   // (le Budget comptait 10 « Imbattables utilisés » alors qu'un seul avait été choisi).
   const [markPriceMatchOnSend, setMarkPriceMatchOnSend] = useState(false);
 
-  const runPlanner = async (overrideStaples?: StapleItem[]) => {
+  const runPlanner = async (overrideStaples?: StapleItem[], halalOverride?: boolean) => {
     const list = overrideStaples ?? staples;
     if (!list.length) return;
     setRunning(true);
@@ -110,7 +110,7 @@ export function PlannerView({
           staples: list,
           loyaltyCards,
           priceMatchStore,
-          halalPreference,
+          halalPreference: halalOverride ?? halalPreference,
         }),
       });
       if (!res.ok) throw new Error("Erreur");
@@ -157,7 +157,14 @@ export function PlannerView({
 
           <button
             type="button"
-            onClick={onToggleHalalPreference}
+            onClick={() => {
+              // Audit déc. 2026 (§7.5) : une tournée déjà calculée est recalculée tout de suite avec
+              // le nouveau mode (avant, l'écran gardait l'ancien résultat sans le dire).
+              const next = !halalPreference;
+              onToggleHalalPreference();
+              if (plan) void runPlanner(undefined, next);
+            }}
+            aria-pressed={halalPreference}
             className={`inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-extrabold transition cursor-pointer shrink-0 ${
               halalPreference
                 ? "border-[#114B3C] bg-[#114B3C] text-white"
@@ -562,6 +569,9 @@ export function PlannerView({
                     </div>
 
                     <p className="text-xs text-[#535C57]">{r.timingMessage}</p>
+                    {r.halalNote && (
+                      <p className="text-[11px] font-semibold text-[#114B3C]">{r.halalNote}</p>
+                    )}
 
                     {/* V3.6 (QA 7) : comparaison explicite « Cette semaine » vs « Semaine prochaine » */}
                     <div className="grid grid-cols-2 gap-1.5 max-w-md text-[11px]">

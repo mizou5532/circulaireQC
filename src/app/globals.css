@@ -455,7 +455,8 @@ body {
 :root[data-accent] .hover\:bg-\[\#E6F2EE\]:hover {
   background-color: var(--brand-forest-soft);
 }
-:root[data-accent] .bg-\[\#F3FAF7\] {
+:root[data-accent] .bg-\[\#F3FAF7\],
+:root[data-accent] .bg-\[\#F4FAF7\] {
   background-color: var(--brand-forest-ultra);
 }
 :root[data-accent] .hover\:bg-\[\#F3FAF7\]:hover {
@@ -463,7 +464,8 @@ body {
 }
 :root[data-accent] .border-\[\#B6DDD0\],
 :root[data-accent] .border-\[\#D4E6DF\],
-:root[data-accent] .border-\[\#D4EAE2\] {
+:root[data-accent] .border-\[\#D4EAE2\],
+:root[data-accent] .border-\[\#C8E4D9\] {
   border-color: var(--brand-forest-border);
 }
 

@@ -6,6 +6,8 @@ import {
   effectivePlannerPrice,
   filterPlannerOffers,
   choosePlannerDimension,
+  plannerHalalNote,
+  plannerHalalScope,
   plannerLineCost,
   plannerRankValue,
   sortPlannerOffers,
@@ -20,8 +22,6 @@ import type {
 } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
-
-const MEAT_PATTERN = /\b(poulet|boeuf|bœuf|agneau|veau|dinde|viande|haché|hache|steak|saucisse|merguez|escalope|bifteck)\b/i;
 
 export async function POST(request: NextRequest) {
   try {
@@ -55,21 +55,24 @@ export async function POST(request: NextRequest) {
 
     const results: PlannerStapleResult[] = await Promise.all(
       staples.map(async (staple) => {
-        const shouldPreferHalal =
-          Boolean(staple.halalOnly) || (halalPreference && MEAT_PATTERN.test(staple.query));
-        const searchQuery =
-          shouldPreferHalal && !staple.query.toLowerCase().includes("halal")
-            ? `${staple.query} halal`
-            : staple.query;
-
-        let rawOffers = await searchFlyerItems(searchQuery, postalCode).catch(() => []);
-        // If halal-specific search had zero results, fall back to base query excluding pork/alcohol
-        if (rawOffers.length === 0 && searchQuery !== staple.query) {
-          rawOffers = await searchFlyerItems(staple.query, postalCode).catch(() => []);
-        }
+        // Audit déc. 2026 (§7.5) : en Mode Halal (ou incontournable « Halal »), une viande doit porter le
+        // badge 🌙 Halal — on cherche « X » ET « X halal » (le bœuf haché Adonis est badgé sans « halal »
+        // dans son nom), jamais de repli sur une viande ordinaire ; lait, œufs… : sans porc, alcool ni gélatine.
+        const halal = Boolean(staple.halalOnly) || halalPreference;
+        const certified = halal && plannerHalalScope(staple.query) === "certified";
+        const queries = certified
+          ? Array.from(new Set([staple.query, /halal/i.test(staple.query) ? staple.query.replace(/\s*halal\s*/gi, " ").trim() : `${staple.query} halal`])).filter(Boolean)
+          : [staple.query];
+        const batches = await Promise.all(queries.map((q) => searchFlyerItems(q, postalCode).catch(() => [] as FlyerItem[])));
+        const seen = new Set<string>();
+        const rawOffers = batches.flat().filter((o) => {
+          const key = `${o.flyerId}:${o.id}`;
+          if (seen.has(key)) return false;
+          seen.add(key);
+          return true;
+        });
 
         // V3.5 (P0-5) : garde alimentaire + intention de famille + bannières d'épicerie seulement
-        const halal = shouldPreferHalal || halalPreference;
         const prefiltered = sortPlannerOffers(
           filterPlannerOffers(staple.query, rawOffers, { halal }),
           activeLoyalty
@@ -123,7 +126,9 @@ export async function POST(request: NextRequest) {
         let timingAdvice: PlannerStapleResult["timingAdvice"] = "neutral";
         let timingMessage = bestActive
           ? `Meilleur prix actuel chez ${bestActive.merchant} (${shownPrice(bestActive)}).`
-          : "Aucun rabais en circulaire cette semaine.";
+          : certified && !bestPreview
+            ? "Aucune offre halal certifiée en circulaire cette semaine."
+            : "Aucun rabais en circulaire cette semaine.";
 
         const pActRaw = bestActive ? plannerRankValue(bestActive, activeLoyalty, dimension) : null;
         const pPreRaw = bestPreview ? plannerRankValue(bestPreview, activeLoyalty, dimension) : null;
@@ -161,6 +166,7 @@ export async function POST(request: NextRequest) {
           alternativeOffers: sortedActive.slice(0, 6),
           unitNote: unitSource ? describePlannerUnit(unitSource, staple.quantity) : null,
           bestLineCost: bestActive ? plannerLineCost(bestActive, staple.quantity, activeLoyalty) : null,
+          halalNote: plannerHalalNote(staple.query, halal, Boolean(bestActive ?? bestPreview)),
         };
       })
     );

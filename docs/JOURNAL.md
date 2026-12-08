@@ -46,3 +46,8 @@ Une entrée : `## AAAA-MM-JJ HH:MM — titre`, puis 2 à 5 lignes.
 - Cause : le serveur calculait « Bas », médiane et « moins cher chez » sur un ensemble (historique, Statistique Canada, offres expirées, 30 offres) différent de la liste affichée (18 offres actives).
 - Correctif : nouveau `listed-offers.ts` (statistiques, offre moins chère, phrase), `analytics.ts` (offres expirées retirées, offre citée renvoyée), `FlyerInspectorPanel.tsx`, `ProductModal.tsx`, `FavoritesView.tsx` ; `food-guard.ts` (vaisselle à vin) ; prix longs qui passent à la ligne dans les listes d'offres.
 - Preuves : 14 tests nouveaux ; 115 fiches via l'API : 67 « moins cher chez », 0 cite une offre absente ; Chromium, 20 produits de l'inspecteur en clair et en sombre : 0 défaut ; lint 0/0, types OK, 477/477 tests.
+
+## 2026-12-08 00:54 — Audit §7.5 et §7.1 : Halal du Planificateur et « halal » tapé
+- Causes : en Mode Halal, une viande sans offre halal retombait sur la recherche normale (bœuf haché Mayrand) ; le lait et les œufs ne changent pas (halal par nature) mais rien ne le disait ; changer le mode ne relançait pas le calcul. Flipp ne cherche « halal » que dans le nom (bœuf haché Adonis badgé sans le mot).
+- Correctif : `planner-engine.ts` (portée certifiée / par nature, mention), `api/planner`, `ai-tools.ts`, `PlannerView.tsx` (mention, recalcul), `query-relevance.ts` + `api/search` (halal = filtre) ; `globals.css` (encadré « En saison » en sombre).
+- Preuves : 8 tests nouveaux ; Chromium à 1280 clair et 390 sombre : lait + œufs + bœuf haché, Mode Halal activé → bœuf haché Adonis halal au lieu de Mayrand, 3 lignes sur 3 avec 🌙 ; « bœuf haché halal » → bœuf haché Adonis ; lint 0/0, types OK, 486/486 tests.

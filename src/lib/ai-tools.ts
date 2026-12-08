@@ -1,4 +1,5 @@
 import { matchesQueryIntent, passesFoodGuard } from "./query-relevance";
+import { filterPlannerOffers, isPlannerHalalOffer, plannerHalalScope } from "./planner-engine";
 import { buildProductAnalytics } from "./analytics";
 import { normalizeAppearance, type UserAppearanceSettings } from "./appearance";
 import { lookupBarcodeAndPromos } from "./barcode-service";
@@ -95,9 +96,6 @@ const WALLET_DEFAULT_COLORS: Record<LoyaltyWalletProgramId, string> = {
   custom: "#114B3C",
 };
 const VALID_LIST_COLORS = ["#114B3C", "#D94E28", "#B87A14", "#1D4ED8", "#7C3AED", "#0F766E"];
-
-const MEAT_PATTERN =
-  /\b(poulet|boeuf|bœuf|agneau|veau|dinde|viande|haché|hache|steak|saucisse|merguez|escalope|bifteck)\b/i;
 
 function makeId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -347,16 +345,27 @@ async function findBestFlyerOfferForQuery(params: {
   merchants?: string[];
   excludeRebateOnly?: boolean;
 }): Promise<FlyerItem | null> {
-  const shouldHalal =
-    params.halalOnly &&
-    MEAT_PATTERN.test(params.query) &&
-    !params.query.toLowerCase().includes("halal");
-  const effectiveQuery = shouldHalal ? `${params.query} halal` : params.query;
-
-  let raw = await searchFlyerItems(effectiveQuery, params.postalCode).catch(() => []);
-  if (raw.length === 0 && effectiveQuery !== params.query) {
-    raw = await searchFlyerItems(params.query, params.postalCode).catch(() => []);
-  }
+  // Audit déc. 2026 (§7.5) : viande en mode halal = badge 🌙 Halal seulement, « X » et « X halal »
+  // cherchés ensemble, jamais de repli sur une viande ordinaire.
+  const certified = params.halalOnly && plannerHalalScope(params.query) === "certified";
+  const queries = certified
+    ? Array.from(
+        new Set([
+          params.query,
+          /halal/i.test(params.query) ? params.query.replace(/\s*halal\s*/gi, " ").trim() : `${params.query} halal`,
+        ])
+      ).filter(Boolean)
+    : [params.query];
+  const batches = await Promise.all(
+    queries.map((q) => searchFlyerItems(q, params.postalCode).catch(() => [] as FlyerItem[]))
+  );
+  const seenKeys = new Set<string>();
+  const raw = batches.flat().filter((o) => {
+    const key = `${o.flyerId}:${o.id}`;
+    if (seenKeys.has(key)) return false;
+    seenKeys.add(key);
+    return true;
+  });
 
   const allowedMerchants =
     params.merchants && params.merchants.length > 0
@@ -368,9 +377,7 @@ async function findBestFlyerOfferForQuery(params: {
     if (params.excludeRebateOnly !== false && it.isRebateOnly) return false;
     // V3.5 (P0-3) : jamais de cosmétique / quincaillerie / faux appariement de famille
     if (!passesFoodGuard(it, params.query) || !matchesQueryIntent(it, params.query)) return false;
-    if (params.halalOnly && containsPorkOrAlcohol(`${it.name} ${it.description ?? ""}`)) {
-      return false;
-    }
+    if (params.halalOnly && !isPlannerHalalOffer(params.query, it)) return false;
     if (allowedMerchants) {
       const mNorm = normalizeSearchText(it.merchant);
       const matched = Array.from(allowedMerchants).some(
@@ -1465,24 +1472,31 @@ export async function executeAiTool(
 
         const results = await Promise.all(
           staples.map(async (staple) => {
-            const shouldHalal =
-              Boolean(staple.halalOnly) || (halalPref && MEAT_PATTERN.test(staple.query));
-            const searchQuery =
-              shouldHalal && !staple.query.toLowerCase().includes("halal")
-                ? `${staple.query} halal`
-                : staple.query;
-            let raw = await searchFlyerItems(searchQuery, profile.postalCode).catch(() => []);
-            if (raw.length === 0 && searchQuery !== staple.query) {
-              raw = await searchFlyerItems(staple.query, profile.postalCode).catch(() => []);
-            }
-            const filtered = raw.filter((it) => {
-              if (it.price === null || it.price <= 0 || it.isRebateOnly) return false;
-              if (!passesFoodGuard(it, staple.query) || !matchesQueryIntent(it, staple.query)) return false;
-              if (shouldHalal || halalPref) {
-                if (containsPorkOrAlcohol(`${it.name} ${it.description ?? ""}`)) return false;
-              }
+            // Audit déc. 2026 (§7.5) : même règle que le Planificateur — viande badgée 🌙 Halal seulement
+            // (« X » et « X halal », sans repli non halal) ; lait, œufs… sans porc, alcool ni gélatine.
+            const halal = Boolean(staple.halalOnly) || halalPref;
+            const certified = halal && plannerHalalScope(staple.query) === "certified";
+            const queries = certified
+              ? Array.from(
+                  new Set([
+                    staple.query,
+                    /halal/i.test(staple.query)
+                      ? staple.query.replace(/\s*halal\s*/gi, " ").trim()
+                      : `${staple.query} halal`,
+                  ])
+                ).filter(Boolean)
+              : [staple.query];
+            const batches = await Promise.all(
+              queries.map((q) => searchFlyerItems(q, profile.postalCode).catch(() => [] as FlyerItem[]))
+            );
+            const seen = new Set<string>();
+            const raw = batches.flat().filter((o) => {
+              const key = `${o.flyerId}:${o.id}`;
+              if (seen.has(key)) return false;
+              seen.add(key);
               return true;
             });
+            const filtered = filterPlannerOffers(staple.query, raw, { halal });
 
             const activeOffers: FlyerItem[] = [];
             const previewOffers: FlyerItem[] = [];
