@@ -4,7 +4,7 @@ statut: en cours
 avancement: 100
 derniere_etape: Rapport d'audit corrigé au complet, batterie §13 réussie (14/14), relecture et captures faites
 prochaine_etape: Le propriétaire décide de mettre la branche en ligne (fusion dans main) et tranche les décisions listées
-mis_a_jour: 2026-12-08 05:53
+mis_a_jour: 2026-12-08 06:00
 par: Claude Code (nuage)
 liens:
   - Site: https://circulaire-qc.vercel.app/

@@ -510,6 +510,19 @@ body {
 :root[data-surface]:not([data-surface="warm"]) .hover\:bg-\[\#EFEAE0\]:hover {
   background-color: var(--border-warm);
 }
+:root[data-surface]:not([data-surface="warm"]) .bg-\[\#F4F1EA\]:not(.qc-keep-light):not(.qc-keep-light *) {
+  /* Audit déc. 2026 (captures) : ce beige des pastilles restait clair en sombre, texte illisible. */
+  background-color: var(--bg-subtle);
+}
+:root[data-surface]:not([data-surface="warm"]) .hover\:bg-\[\#F4F1EA\]:hover:not(.qc-keep-light):not(.qc-keep-light *) {
+  background-color: var(--bg-subtle);
+}
+:root[data-surface]:not([data-surface="warm"]) .hover\:bg-\[\#EAE5DA\]:hover:not(.qc-keep-light):not(.qc-keep-light *) {
+  background-color: var(--border-warm);
+}
+:root[data-surface]:not([data-surface="warm"]) .divide-\[\#F4F1EA\] > :not(:last-child) {
+  border-color: var(--border-subtle);
+}
 :root[data-surface]:not([data-surface="warm"]) .border-\[\#E5DFD3\] {
   border-color: var(--border-warm);
 }

@@ -132,3 +132,4 @@ Une entrée : `## AAAA-MM-JJ HH:MM — titre`, puis 2 à 5 lignes.
 - Relecture deuxième IA : detectMultiBuy (prix unitaire + histoire « N pour X $ »), parsePositiveAmount (« 1,299.99 »), no-store sur /api/profile. Test : audit-2026-12-review-fixes.
 - Captures 56 (clair/sombre × 320/375/390/1280) : PromosView (barre période à 320, en-têtes Vedettes à 1280), FavoritesView (barre période à 320).
 - Preuves : 595/595, lint 0, types OK, construction OK.
+- 2026-12-08 06:00 : mode sombre, beige #F4F1EA (pastilles) ajouté au tableau des couleurs sombres ; test audit-2026-12-dark-beige ; 596/596.
