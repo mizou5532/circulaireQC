@@ -1,6 +1,6 @@
-import { formatCAD } from "./pricing";
+import { adaptWeightTextInSentence, formatCAD, formatUnitBadge, weightMetricValue } from "./pricing";
 import { merchantCanonicalKey } from "./product-matcher";
-import type { ComparableOffer, NormalizedUnitInfo } from "./types";
+import type { ComparableOffer, NormalizedUnitInfo, WeightDisplayUnit } from "./types";
 
 /**
  * Audit déc. 2026 (§6.3) — badges, « Bas », médiane et « moins cher chez » d'après LA LISTE AFFICHÉE.
@@ -31,8 +31,9 @@ export interface CheaperListedOffer<T extends ListedOffer = ListedOffer> {
 }
 
 function unitMetric(u: NormalizedUnitInfo | null | undefined): { dim: "g" | "ml" | "u"; value: number } | null {
-  if (!u) return null;
-  if (u.per100g != null && u.per100g > 0) return { dim: "g", value: u.per100g };
+  if (!u || u.needsCheck) return null;
+  const gVal = weightMetricValue(u, "100g");
+  if (gVal !== null) return { dim: "g", value: gVal };
   if (u.per100ml != null && u.per100ml > 0) return { dim: "ml", value: u.per100ml };
   if (u.perUnit != null && u.perUnit > 0) return { dim: "u", value: u.perUnit };
   return null;
@@ -113,10 +114,14 @@ export function isCheapestAmongListed(ref: ListedReference, listed: ListedOffer[
 }
 
 /** Phrase « moins cher chez … » qui cite une offre de la liste (jamais une offre cachée). */
-export function cheaperElsewhereSentence(ref: ListedReference, cheaper: CheaperListedOffer): string {
+export function cheaperElsewhereSentence(
+  ref: ListedReference,
+  cheaper: CheaperListedOffer,
+  weightUnit: WeightDisplayUnit = "100g"
+): string {
   const { offer, basis } = cheaper;
-  const bestUnit = offer.unitInfo?.displayBadge;
-  const refUnit = ref.unitInfo?.displayBadge;
+  const bestUnit = formatUnitBadge(offer.unitInfo, weightUnit);
+  const refUnit = formatUnitBadge(ref.unitInfo, weightUnit);
   if (basis === "unit" && bestUnit && refUnit) {
     return `Meilleur prix au format ailleurs cette semaine : ${offer.priceDisplay} (${bestUnit}) chez ${offer.merchant} contre ${refUnit} ici.`;
   }
@@ -142,11 +147,25 @@ export function summaryForShownOffers(
   summary: string,
   cited: { id: number; flyerId: number } | null | undefined,
   ref: ListedReference,
-  shown: ListedOffer[]
+  shown: ListedOffer[],
+  weightUnit: WeightDisplayUnit = "100g"
 ): string {
-  if (summaryMatchesListedOffers(cited, shown)) return summary;
+  if (summaryMatchesListedOffers(cited, shown)) {
+    // Si le verdict cite une offre listée moins chère au prix unitaire, on la reformate avec
+    // les valeurs exactes de unitInfo pour éviter un mélange $/100g et $/lb dans la même phrase.
+    if (cited) {
+      const matched = shown.find((o) => o.id === cited.id && o.flyerId === cited.flyerId);
+      if (matched) {
+        const unitCheaper = cheaperListedOffer(ref, [matched]);
+        if (unitCheaper && unitCheaper.basis === "unit") {
+          return cheaperElsewhereSentence(ref, unitCheaper, weightUnit);
+        }
+      }
+    }
+    return adaptWeightTextInSentence(summary, weightUnit);
+  }
   const cheaper = cheaperListedOffer(ref, shown);
-  return cheaper ? cheaperElsewhereSentence(ref, cheaper) : "Offre dans la norme des circulaires actuels au Québec.";
+  return cheaper ? cheaperElsewhereSentence(ref, cheaper, weightUnit) : "Offre dans la norme des circulaires actuels au Québec.";
 }
 
 /**
@@ -173,4 +192,211 @@ export function gaugePercentInRange(price: number | null, min: number | null, ma
   if (price === null || min === null || max === null || !(max > min)) return null;
   const pct = ((price - min) / (max - min)) * 100;
   return Math.max(4, Math.min(96, Math.round(pct)));
+}
+
+export interface ListedComparableOfferInput {
+  price: number | null;
+  isRebateOnly?: boolean;
+  unitInfo?: NormalizedUnitInfo | null;
+}
+
+export interface ListedComparableRange {
+  /** Offres utilisées dans le calcul (sur la même échelle). */
+  count: number;
+  /** Total des offres listées avec un prix (avant éventuel retrait d'offres sans format). */
+  totalPriced: number;
+  /** « unit » quand les formats diffèrent ou sont vendus au poids ; « price » quand le format est identique. */
+  mode: "unit" | "price";
+  dimension: "g" | "ml" | "u" | null;
+  /** Suffixe d'unité : "/100g", "/lb", "/100ml", "/u." ou "". */
+  unitSuffix: string;
+  /** Libellé clair pour la légende : "au 100 g", "à la livre", "au 100 ml", "à l'unité" ou null. */
+  basisLabel: string | null;
+  minValue: number | null;
+  medianValue: number | null;
+  maxValue: number | null;
+  /** Valeur de l'offre mise en avant, sur LA MÊME échelle que min/median/max. */
+  currentValue: number | null;
+  /** Position 4..96 % de currentValue entre minValue et maxValue (null sans écart). */
+  gaugePct: number | null;
+}
+
+function isSoldByWeightUnit(u: NormalizedUnitInfo | null | undefined): boolean {
+  if (!u || u.needsCheck) return false;
+  if (u.pricedPer === "lb" || u.pricedPer === "kg" || u.pricedPer === "100g") return true;
+  if (u.rawUnit === "lb" && u.quantity === 1) return true;
+  return false;
+}
+
+function normalizedUnitSizeForComparison(u: NormalizedUnitInfo | null | undefined): { dim: "g" | "ml" | "u"; size: number } | null {
+  if (!u || u.needsCheck || !Number.isFinite(u.quantity) || u.quantity <= 0) return null;
+  if (u.rawUnit === "lb") return { dim: "g", size: u.quantity * 453.59237 };
+  if (u.rawUnit === "g") return { dim: "g", size: u.quantity };
+  if (u.rawUnit === "ml") return { dim: "ml", size: u.quantity };
+  if (u.rawUnit === "u." || u.rawUnit === "unité") return { dim: "u", size: u.quantity };
+  return null;
+}
+
+function metricInUnit(
+  u: NormalizedUnitInfo | null | undefined,
+  weightUnit: WeightDisplayUnit
+): { dim: "g" | "ml" | "u"; value: number } | null {
+  if (!u || u.needsCheck) return null;
+  const gVal = weightMetricValue(u, weightUnit);
+  if (gVal !== null) return { dim: "g", value: gVal };
+  if (u.per100ml != null && Number.isFinite(u.per100ml) && u.per100ml > 0) {
+    return { dim: "ml", value: u.per100ml };
+  }
+  if (u.perUnit != null && Number.isFinite(u.perUnit) && u.perUnit > 0) {
+    return { dim: "u", value: u.perUnit };
+  }
+  return null;
+}
+
+function summarizeSortedValues(values: number[]): { min: number; median: number; max: number } {
+  const sorted = [...values].sort((a, b) => a - b);
+  const n = sorted.length;
+  const mid = Math.floor(n / 2);
+  const median = n % 2 ? sorted[mid] : Math.round(((sorted[mid - 1] + sorted[mid]) / 2) * 100) / 100;
+  return { min: sorted[0], median, max: sorted[n - 1] };
+}
+
+/**
+ * Fourchette comparable pour la jauge « Position du prix » :
+ * - Ne mélange JAMAIS des prix au `/lb` et des sacs (ex. 1,88 $/lb vs sac de 1,36 kg à 2,88 $),
+ *   ni des formats différents (ex. 400 g vs 454 g, 125 g vs 454 g, 250 ml vs caisse 12×250 ml).
+ * - Bascule automatiquement au prix unitaire comparable (`$/100g` ou `$/lb` selon le choix de
+ *   l'utilisateur, `$/100ml`, `$/u.`) dès que les formats diffèrent de > 3 % ou sont vendus au poids.
+ * - Garantit que `currentValue` est TOUJOURS sur la même échelle que `minValue / medianValue / maxValue`.
+ */
+export function listedComparableRange(
+  listed: ListedComparableOfferInput[],
+  options?: {
+    weightUnit?: WeightDisplayUnit;
+    currentOffer?: ListedComparableOfferInput | null;
+  }
+): ListedComparableRange {
+  const weightUnit: WeightDisplayUnit = options?.weightUnit ?? "100g";
+  const priced = listed.filter(
+    (o): o is ListedComparableOfferInput & { price: number } => isPriced(o)
+  );
+  const totalPriced = priced.length;
+
+  if (totalPriced === 0) {
+    return {
+      count: 0,
+      totalPriced: 0,
+      mode: "price",
+      dimension: null,
+      unitSuffix: "",
+      basisLabel: null,
+      minValue: null,
+      medianValue: null,
+      maxValue: null,
+      currentValue: null,
+      gaugePct: null,
+    };
+  }
+
+  const currentOffer = options?.currentOffer ?? priced[0];
+  const currentHasPrice = Boolean(currentOffer && isPriced(currentOffer));
+
+  // Regrouper les offres par dimension unitaire ("g", "ml", "u")
+  const byDim: Record<"g" | "ml" | "u", Array<{ offer: ListedComparableOfferInput; value: number }>> = {
+    g: [],
+    ml: [],
+    u: [],
+  };
+  for (const o of priced) {
+    const m = metricInUnit(o.unitInfo, weightUnit);
+    if (m) byDim[m.dim].push({ offer: o, value: m.value });
+  }
+
+  // Dimension dominante (poids > volume > unité en cas d'égalité)
+  const dims: Array<"g" | "ml" | "u"> = ["g", "ml", "u"];
+  let domDim: "g" | "ml" | "u" | null = null;
+  let domCount = 0;
+  for (const d of dims) {
+    if (byDim[d].length > domCount) {
+      domCount = byDim[d].length;
+      domDim = d;
+    }
+  }
+
+  const currentMetric = currentHasPrice ? metricInUnit(currentOffer?.unitInfo, weightUnit) : null;
+
+  // Faut-il passer en échelle unitaire ?
+  // OUI si (a) des offres sont vendues au poids (/lb, /kg, /100g) — même s'il n'y en a qu'une seule !
+  // OU (b) les formats diffèrent de > 3 % (ex. réduflation 400 g vs 454 g, 375 g vs 400 g, 1,54 L vs 1,75 L)
+  // dans la dimension dominante — ET que l'offre courante possède bien une valeur dans cette dimension.
+  let useUnitScale = false;
+  if (domDim && currentMetric && currentMetric.dim === domDim) {
+    const entries = byDim[domDim];
+    const anySoldByWeight = domDim === "g" && entries.some((e) => isSoldByWeightUnit(e.offer.unitInfo));
+    if (domCount >= 2) {
+      const sizes = entries
+        .map((e) => normalizedUnitSizeForComparison(e.offer.unitInfo))
+        .filter((s): s is { dim: "g" | "ml" | "u"; size: number } => s !== null && s.dim === domDim)
+        .map((s) => s.size);
+      const hasDifferentSizes =
+        sizes.length >= 2 && Math.max(...sizes) > Math.min(...sizes) * 1.03;
+      if (anySoldByWeight || hasDifferentSizes) {
+        useUnitScale = true;
+      }
+    } else if (domCount === 1 && anySoldByWeight) {
+      useUnitScale = true;
+    }
+  }
+
+  if (useUnitScale && domDim && currentMetric) {
+    const values = byDim[domDim].map((e) => e.value);
+    const stats = summarizeSortedValues(values);
+    const unitSuffix =
+      domDim === "g" ? (weightUnit === "lb" ? "/lb" : "/100g") : domDim === "ml" ? "/100ml" : "/u.";
+    const basisLabel =
+      domDim === "g"
+        ? weightUnit === "lb"
+          ? "à la livre"
+          : "au 100 g"
+        : domDim === "ml"
+          ? "au 100 ml"
+          : "à l'unité";
+    return {
+      count: values.length,
+      totalPriced,
+      mode: "unit",
+      dimension: domDim,
+      unitSuffix,
+      basisLabel,
+      minValue: stats.min,
+      medianValue: stats.median,
+      maxValue: stats.max,
+      currentValue: currentMetric.value,
+      gaugePct: gaugePercentInRange(currentMetric.value, stats.min, stats.max),
+    };
+  }
+
+  // Repli au prix affiché : si l'offre courante n'est pas vendue au poids (/lb, /kg), ne jamais
+  // mélanger des prix au /lb dans les bornes Bas / Méd. / Haut d'offres au paquet / sans format.
+  const currentIsPerWeight = isSoldByWeightUnit(currentOffer?.unitInfo);
+  const comparableByPrice = currentIsPerWeight
+    ? priced
+    : priced.filter((o) => !isSoldByWeightUnit(o.unitInfo));
+  const pool = comparableByPrice.length > 0 ? comparableByPrice : priced;
+  const rawPrices = pool.map((o) => o.price as number);
+  const stats = summarizeSortedValues(rawPrices);
+  const currentPrice = currentHasPrice ? (currentOffer!.price as number) : null;
+  return {
+    count: rawPrices.length,
+    totalPriced,
+    mode: "price",
+    dimension: null,
+    unitSuffix: "",
+    basisLabel: null,
+    minValue: stats.min,
+    medianValue: stats.median,
+    maxValue: stats.max,
+    currentValue: currentPrice,
+    gaugePct: gaugePercentInRange(currentPrice, stats.min, stats.max),
+  };
 }

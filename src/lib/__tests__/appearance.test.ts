@@ -46,6 +46,7 @@ describe("appearance settings & theming", () => {
       defaultFavOfferSort: "per_container",
       defaultPromosSort: "discount",
       defaultCompareSort: "unit",
+      weightUnit: "lb",
     };
     assert.deepEqual(normalizeAppearance(custom), custom);
     assert.equal(normalizeAppearance({ surface: "mist" }).surface, "mist");

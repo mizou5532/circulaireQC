@@ -535,6 +535,9 @@ body {
 :root[data-surface]:not([data-surface="warm"]) .text-\[\#181C1A\] {
   color: var(--ink-primary);
 }
+:root[data-surface]:not([data-surface="warm"]) .hover\:text-\[\#181C1A\]:hover {
+  color: var(--ink-primary);
+}
 :root[data-surface]:not([data-surface="warm"]) .text-\[\#535C57\] {
   color: var(--ink-secondary);
 }

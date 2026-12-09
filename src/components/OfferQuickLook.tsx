@@ -38,7 +38,12 @@ import {
   type QuickLookSnapshot,
 } from "@/lib/offer-navigation";
 import { getFoodEmoji, resolveHighResBannerLogo, resolveStoreProductUrl } from "@/lib/search-taxonomy";
-import type { FlyerDetailResponse, FlyerItem, FlyerTrapWarning } from "@/lib/types";
+import type {
+  FlyerDetailResponse,
+  FlyerItem,
+  FlyerTrapWarning,
+  WeightDisplayUnit,
+} from "@/lib/types";
 
 /** Vrai tant qu'un Aperçu d'offre est ouvert (les raccourcis du lecteur et de la fiche s'effacent). */
 export function isOfferQuickLookOpen(): boolean {
@@ -61,6 +66,7 @@ interface ItemDetailLite {
 interface OfferQuickLookProps {
   state: QuickLookSnapshot | null;
   postalCode: string;
+  weightUnit?: WeightDisplayUnit;
   isInList: (flyerItemId: number) => boolean;
   isWatched: (name: string) => boolean;
   /** Circulaire actuellement affiché (le bouton devient « Montrer sur cette page »). */
@@ -92,6 +98,7 @@ function toneClasses(tone: "emerald" | "amber" | "purple" | "red" | "slate"): st
 export function OfferQuickLook({
   state,
   postalCode,
+  weightUnit = "100g",
   isInList,
   isWatched,
   currentFlyerId = null,
@@ -236,14 +243,14 @@ export function OfferQuickLook({
 
   if (!open || !offer || typeof document === "undefined") return null;
 
-  const fmt = describeOfferFormat(offer);
+  const fmt = describeOfferFormat(offer, weightUnit);
   const timing = resolveOfferTiming(offer);
   // Audit déc. 2026 (§6.1) : la note de la carte de l'offre (calculée sur l'offre complète).
   const score10 = offerScore10({
     ...offerPeekToFlyerItem(offer),
     quickScore10: offer.source ? null : (offer.score10 ?? null),
   });
-  const comparison = compareOfferToReference(offer, reference);
+  const comparison = compareOfferToReference(offer, reference, weightUnit);
   const match = explainOfferMatch(reference, offer);
   const inList = isInList(offer.id);
   const watched = isWatched(offer.name);
@@ -553,7 +560,7 @@ export function OfferQuickLook({
                 <div className="flex flex-wrap gap-1.5">
                   {fmt.unitPriceBadge && (
                     <span className="rounded-lg border border-[#B6DDD0] bg-[#E6F2EE] px-2 py-0.5 font-mono text-[11px] font-extrabold text-[#114B3C]">
-                      {offer.unitInfo?.isEstimated ? "~" : ""}
+                      {offer.unitInfo?.isEstimated && !fmt.unitPriceBadge.includes("–") ? "~" : ""}
                       {fmt.unitPriceBadge}
                     </span>
                   )}

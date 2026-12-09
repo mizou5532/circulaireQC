@@ -31,7 +31,7 @@ import {
 } from "lucide-react";
 import { resolveOfferTiming } from "@/lib/offer-timing";
 import { offerPeekFromListItem, type OfferPeek } from "@/lib/offer-navigation";
-import { classifyAisle, formatCAD, formatSavings } from "@/lib/pricing";
+import { classifyAisle, convertWeightBadgeText, formatCAD, formatSavings } from "@/lib/pricing";
 import { getAisleEmoji } from "@/lib/search-taxonomy";
 import {
   AISLE_ROUTE_PRESETS,
@@ -44,7 +44,12 @@ import {
   sortAisleGroups,
   tripOptimizerProofText,
 } from "@/lib/shopping-helpers";
-import type { GroceryAisle, ShoppingListCollection, ShoppingListItem } from "@/lib/types";
+import type {
+  GroceryAisle,
+  ShoppingListCollection,
+  ShoppingListItem,
+  WeightDisplayUnit,
+} from "@/lib/types";
 import type { PriceMatchProofData } from "./PriceMatchSheet";
 
 export const LIST_COLORS = [
@@ -69,6 +74,7 @@ interface ShoppingListViewProps {
   lists: ShoppingListCollection[];
   activeListId: string;
   priceMatchStore: string;
+  weightUnit?: WeightDisplayUnit;
   compact?: boolean;
   walletCardCount?: number;
   customAisleOrder?: GroceryAisle[];
@@ -109,6 +115,7 @@ export function ShoppingListView({
   lists,
   activeListId,
   priceMatchStore,
+  weightUnit = "100g",
   compact = false,
   walletCardCount = 0,
   customAisleOrder,
@@ -1024,9 +1031,12 @@ export function ShoppingListView({
 
                           <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-[#535C57]">
                             <span className="font-semibold text-[#114B3C]">{it.merchant}</span>
-                            {it.unitBadge && (
-                              <span className="font-mono text-[#7F8782]">· {it.unitBadge}</span>
-                            )}
+                            {(() => {
+                              const displayedBadge = convertWeightBadgeText(it.unitBadge, weightUnit);
+                              return displayedBadge ? (
+                                <span className="font-mono text-[#7F8782]">· {displayedBadge}</span>
+                              ) : null;
+                            })()}
                             {showTimingBadge && timing && (
                               <span
                                 title={timing.detailLabel}
@@ -1135,7 +1145,7 @@ export function ShoppingListView({
                                       validFrom: it.validFrom,
                                       validTo: it.validTo,
                                       saleStory: it.saleStory,
-                                      unitBadge: it.unitBadge,
+                                      unitBadge: convertWeightBadgeText(it.unitBadge, weightUnit),
                                     })
                                   }
                                   className="inline-flex items-center gap-1 rounded-lg bg-[#181C1A] px-2.5 py-1 text-[11px] font-bold text-white hover:bg-[#114B3C] cursor-pointer"

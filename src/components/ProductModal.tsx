@@ -29,7 +29,14 @@ import {
 import { getClientCache, setClientCache } from "@/lib/client-cache";
 import { formatInstantRebateLabel } from "@/lib/offer-pricing";
 import { summaryForShownOffers } from "@/lib/listed-offers";
-import { detectFlyerTraps, formatCAD } from "@/lib/pricing";
+import {
+  detectFlyerTraps,
+  formatCAD,
+  formatSecondaryUnitBadge,
+  formatUnitBadge,
+  isWeightUnitInfo,
+  weightMetricValue,
+} from "@/lib/pricing";
 import { analyticsCacheKey, analyticsRequestParams } from "@/lib/analytics-request";
 import { DEAL_TIER_VERDICT, dealTierFromScore10 } from "@/lib/deal-score";
 import { formatScore10, offerScore10 } from "@/lib/offer-score";
@@ -47,9 +54,11 @@ import type {
   FlyerTrapWarning,
   ProductAnalyticsResponse,
   TimeRangeKey,
+  WeightDisplayUnit,
 } from "@/lib/types";
 import { PriceChart } from "./PriceChart";
 import { isOfferQuickLookOpen } from "./OfferQuickLook";
+import { WeightUnitToggle } from "./WeightUnitToggle";
 import {
   isNavigableOffer,
   offerPeekFromComparable,
@@ -63,6 +72,8 @@ interface ProductModalProps {
   priceMatchStore: string;
   analyticsViewStyle: AnalyticsViewStyle;
   onChangeAnalyticsViewStyle: (style: AnalyticsViewStyle) => void;
+  weightUnit?: WeightDisplayUnit;
+  onChangeWeightUnit?: (unit: WeightDisplayUnit) => void;
   isInList: (flyerItemId: number) => boolean;
   isWatched: (query: string) => boolean;
   onClose: () => void;
@@ -134,8 +145,9 @@ function formatDateFr(iso: string | null | undefined): string {
 
 function getOfferUnitMetric(offer: Pick<ComparableOffer, "unitInfo">): number | null {
   const u = offer.unitInfo;
-  if (!u) return null;
-  if (u.per100g !== null) return u.per100g;
+  if (!u || u.needsCheck) return null;
+  const weightVal = weightMetricValue(u, "100g");
+  if (weightVal !== null) return weightVal;
   if (u.per100ml !== null) return u.per100ml;
   if (u.perUnit !== null) return u.perUnit;
   return null;
@@ -147,6 +159,8 @@ export function ProductModal({
   priceMatchStore,
   analyticsViewStyle,
   onChangeAnalyticsViewStyle,
+  weightUnit = "100g",
+  onChangeWeightUnit,
   isInList,
   isWatched,
   onClose,
@@ -292,7 +306,7 @@ export function ProductModal({
     () =>
       rawEnrichedOffers.some(
         (o) =>
-          o.unitInfo?.per100g != null ||
+          isWeightUnitInfo(o.unitInfo) ||
           o.unitInfo?.per100ml != null ||
           o.unitInfo?.perUnit != null
       ),
@@ -409,11 +423,16 @@ export function ProductModal({
   // V3.5 (P1-15) : un article vendu à la livre affiche toujours « /lb » dans ses statistiques
   const priceUnitSuffix =
     effectiveItemUnit?.rawUnit === "lb" && effectiveItemUnit.quantity === 1 ? "/lb" : "";
-  const unitSortLabel = effectiveItemUnit?.per100ml !== null && effectiveItemUnit?.per100ml !== undefined
-    ? "$/100ml"
-    : effectiveItemUnit?.perUnit !== null && effectiveItemUnit?.perUnit !== undefined && effectiveItemUnit?.per100g === null
-      ? "$/u."
-      : "$/100g";
+  const unitSortLabel =
+    effectiveItemUnit?.per100ml !== null && effectiveItemUnit?.per100ml !== undefined
+      ? "$/100ml"
+      : effectiveItemUnit?.perUnit !== null &&
+          effectiveItemUnit?.perUnit !== undefined &&
+          !isWeightUnitInfo(effectiveItemUnit)
+        ? "$/u."
+        : weightUnit === "lb"
+          ? "$/lb"
+          : "$/100g";
 
   const itemUnitVal = getOfferUnitMetric({ unitInfo: effectiveItemUnit });
   const bestOfferUnitVal = cheapestOffer ? getOfferUnitMetric(cheapestOffer) : null;
@@ -435,7 +454,8 @@ export function ProductModal({
         analytics.verdictSummary,
         analytics.verdictOffer,
         { merchant: item.merchant, price: isRebateOnly ? null : item.price, unitInfo: effectiveItemUnit },
-        storeOffers
+        storeOffers,
+        weightUnit
       )
     : "";
 
@@ -618,19 +638,27 @@ export function ProductModal({
                       {cheapestOffer.priceDisplay}
                     </span>{" "}
                     chez <strong>{cheapestOffer.merchant}</strong>{" "}
-                    {hasFormatDifferences &&
-                    cheapestOffer.unitInfo?.displayBadge &&
-                    effectiveItemUnit?.displayBadge ? (
-                      <span className="text-xs font-semibold text-[#114B3C]">
-                        ({cheapestOffer.unitInfo.displayBadge}
-                        {cheapestOffer.formatLabel ? ` · ${cheapestOffer.formatLabel}` : ""} vs{" "}
-                        {effectiveItemUnit.displayBadge} ici)
-                      </span>
-                    ) : item.price > cheapestOffer.price ? (
-                      <span className="text-xs font-semibold text-[#114B3C]">
-                        (économise {formatCAD(item.price - cheapestOffer.price)} vs {item.merchant})
-                      </span>
-                    ) : null}
+                    {(() => {
+                      const cheapestBadge = formatUnitBadge(cheapestOffer.unitInfo, weightUnit);
+                      const currentBadge = formatUnitBadge(effectiveItemUnit, weightUnit);
+                      if (hasFormatDifferences && cheapestBadge && currentBadge) {
+                        return (
+                          <span className="text-xs font-semibold text-[#114B3C]">
+                            ({cheapestBadge}
+                            {cheapestOffer.formatLabel ? ` · ${cheapestOffer.formatLabel}` : ""} vs{" "}
+                            {currentBadge} ici)
+                          </span>
+                        );
+                      }
+                      if (item.price > cheapestOffer.price) {
+                        return (
+                          <span className="text-xs font-semibold text-[#114B3C]">
+                            (économise {formatCAD(item.price - cheapestOffer.price)} vs {item.merchant})
+                          </span>
+                        );
+                      }
+                      return null;
+                    })()}
                   </div>
                 </div>
               </div>
@@ -668,7 +696,7 @@ export function ProductModal({
                       validFrom: cheapestOffer.validFrom,
                       validTo: cheapestOffer.validTo,
                       saleStory: cheapestOffer.saleStory,
-                      unitBadge: cheapestOffer.unitInfo?.displayBadge ?? null,
+                      unitBadge: formatUnitBadge(cheapestOffer.unitInfo, weightUnit),
                     })
                   }
                   className="inline-flex items-center gap-1 rounded-xl bg-white border border-[#114B3C]/25 px-3 py-1.5 text-xs font-bold text-[#114B3C] hover:bg-[#F3FAF7] cursor-pointer"
@@ -747,16 +775,20 @@ export function ProductModal({
                       {enriched?.dollarsOff ? ` (-${formatCAD(enriched.dollarsOff)})` : ""}
                     </span>
                   )}
-                  {effectiveItemUnit?.displayBadge && (
-                    <span className="inline-flex items-center gap-1 rounded-md bg-[#E6F2EE] px-2 py-0.5 text-xs font-mono font-semibold text-[#114B3C]">
-                      <Scale className="h-3 w-3" />
-                      {effectiveItemUnit.isEstimated && !effectiveItemUnit.displayBadge.includes("–") ? "~" : ""}
-                      {effectiveItemUnit.displayBadge}
-                      {effectiveItemUnit.secondaryBadge
-                        ? ` · ${effectiveItemUnit.secondaryBadge}`
-                        : ""}
-                    </span>
-                  )}
+                  {(() => {
+                    const heroUnitBadge = formatUnitBadge(effectiveItemUnit, weightUnit);
+                    const heroSecBadge = formatSecondaryUnitBadge(effectiveItemUnit, weightUnit);
+                    return heroUnitBadge ? (
+                      <span className="inline-flex items-center gap-1 rounded-md bg-[#E6F2EE] px-2 py-0.5 text-xs font-mono font-semibold text-[#114B3C]">
+                        <Scale className="h-3 w-3" />
+                        {effectiveItemUnit?.isEstimated && !heroUnitBadge.includes("–") ? "~" : ""}
+                        {heroUnitBadge}
+                        {heroSecBadge && heroSecBadge !== heroUnitBadge
+                          ? ` · ${heroSecBadge}`
+                          : ""}
+                      </span>
+                    ) : null;
+                  })()}
                 </div>
 
                 <h2 className="text-lg sm:text-xl font-extrabold text-[#181C1A] leading-snug">
@@ -903,7 +935,7 @@ export function ProductModal({
                           validFrom: item.validFrom,
                           validTo: item.validTo,
                           saleStory: item.saleStory,
-                          unitBadge: effectiveItemUnit?.displayBadge ?? null,
+                          unitBadge: formatUnitBadge(effectiveItemUnit, weightUnit),
                         })
                       }
                       className="inline-flex items-center gap-1.5 rounded-xl border border-[#E5DFD3] bg-white px-3.5 py-2.5 text-sm font-semibold text-[#181C1A] hover:bg-[#F7F5F0] cursor-pointer"
@@ -1047,6 +1079,15 @@ export function ProductModal({
                     </button>
                   ))}
                 </div>
+                {onChangeWeightUnit &&
+                  (isWeightUnitInfo(effectiveItemUnit) ||
+                    storeOffers.some((o) => isWeightUnitInfo(o.unitInfo))) && (
+                    <WeightUnitToggle
+                      value={weightUnit}
+                      onChange={onChangeWeightUnit}
+                      size="sm"
+                    />
+                  )}
               </div>
             </div>
 
@@ -1054,7 +1095,7 @@ export function ProductModal({
               <div className="flex items-center gap-2 rounded-xl bg-[#FFF8EB] border border-[#ECD5A6] px-3 py-2 text-xs text-[#6B4405]">
                 <span>⚖️</span>
                 <span>
-                  <strong>Formats variés détectés :</strong> le classement privilégie le vrai prix au{" "}
+                  <strong>Formats variés détectés :</strong> le classement privilégie le vrai prix en{" "}
                   <strong>{unitSortLabel}</strong> pour éviter les faux bons prix sur petits formats.
                 </span>
               </div>
@@ -1063,7 +1104,8 @@ export function ProductModal({
             {loading && !analytics ? (
               <div className="py-7 flex items-center justify-center gap-2 text-sm text-[#7F8782]">
                 <Loader2 className="h-4 w-4 animate-spin text-[#114B3C]" />
-                Comparaison des circulaires &amp; récolte des formats au 100 g…
+                Comparaison des circulaires &amp; récolte des formats{" "}
+                {weightUnit === "lb" ? "à la livre" : "au 100 g"}…
               </div>
             ) : storeOffers.length > 0 ? (
               <div className="divide-y divide-[#EFEAE0] border border-[#EFEAE0] rounded-xl overflow-hidden bg-white">
@@ -1195,14 +1237,17 @@ export function ProductModal({
                                 {offer.formatLabel}
                               </span>
                             )}
-                            {offer.unitInfo?.displayBadge ? (
-                              <span className="text-[11px] font-mono font-bold text-[#114B3C]">
-                                {offer.unitInfo.isEstimated && !offer.unitInfo.displayBadge.includes("–") ? "~" : ""}
-                                {offer.unitInfo.displayBadge}
-                              </span>
-                            ) : (
-                              <span className="text-[10px] text-[#8B938E]">Format non précisé</span>
-                            )}
+                            {(() => {
+                              const rowUnitBadge = formatUnitBadge(offer.unitInfo, weightUnit);
+                              return rowUnitBadge ? (
+                                <span className="text-[11px] font-mono font-bold text-[#114B3C]">
+                                  {offer.unitInfo?.isEstimated && !rowUnitBadge.includes("–") ? "~" : ""}
+                                  {rowUnitBadge}
+                                </span>
+                              ) : (
+                                <span className="text-[10px] text-[#8B938E]">Format non précisé</span>
+                              );
+                            })()}
                           </div>
                         </div>
                       </div>
@@ -1264,7 +1309,7 @@ export function ProductModal({
                               validFrom: offer.validFrom,
                               validTo: offer.validTo,
                               saleStory: offer.saleStory,
-                              unitBadge: offer.unitInfo?.displayBadge ?? null,
+                              unitBadge: formatUnitBadge(offer.unitInfo, weightUnit),
                             });
                           }}
                           className="rounded-lg border border-[#E5DFD3] bg-white p-1.5 text-[#114B3C] hover:bg-[#E6F2EE] transition cursor-pointer"

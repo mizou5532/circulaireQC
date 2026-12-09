@@ -29,7 +29,12 @@ import { getClientCache, getStaleClientCache, setClientCache } from "@/lib/clien
 import { filterCompareItems, REFINEMENT_LABELS } from "@/lib/compare-view";
 import type { SearchTruncation } from "@/lib/flipp";
 import { resolveOfferTiming } from "@/lib/offer-timing";
-import { detectFlyerTraps, formatCAD } from "@/lib/pricing";
+import {
+  detectFlyerTraps,
+  formatCAD,
+  formatSecondaryUnitBadge,
+  formatUnitBadge,
+} from "@/lib/pricing";
 import { analyzeProductAnatomy } from "@/lib/product-anatomy";
 import {
   buildRefinementSteps,
@@ -45,7 +50,7 @@ import { merchantCanonicalKey } from "@/lib/product-matcher";
 import { addToListLabel, isPriceMatchEligible, isUnpricedItem, defaultFavoriteTarget } from "@/lib/item-actions";
 import { buildSelectableBanners, priceVariantsLabel } from "@/lib/dedupe";
 import {
-  COMPARE_SORT_OPTIONS,
+  compareSortOptions,
   cheapestOfferSummary,
   unitSortGroupLabel,
   unitSortKey,
@@ -63,7 +68,9 @@ import type {
   FlyerSummary,
   LoyaltyProgram,
   OfferTimingFilter,
+  WeightDisplayUnit,
 } from "@/lib/types";
+import { WeightUnitToggle } from "./WeightUnitToggle";
 
 interface CompareViewProps {
   postalCode: string;
@@ -72,6 +79,8 @@ interface CompareViewProps {
   priceMatchStore: string;
   defaultTimingFilter?: OfferTimingFilter;
   defaultSort?: CompareSortKey;
+  weightUnit?: WeightDisplayUnit;
+  onChangeWeightUnit?: (unit: WeightDisplayUnit) => void;
   loyaltyCards?: LoyaltyProgram[];
   flyers?: FlyerSummary[];
   favoriteMerchants?: FavoriteMerchant[];
@@ -158,6 +167,8 @@ export function CompareView({
   priceMatchStore,
   defaultTimingFilter = "active",
   defaultSort = "price",
+  weightUnit = "100g",
+  onChangeWeightUnit,
   loyaltyCards = [],
   flyers = [],
   favoriteMerchants = [],
@@ -394,15 +405,15 @@ export function CompareView({
   // Audit déc. 2026 (§6.2) : sections du tri « Meilleur prix » (format le plus courant d'abord).
   const primaryRank = useMemo(() => primaryUnitRank(refinedItems), [refinedItems]);
   const bestPriceSections = useMemo(
-    () => (sortBy === "price" ? sortedItems.map((it) => bestPriceSection(it, primaryRank)) : []),
-    [sortBy, sortedItems, primaryRank]
+    () => (sortBy === "price" ? sortedItems.map((it) => bestPriceSection(it, primaryRank, weightUnit)) : []),
+    [sortBy, sortedItems, primaryRank, weightUnit]
   );
   const showBestPriceSections = useMemo(
     () => new Set(bestPriceSections.map((sec) => sec.order)).size > 1,
     [bestPriceSections]
   );
 
-  // V3.6 (QA 6) : en tri « Prix au 100 g », un intertitre sépare chaque dimension (poids, volume,
+  // V3.6 (QA 6) : en tri unitaire, un intertitre sépare chaque dimension (poids, volume,
   // unité, sans format) pour que les offres sans prix unitaire ne semblent pas « les plus chères ».
   const unitGroupHeader = (i: number) => {
     if (sortBy === "price") {
@@ -421,14 +432,17 @@ export function CompareView({
     if (rank === prevRank) return null;
     return (
       <div className="col-span-full pt-1 text-[11px] font-extrabold uppercase tracking-wide text-[#7F8782]">
-        {unitSortGroupLabel(rank)}
+        {unitSortGroupLabel(rank, weightUnit)}
       </div>
     );
   };
 
   // V3.6 (QA 2) : jamais un prix /lb présenté comme un prix total.
   // Audit déc. 2026 (§6.2) : = la 1re carte du tri par défaut, quel que soit le tri choisi.
-  const cheapest = useMemo(() => cheapestOfferSummary(refinedItems), [refinedItems]);
+  const cheapest = useMemo(
+    () => cheapestOfferSummary(refinedItems, weightUnit),
+    [refinedItems, weightUnit]
+  );
 
   const activeQueryEmoji = getFoodEmoji(activeQuery);
 
@@ -1072,7 +1086,7 @@ export function CompareView({
                     (cheapest.soldByWeight
                       ? "Prix au poids : le total dépend de la quantité pesée en magasin. "
                       : "Prix de l'emballage affiché en circulaire. ") +
-                    "Meilleur prix au 100 g, au 100 ml ou à l'unité : c'est la 1re carte du tri par défaut."
+                    `Meilleur prix ${weightUnit === "lb" ? "à la livre" : "au 100 g"}, au 100 ml ou à l'unité : c'est la 1re carte du tri par défaut.`
                   }
                 >
                   <span className="inline-flex items-center gap-1 whitespace-nowrap">
@@ -1124,12 +1138,20 @@ export function CompareView({
                 aria-label="Ordre de tri des résultats"
                 className="max-w-full rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] px-3 py-1.5 text-xs font-semibold"
               >
-                {COMPARE_SORT_OPTIONS.map((o) => (
+                {compareSortOptions(weightUnit).map((o) => (
                   <option key={o.value} value={o.value}>
                     {o.label}
                   </option>
                 ))}
               </select>
+
+              {onChangeWeightUnit && (
+                <WeightUnitToggle
+                  value={weightUnit}
+                  onChange={onChangeWeightUnit}
+                  size="sm"
+                />
+              )}
 
               <div className="inline-flex rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] p-0.5">
                 <button
@@ -1467,15 +1489,19 @@ export function CompareView({
                           {it.unitInfo.perContainerBadge}
                         </span>
                       )}
-                      {it.unitInfo?.displayBadge && (
-                        <span className="inline-flex items-center gap-1 rounded-md bg-[#E6F2EE] px-2 py-0.5 font-mono text-[11px] font-bold text-[#114B3C]">
-                          <Scale className="h-3 w-3 shrink-0" />
-                          <span>{it.unitInfo.displayBadge}</span>
-                          {it.unitInfo.secondaryBadge && (
-                            <span className="opacity-75">· {it.unitInfo.secondaryBadge}</span>
-                          )}
-                        </span>
-                      )}
+                      {(() => {
+                        const primaryBadge = formatUnitBadge(it.unitInfo, weightUnit);
+                        const secondaryBadge = formatSecondaryUnitBadge(it.unitInfo, weightUnit);
+                        return primaryBadge ? (
+                          <span className="inline-flex items-center gap-1 rounded-md bg-[#E6F2EE] px-2 py-0.5 font-mono text-[11px] font-bold text-[#114B3C]">
+                            <Scale className="h-3 w-3 shrink-0" />
+                            <span>{primaryBadge}</span>
+                            {secondaryBadge && secondaryBadge !== primaryBadge && (
+                              <span className="opacity-75">· {secondaryBadge}</span>
+                            )}
+                          </span>
+                        ) : null;
+                      })()}
                       {hasActiveLoyalty && it.loyaltyInfo && (
                         <span className="rounded-md bg-[#F3FAF7] border border-[#B6DDD0] px-2 py-0.5 font-mono text-[10px] font-bold text-[#114B3C]">
                           Net : {formatCAD(it.loyaltyInfo.netPrice)}
@@ -1738,13 +1764,17 @@ export function CompareView({
                           {it.unitInfo.perContainerBadge}
                         </span>
                       )}
-                      {it.unitInfo?.displayBadge && (
-                        <span className="inline-flex items-center gap-1 rounded-md bg-[#E6F2EE] px-2 py-0.5 font-mono text-[11px] font-bold text-[#114B3C]">
-                          <Scale className="h-3 w-3" />
-                          {it.unitInfo.displayBadge}
-                          {it.unitInfo.secondaryBadge ? ` · ${it.unitInfo.secondaryBadge}` : ""}
-                        </span>
-                      )}
+                      {(() => {
+                        const primaryBadge = formatUnitBadge(it.unitInfo, weightUnit);
+                        const secondaryBadge = formatSecondaryUnitBadge(it.unitInfo, weightUnit);
+                        return primaryBadge ? (
+                          <span className="inline-flex items-center gap-1 rounded-md bg-[#E6F2EE] px-2 py-0.5 font-mono text-[11px] font-bold text-[#114B3C]">
+                            <Scale className="h-3 w-3" />
+                            {primaryBadge}
+                            {secondaryBadge && secondaryBadge !== primaryBadge ? ` · ${secondaryBadge}` : ""}
+                          </span>
+                        ) : null;
+                      })()}
                     </div>
                   </div>
                 </div>

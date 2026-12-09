@@ -47,7 +47,7 @@ import {
 } from "@/lib/flyer-gestures";
 import { formatQuebecFlyerTitle } from "@/lib/flyer-title";
 import { classifyFlyerSchedule, resolveOfferTiming } from "@/lib/offer-timing";
-import { normalizeSearchText, searchTextMatches } from "@/lib/pricing";
+import { formatUnitBadge, normalizeSearchText, searchTextMatches } from "@/lib/pricing";
 import { offerScore10 } from "@/lib/offer-score";
 import { analyzeProductAnatomy, classifyFlyerPageSection } from "@/lib/product-anatomy";
 import { emptyFlyerPages, formatPageList, groupItemsByPage } from "@/lib/flyer-pages";
@@ -58,6 +58,7 @@ import type {
   FlyerItem,
   FlyerSummary,
   GroceryAisle,
+  WeightDisplayUnit,
 } from "@/lib/types";
 import { FlyerInspectorPanel } from "./FlyerInspectorPanel";
 import { isOfferQuickLookOpen } from "./OfferQuickLook";
@@ -76,6 +77,7 @@ interface FlyerViewerProps {
   flyer: FlyerSummary;
   postalCode: string;
   priceMatchStore?: string;
+  weightUnit?: WeightDisplayUnit;
   isFavoriteMerchant: boolean;
   isInList: (flyerItemId: number) => boolean;
   isWatched?: (name: string) => boolean;
@@ -136,6 +138,7 @@ export function FlyerViewer({
   flyer,
   postalCode,
   priceMatchStore = "Maxi",
+  weightUnit = "100g",
   isFavoriteMerchant,
   isInList,
   isWatched,
@@ -1651,7 +1654,9 @@ export function FlyerViewer({
                   <option value="page">Ordre du circulaire</option>
                   <option value="score">⭐ Meilleure note d&apos;aubaine (/10)</option>
                   <option value="price_asc">Prix croissant</option>
-                  <option value="unit">Meilleur prix / 100g</option>
+                  <option value="unit">
+                    {weightUnit === "lb" ? "Meilleur prix / lb" : "Meilleur prix / 100g"}
+                  </option>
                   <option value="discount">Plus gros rabais %</option>
                 </select>
 
@@ -1777,12 +1782,14 @@ export function FlyerViewer({
                                 {anatomy.perContainerBadge}
                               </span>
                             )}
-                            {it.unitInfo?.displayBadge &&
-                              it.unitInfo.displayBadge !== anatomy.perContainerBadge && (
+                            {(() => {
+                              const badge = formatUnitBadge(it.unitInfo, weightUnit);
+                              return badge && badge !== anatomy.perContainerBadge ? (
                                 <span className="inline-block rounded-md bg-[#F3FAF7] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#114B3C]">
-                                  {it.unitInfo.displayBadge}
+                                  {badge}
                                 </span>
-                              )}
+                              ) : null;
+                            })()}
                           </div>
                           <div className="flex items-center gap-2 ml-auto shrink-0">
                             <span className="font-mono text-lg font-black text-[#D94E28] tabular-nums whitespace-nowrap">
@@ -1862,6 +1869,7 @@ export function FlyerViewer({
                   item={inspectedItem}
                   postalCode={postalCode}
                   priceMatchStore={priceMatchStore}
+                  weightUnit={weightUnit}
                   isInList={isInList}
                   isWatched={isWatched ?? (() => false)}
                   onAddToList={onAddToList}
@@ -1931,6 +1939,7 @@ export function FlyerViewer({
                   item={inspectedItem}
                   postalCode={postalCode}
                   priceMatchStore={priceMatchStore}
+                  weightUnit={weightUnit}
                   isInList={isInList}
                   isWatched={isWatched ?? (() => false)}
                   onAddToList={onAddToList}

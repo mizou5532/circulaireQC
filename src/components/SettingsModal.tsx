@@ -59,6 +59,7 @@ import {
   type StartTabId,
   type UiModeId,
   type UserAppearanceSettings,
+  type WeightUnitDisplayId,
 } from "@/lib/appearance";
 import {
   clampDefaultStartZoom,
@@ -460,7 +461,9 @@ export function SettingsModal({
                           <span className="rounded-full bg-[#E6F2EE] px-2 py-0.5 text-[10px] font-extrabold text-[#114B3C]">
                             9,2/10 Aubaine
                           </span>
-                          <span className="text-[11px] text-[#535C57]">Maxi · 1,10 $/100g</span>
+                          <span className="text-[11px] text-[#535C57]">
+                            Maxi · {appearance.weightUnit === "lb" ? "4,99\u00A0$/lb" : "1,10\u00A0$/100g"}
+                          </span>
                         </div>
                       </div>
                     </div>
@@ -1442,6 +1445,45 @@ export function SettingsModal({
 
                   <div className="space-y-1.5">
                     <div className="text-[11px] font-bold text-[#535C57]">
+                      Unité de comparaison au poids (partout dans l&apos;appli)
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5" data-testid="settings-weight-unit">
+                      {(
+                        [
+                          {
+                            id: "100g",
+                            label: "$/100 g (par défaut)",
+                            hint: "Convertit aussi les articles au /lb en $/100 g pour tout comparer sur la même base.",
+                          },
+                          {
+                            id: "lb",
+                            label: "$/lb (à la livre)",
+                            hint: "Affiche tous les produits au poids à la livre partout (Favoris, Comparer, Aubaines, Liste).",
+                          },
+                        ] as Array<{ id: WeightUnitDisplayId; label: string; hint: string }>
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          aria-pressed={appearance.weightUnit === opt.id}
+                          onClick={() => onUpdateAppearance({ weightUnit: opt.id })}
+                          className={`rounded-xl border px-3 py-2 text-left transition cursor-pointer ${
+                            appearance.weightUnit === opt.id
+                              ? "border-[#114B3C] bg-[#E6F2EE] text-[#114B3C]"
+                              : "border-[#E5DFD3] bg-[#FAF8F4] text-[#535C57]"
+                          }`}
+                        >
+                          <div className="text-xs font-extrabold">{opt.label}</div>
+                          <div className="mt-0.5 text-[10px] leading-snug opacity-85">
+                            {opt.hint}
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5 border-t border-[#EFEAE0] pt-3">
+                    <div className="text-[11px] font-bold text-[#535C57]">
                       Période affichée par défaut (Aubaines, Favoris, Comparer)
                     </div>
                     <div className="grid grid-cols-3 gap-1.5">
@@ -1475,7 +1517,10 @@ export function SettingsModal({
                     <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
                       {(
                         [
-                          { id: "unit", label: "$/100 ml-g" },
+                          {
+                            id: "unit",
+                            label: appearance.weightUnit === "lb" ? "$/lb · ml" : "$/100 ml-g",
+                          },
                           { id: "per_container", label: "$/can. ou u." },
                           { id: "price", label: "Prix affiché" },
                           { id: "score", label: "Note /10" },
@@ -1509,7 +1554,10 @@ export function SettingsModal({
                             { id: "score", label: "Note /10" },
                             { id: "discount", label: "Rabais %" },
                             { id: "price", label: "Prix bas" },
-                            { id: "unit", label: "$/100g-ml" },
+                            {
+                              id: "unit",
+                              label: appearance.weightUnit === "lb" ? "$/lb-ml" : "$/100g-ml",
+                            },
                           ] as Array<{ id: DefaultPromosSortId; label: string }>
                         ).map((opt) => (
                           <button
@@ -1536,7 +1584,10 @@ export function SettingsModal({
                         {(
                           [
                             { id: "price", label: "Meilleur prix" },
-                            { id: "unit", label: "$/100g-ml" },
+                            {
+                              id: "unit",
+                              label: appearance.weightUnit === "lb" ? "$/lb-ml" : "$/100g-ml",
+                            },
                             { id: "score", label: "Note /10" },
                             { id: "discount", label: "Rabais %" },
                           ] as Array<{ id: DefaultCompareSortId; label: string }>

@@ -15,7 +15,7 @@
  *    exactement là où l'on était.
  */
 import { analyzeProductAnatomy, type ProductAnatomy } from "./product-anatomy";
-import { classifyAisle, formatCAD } from "./pricing";
+import { classifyAisle, convertWeightBadgeText, formatCAD, formatUnitBadge } from "./pricing";
 import type {
   ComparableOffer,
   DietaryTag,
@@ -26,6 +26,7 @@ import type {
   GroceryAisle,
   NormalizedUnitInfo,
   ShoppingListItem,
+  WeightDisplayUnit,
 } from "./types";
 import type { NavTab } from "./url-nav";
 
@@ -272,7 +273,10 @@ export interface OfferFormatDescription {
   variants: string[];
 }
 
-export function describeOfferFormat(peek: OfferPeek): OfferFormatDescription {
+export function describeOfferFormat(
+  peek: OfferPeek,
+  weightUnit: WeightDisplayUnit = "100g"
+): OfferFormatDescription {
   const a = anatomyOf(peek);
   const unit = peek.unitInfo ?? null;
   let headline: string | null = null;
@@ -281,7 +285,11 @@ export function describeOfferFormat(peek: OfferPeek): OfferFormatDescription {
   } else if (a.packCount >= 2 && a.perContainerSize) {
     headline = `${a.packCount} × ${a.perContainerSize}`;
   } else {
-    headline = a.formatSummary ?? a.totalSizeLabel ?? peek.formatLabel ?? null;
+    headline =
+      a.formatSummary ??
+      a.totalSizeLabel ??
+      convertWeightBadgeText(peek.formatLabel, weightUnit) ??
+      null;
   }
   const isUnknown = !headline;
   return {
@@ -291,7 +299,8 @@ export function describeOfferFormat(peek: OfferPeek): OfferFormatDescription {
     perContainerSize: a.perContainerSize,
     totalSizeLabel: a.totalSizeLabel,
     perContainerBadge: a.perContainerBadge,
-    unitPriceBadge: a.unitPriceBadge ?? unit?.displayBadge ?? null,
+    unitPriceBadge:
+      formatUnitBadge(unit, weightUnit) ?? convertWeightBadgeText(a.unitPriceBadge, weightUnit),
     brand: a.brand ?? peek.brand,
     cleanName: a.cleanName || peek.name,
     familyLabel: a.familyLabel,
@@ -319,6 +328,8 @@ export function unitMetricOf(
 export interface OfferReferenceComparison {
   verdict: "cheaper" | "pricier" | "same" | "unknown";
   basis: "unit" | "price" | "none";
+  /** Dimension unitaire comparée ("g" poids ou "ml" volume) quand `basis === "unit"`. */
+  dim?: UnitDimension | null;
   /** Écart relatif (négatif = moins cher que la référence), en % arrondi */
   deltaPct: number | null;
   /** Écart en dollars sur le prix total (seulement si `basis === "price"`) */
@@ -328,17 +339,19 @@ export interface OfferReferenceComparison {
 
 /**
  * Compare honnêtement une offre au produit de départ :
- *  1. Au 100 g / 100 ml quand les deux prix unitaires existent dans la même dimension.
+ *  1. Au 100 g / à la livre / au 100 ml quand les deux prix unitaires existent dans la même dimension.
  *  2. Au prix total uniquement quand le format est équivalent (sinon le « moins cher » serait faux :
  *     325 ml à 2,00 $ n'est pas moins cher que 1,36 L à 3,97 $).
  */
 export function compareOfferToReference(
   offer: OfferPeek,
-  reference: OfferPeek | null | undefined
+  reference: OfferPeek | null | undefined,
+  weightUnit: WeightDisplayUnit = "100g"
 ): OfferReferenceComparison {
   const none: OfferReferenceComparison = {
     verdict: "unknown",
     basis: "none",
+    dim: null,
     deltaPct: null,
     deltaDollars: null,
     label: "",
@@ -352,13 +365,21 @@ export function compareOfferToReference(
   const rm = unitMetricOf(reference.unitInfo);
   if (om && rm && om.dim === rm.dim) {
     const pct = Math.round(((om.value - rm.value) / rm.value) * 100);
-    const dimLabel = om.dim === "g" ? "au 100 g" : "au 100 ml";
+    const dimLabel = om.dim === "g" ? (weightUnit === "lb" ? "à la livre" : "au 100 g") : "au 100 ml";
     if (Math.abs(pct) <= 2) {
-      return { verdict: "same", basis: "unit", deltaPct: pct, deltaDollars: null, label: `Même prix ${dimLabel}` };
+      return {
+        verdict: "same",
+        basis: "unit",
+        dim: om.dim,
+        deltaPct: pct,
+        deltaDollars: null,
+        label: `Même prix ${dimLabel}`,
+      };
     }
     return {
       verdict: pct < 0 ? "cheaper" : "pricier",
       basis: "unit",
+      dim: om.dim,
       deltaPct: pct,
       deltaDollars: null,
       label: `${Math.abs(pct)} % ${pct < 0 ? "moins cher" : "plus cher"} ${dimLabel}`,
@@ -369,13 +390,19 @@ export function compareOfferToReference(
     return { ...none, label: "Comparaison impossible (prix non affiché ou rabais au paquet)" };
   }
 
-  const fo = describeOfferFormat(offer);
-  const fr = describeOfferFormat(reference);
+  const fo = describeOfferFormat(offer, weightUnit);
+  const fr = describeOfferFormat(reference, weightUnit);
   const sameFormat =
     offer.formatDiffers === false ||
     (!fo.isUnknown && !fr.isUnknown && normalizeFormat(fo.headline) === normalizeFormat(fr.headline));
   if (!sameFormat) {
-    return { ...none, label: "Format différent : compare le prix au 100 g / 100 ml" };
+    return {
+      ...none,
+      label:
+        weightUnit === "lb"
+          ? "Format différent : compare le prix à la livre / au 100 ml"
+          : "Format différent : compare le prix au 100 g / 100 ml",
+    };
   }
 
   const diff = Math.round((offer.price - reference.price) * 100) / 100;

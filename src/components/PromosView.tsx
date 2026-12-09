@@ -57,7 +57,12 @@ import {
   totalsFromLeaderboard,
 } from "@/lib/promos-view";
 import { getFoodEmoji, resolveHighResBannerLogo } from "@/lib/search-taxonomy";
-import { formatCAD, searchTextMatches } from "@/lib/pricing";
+import {
+  adaptWeightTextInSentence,
+  formatCAD,
+  formatUnitBadge,
+  searchTextMatches,
+} from "@/lib/pricing";
 import { useProgressiveList } from "@/lib/progressive-list";
 import type {
   FavoriteMerchant,
@@ -65,7 +70,9 @@ import type {
   FlyerItem,
   FlyerSummary,
   OfferTimingFilter,
+  WeightDisplayUnit,
 } from "@/lib/types";
+import { WeightUnitToggle } from "./WeightUnitToggle";
 
 type AspectTab =
   | "surprises"
@@ -82,6 +89,8 @@ interface PromosViewProps {
   defaultHalal: boolean;
   defaultTimingFilter?: OfferTimingFilter;
   defaultSort?: DefaultPromosSortId;
+  weightUnit?: WeightDisplayUnit;
+  onChangeWeightUnit?: (unit: WeightDisplayUnit) => void;
   favoriteMerchants: FavoriteMerchant[];
   favoriteProducts?: FavoriteProduct[];
   flyers?: FlyerSummary[];
@@ -135,6 +144,7 @@ const SORT_SUBTITLES: Record<DefaultPromosSortId, string> = {
 function PodiumDealCard({
   item,
   rank,
+  weightUnit = "100g",
   inList,
   watched,
   onSelect,
@@ -144,6 +154,7 @@ function PodiumDealCard({
 }: {
   item: PromoDealItem;
   rank: 1 | 2 | 3;
+  weightUnit?: WeightDisplayUnit;
   inList: boolean;
   watched: boolean;
   onSelect: () => void;
@@ -166,6 +177,7 @@ function PodiumDealCard({
   });
   const showTiming =
     timing.isLimitedDays || timing.status === "ending_soon" || timing.isUpcoming;
+  const formattedUnitBadge = formatUnitBadge(item.unitInfo, weightUnit);
 
   return (
     <div
@@ -241,7 +253,7 @@ function PodiumDealCard({
               </span>
             )}
             <p className="text-[11px] text-[#114B3C] font-semibold line-clamp-1">
-              {item.surpriseReason}
+              {adaptWeightTextInSentence(item.surpriseReason, weightUnit)}
             </p>
           </div>
         </div>
@@ -258,12 +270,12 @@ function PodiumDealCard({
                 </span>
               )}
             </div>
-            {(item.unitInfo?.perContainerBadge || item.unitInfo?.displayBadge || item.formatLabel) && (
+            {(item.unitInfo?.perContainerBadge || formattedUnitBadge || item.formatLabel) && (
               <div className="text-[10px] font-mono font-semibold text-[#535C57] mt-0.5 truncate">
                 {[
                   item.formatLabel,
                   item.unitInfo?.perContainerBadge,
-                  item.unitInfo?.displayBadge,
+                  formattedUnitBadge,
                 ]
                   .filter(Boolean)
                   .join(" · ")}
@@ -328,6 +340,7 @@ function PodiumDealCard({
 
 function PromoDealCard({
   item,
+  weightUnit = "100g",
   inList,
   watched,
   onSelect,
@@ -336,6 +349,7 @@ function PromoDealCard({
   onOpenFlyer,
 }: {
   item: PromoDealItem;
+  weightUnit?: WeightDisplayUnit;
   inList: boolean;
   watched: boolean;
   onSelect: () => void;
@@ -352,6 +366,7 @@ function PromoDealCard({
     name: item.name,
   });
   const anatomy = analyzeProductAnatomy(item);
+  const formattedUnitBadge = formatUnitBadge(item.unitInfo, weightUnit);
   const showTiming =
     timing.isLimitedDays || timing.status === "ending_soon" || timing.isUpcoming;
 
@@ -450,7 +465,7 @@ function PromoDealCard({
         </div>
 
         <p className="text-[11px] font-medium text-[#114B3C] leading-snug line-clamp-2">
-          {item.surpriseReason}
+          {adaptWeightTextInSentence(item.surpriseReason, weightUnit)}
         </p>
 
         {(showTiming || topTrap) && (
@@ -489,13 +504,13 @@ function PromoDealCard({
                 </span>
               )}
             </div>
-            {(item.unitInfo?.perContainerBadge || item.unitInfo?.displayBadge || item.formatLabel) && (
+            {(item.unitInfo?.perContainerBadge || formattedUnitBadge || item.formatLabel) && (
               <div className="text-[10px] font-mono font-semibold text-[#535C57] mt-0.5 truncate">
                 {[
                   item.formatLabel ?? anatomy.formatSummary,
                   item.unitInfo?.perContainerBadge,
-                  item.unitInfo?.displayBadge
-                    ? `${item.unitInfo.isEstimated && !item.unitInfo.displayBadge.includes("–") ? "~" : ""}${item.unitInfo.displayBadge}`
+                  formattedUnitBadge
+                    ? `${item.unitInfo?.isEstimated && !formattedUnitBadge.includes("–") ? "~" : ""}${formattedUnitBadge}`
                     : null,
                 ]
                   .filter(Boolean)
@@ -565,6 +580,8 @@ export function PromosView({
   defaultHalal,
   defaultTimingFilter = "active",
   defaultSort = "score",
+  weightUnit = "100g",
+  onChangeWeightUnit,
   favoriteMerchants,
   favoriteProducts = [],
   flyers = [],
@@ -986,7 +1003,7 @@ export function PromosView({
         : "Sélection vérifiée de la semaine",
       subtitle: selectedBanner
         ? `Tous les spéciaux qualifiés (Page 1, viandes, fruits & légumes, laitiers, garde-manger) repérés chez ${selectedBanner}.`
-        : SORT_SUBTITLES[sortBy],
+        : adaptWeightTextInSentence(SORT_SUBTITLES[sortBy], weightUnit),
       icon: <Sparkles className="h-4 w-4" />,
     },
     page1: {
@@ -1249,6 +1266,14 @@ export function PromosView({
               <ShieldCheck className="h-3.5 w-3.5" />
               Sans pièges
             </button>
+
+            {onChangeWeightUnit && (
+              <WeightUnitToggle
+                value={weightUnit}
+                onChange={onChangeWeightUnit}
+                size="sm"
+              />
+            )}
           </div>
         </div>
 
@@ -1287,7 +1312,7 @@ export function PromosView({
                   { id: "score", label: "Note /10" },
                   { id: "discount", label: "Rabais %" },
                   { id: "price", label: "Prix bas" },
-                  { id: "unit", label: "$/100g-ml" },
+                  { id: "unit", label: weightUnit === "lb" ? "$/lb-ml" : "$/100g-ml" },
                 ] as Array<{ id: DefaultPromosSortId; label: string }>
               ).map((s) => (
                 <button
@@ -1807,6 +1832,7 @@ export function PromosView({
                     key={`${item.merchant}-${item.id}`}
                     item={item}
                     rank={(idx + 1) as 1 | 2 | 3}
+                    weightUnit={weightUnit}
                     inList={isInList(item.id)}
                     watched={isWatched?.(item.name) ?? false}
                     onSelect={() => onSelectItem(item)}
@@ -1870,6 +1896,7 @@ export function PromosView({
                   <PromoDealCard
                     key={`${item.merchant}-${item.id}`}
                     item={item}
+                    weightUnit={weightUnit}
                     inList={isInList(item.id)}
                     watched={isWatched?.(item.name) ?? false}
                     onSelect={() => onSelectItem(item)}

@@ -12,11 +12,13 @@ import {
   Store,
 } from "lucide-react";
 import { getClientCache, getStaleClientCache, setClientCache } from "@/lib/client-cache";
-import type { FlyerItem, GroceryAisle } from "@/lib/types";
+import { formatUnitBadge } from "@/lib/pricing";
+import type { FlyerItem, GroceryAisle, WeightDisplayUnit } from "@/lib/types";
 
 interface TopDealsStripProps {
   postalCode: string;
   defaultHalal?: boolean;
+  weightUnit?: WeightDisplayUnit;
   isInList: (flyerItemId: number) => boolean;
   onSelectItem: (item: FlyerItem) => void;
   onAddToList: (item: FlyerItem) => void;
@@ -43,6 +45,7 @@ const AISLE_TABS: Array<{ id: GroceryAisle | "Tous"; label: string }> = [
 export function TopDealsStrip({
   postalCode,
   defaultHalal = false,
+  weightUnit = "100g",
   isInList,
   onSelectItem,
   onAddToList,
@@ -229,12 +232,15 @@ export function TopDealsStrip({
 
                   <div className="mt-auto pt-1 flex flex-wrap items-end justify-between gap-2">
                     <div className="min-w-0">
-                      {it.unitInfo?.displayBadge && (
-                        <div className="inline-flex items-center gap-0.5 rounded-md bg-[#E6F2EE] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#114B3C]">
-                          <Scale className="h-2.5 w-2.5 shrink-0" />
-                          <span>{it.unitInfo.displayBadge}</span>
-                        </div>
-                      )}
+                      {(() => {
+                        const badge = formatUnitBadge(it.unitInfo, weightUnit);
+                        return badge ? (
+                          <div className="inline-flex items-center gap-0.5 rounded-md bg-[#E6F2EE] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#114B3C]">
+                            <Scale className="h-2.5 w-2.5 shrink-0" />
+                            <span>{badge}</span>
+                          </div>
+                        ) : null;
+                      })()}
                     </div>
 
                     <div className="flex items-center gap-1.5 ml-auto min-w-0">

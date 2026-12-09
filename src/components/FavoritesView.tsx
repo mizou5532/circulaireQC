@@ -51,8 +51,14 @@ import {
   resolveOfferTiming,
   type OfferTimingInfo,
 } from "@/lib/offer-timing";
-import { formatCAD, normalizeSearchText } from "@/lib/pricing";
-import { gaugePercentInRange, listedPriceRange, summaryForShownOffers } from "@/lib/listed-offers";
+import {
+  convertWeightBadgeText,
+  formatCAD,
+  formatUnitBadge,
+  isWeightUnitInfo,
+  normalizeSearchText,
+} from "@/lib/pricing";
+import { listedComparableRange, summaryForShownOffers } from "@/lib/listed-offers";
 import { analyticsCacheKey, analyticsRequestParams } from "@/lib/analytics-request";
 import { formatScore10, offerScore10 } from "@/lib/offer-score";
 import { favoriteSignal, type RadarSignal } from "@/lib/favorite-signal";
@@ -76,16 +82,20 @@ import type {
   FlyerSummary,
   OfferTimingFilter,
   ProductAnalyticsResponse,
+  WeightDisplayUnit,
 } from "@/lib/types";
 import { FavoritePhotoPickerModal } from "./FavoritePhotoPickerModal";
 import { ProductReferenceImage } from "./ProductReferenceImage";
 import { StoreListsManager } from "./StoreListsManager";
+import { WeightUnitToggle } from "./WeightUnitToggle";
 
 interface FavoritesViewProps {
   postalCode: string;
   priceMatchStore?: string;
   defaultTimingFilter?: OfferTimingFilter;
   defaultOfferSort?: FavoriteOfferSort;
+  weightUnit?: WeightDisplayUnit;
+  onChangeWeightUnit?: (unit: WeightDisplayUnit) => void;
   flyers: FlyerSummary[];
   favoriteMerchants: FavoriteMerchant[];
   favoriteProducts: FavoriteProduct[];
@@ -185,7 +195,8 @@ function evaluateWatchProduct(
   defaultSort: FavoriteOfferSort,
   now: Date,
   /** Audit déc. 2026 (§9.3) : la recherche de ce favori n'a pas encore répondu. */
-  pending = false
+  pending = false,
+  weightUnit: WeightDisplayUnit = "100g"
 ): EvaluatedWatchRow {
   const category: FavoriteProductCategory =
     fav.category ?? suggestFavoriteCategory(fav.label || fav.query);
@@ -292,10 +303,13 @@ function evaluateWatchProduct(
     score10: best.score10,
     merchant: best.item.merchant,
   });
-  // Même jauge que la fiche (§9.1) : position du meilleur prix parmi les offres listées.
-  const listedRange = listedPriceRange(enriched.map((o) => o.item));
+  // Même jauge que la fiche (§9.1) : position comparable (au $/100g, $/lb ou $/100ml si formats mélangés).
+  const comparableRange = listedComparableRange(
+    enriched.map((o) => o.item),
+    { weightUnit, currentOffer: best.item }
+  );
   const gaugePct =
-    gaugePercentInRange(bestPrice, listedRange.minPrice, listedRange.maxPrice) ??
+    comparableRange.gaugePct ??
     (signal === "buy" ? 14 : signal === "ok" ? 46 : 78);
 
   const urgencyRank =
@@ -362,6 +376,8 @@ export function FavoritesView({
   priceMatchStore = "Maxi",
   defaultTimingFilter = "active",
   defaultOfferSort = "unit",
+  weightUnit = "100g",
+  onChangeWeightUnit,
   flyers,
   favoriteMerchants,
   favoriteProducts,
@@ -497,11 +513,12 @@ export function FavoritesView({
           timingFilter,
           defaultOfferSort,
           now,
-          checking && rawByFavId[fav.id] === undefined
+          checking && rawByFavId[fav.id] === undefined,
+          weightUnit
         )
       )
       .sort((a, b) => a.urgencyRank - b.urgencyRank);
-  }, [favoriteProducts, rawByFavId, timingFilter, defaultOfferSort, checking]);
+  }, [favoriteProducts, rawByFavId, timingFilter, defaultOfferSort, checking, weightUnit]);
 
   const buyCount = useMemo(
     () => evaluatedRows.filter((r) => r.signal === "buy").length,
@@ -677,23 +694,23 @@ export function FavoritesView({
     }
   };
 
-  // Audit déc. 2026 (§9.1) : Bas / Méd. / Haut et la jauge = EXACTEMENT les offres listées dans
-  // la fiche (avant : l'historique d'un seul produit, ex. bleuets 1,97 / 1,97 / 1,97 $ pour
-  // 13 offres listées de 1,97 à 14,49 $).
+  // Audit déc. 2026 (§9.1) + normalisation au prix unitaire : Bas / Méd. / Haut et la jauge
+  // comparent les offres affichées sur LA MÊME échelle ($/100g, $/lb ou $/100ml si formats mélangés).
+  const displayedBestOffer = displayedSelectedOffers[0] ?? activeRow?.best ?? null;
   const selectedRadar = useMemo(
-    () => listedPriceRange(displayedSelectedOffers.map((o) => o.item)),
-    [displayedSelectedOffers]
+    () =>
+      listedComparableRange(
+        displayedSelectedOffers.map((o) => o.item),
+        { weightUnit, currentOffer: displayedBestOffer?.item ?? null }
+      ),
+    [displayedSelectedOffers, weightUnit, displayedBestOffer]
   );
   const selectedGaugePct = useMemo(() => {
     if (!activeRow) return 50;
-    const best = activeRow.best?.item;
-    const pct = gaugePercentInRange(
-      best && !best.isRebateOnly ? best.price : null,
-      selectedRadar.minPrice,
-      selectedRadar.maxPrice
-    );
-    return pct ?? activeRow.gaugePct;
-  }, [activeRow, selectedRadar]);
+    if (selectedRadar.gaugePct !== null) return selectedRadar.gaugePct;
+    if (formatFilter !== "all") return 50;
+    return activeRow.gaugePct;
+  }, [activeRow, selectedRadar, formatFilter]);
 
   // Reusable Full Detail Card (#1) for Desktop right pane & Mobile sheet
   const renderDetailCard = (row: EvaluatedWatchRow) => {
@@ -817,11 +834,20 @@ export function FavoritesView({
                 <span className="font-mono text-xl font-black text-[#D94E28] tabular-nums">
                   {best.item.priceDisplay}
                 </span>
-                {(best.anatomy.perContainerBadge || best.anatomy.unitPriceBadge) && (
-                  <span className="rounded-lg bg-[#E6F2EE] border border-[#B6DDD0] px-2 py-0.5 font-mono text-xs font-extrabold text-[#114B3C]">
-                    {best.anatomy.perContainerBadge ?? best.anatomy.unitPriceBadge}
-                  </span>
-                )}
+                {(() => {
+                  const heroBadge =
+                    best.anatomy.perContainerBadge ??
+                    formatUnitBadge(best.item.unitInfo, weightUnit) ??
+                    convertWeightBadgeText(best.anatomy.unitPriceBadge, weightUnit);
+                  return heroBadge ? (
+                    <span
+                      data-testid="favorite-hero-unit-badge"
+                      className="rounded-lg bg-[#E6F2EE] border border-[#B6DDD0] px-2 py-0.5 font-mono text-xs font-extrabold text-[#114B3C]"
+                    >
+                      {heroBadge}
+                    </span>
+                  ) : null;
+                })()}
                 <span className="text-xs font-bold text-[#535C57]">
                   chez <strong className="text-[#181C1A]">{best.item.merchant}</strong>
                 </span>
@@ -1349,8 +1375,15 @@ export function FavoritesView({
         {/* Google Flights / Hopper Style Price Gauge + 90d Sparkline */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div className="rounded-xl border border-[#EFEAE0] bg-[#FAF8F4] p-3 space-y-2">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-extrabold text-[#181C1A]">Position du prix</span>
+            <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs">
+              <span className="font-extrabold text-[#181C1A] inline-flex items-center gap-1.5">
+                Position du prix
+                {selectedRadar.mode === "unit" && selectedRadar.unitSuffix && (
+                  <span className="rounded-md bg-[#E6F2EE] border border-[#B6DDD0] px-1.5 py-0.2 font-mono text-[10px] font-extrabold text-[#114B3C]">
+                    ${selectedRadar.unitSuffix}
+                  </span>
+                )}
+              </span>
               {row.fav.targetPrice !== null && (
                 <span className="font-mono text-[11px] font-bold text-[#114B3C]">
                   🎯 Cible ≤ {formatCAD(row.fav.targetPrice)}
@@ -1358,55 +1391,77 @@ export function FavoritesView({
               )}
             </div>
 
-            <div
-              className="relative h-2.5 rounded-full"
-              style={{
-                background:
-                  "linear-gradient(90deg, #16A34A 0%, #16A34A 32%, #EAB308 58%, #DC2626 100%)",
-              }}
-            >
+            {selectedRadar.count > 0 && (
               <div
-                className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 h-4 w-4 rounded-full bg-white border-2 border-[#181C1A] shadow"
-                style={{ left: `${selectedGaugePct}%` }}
-              />
-            </div>
+                className="relative h-2.5 rounded-full"
+                style={{
+                  background:
+                    "linear-gradient(90deg, #16A34A 0%, #16A34A 32%, #EAB308 58%, #DC2626 100%)",
+                }}
+              >
+                <div
+                  data-testid="radar-gauge-dot"
+                  data-gauge-pct={selectedGaugePct}
+                  className="qc-keep-light absolute top-1/2 -translate-y-1/2 -translate-x-1/2 h-4 w-4 rounded-full bg-white border-2 border-[#181C1A] shadow"
+                  style={{ left: `${selectedGaugePct}%` }}
+                />
+              </div>
+            )}
 
-            <div className="flex justify-between text-[10px] font-mono text-[#7F8782]" data-testid="radar-stats">
+            <div className="flex flex-wrap justify-between gap-x-2 text-[10px] font-mono text-[#7F8782]" data-testid="radar-stats">
               <span>
-                Bas {selectedRadar.minPrice !== null ? formatCAD(selectedRadar.minPrice) : "—"}
+                Bas{" "}
+                {selectedRadar.minValue !== null
+                  ? `${formatCAD(selectedRadar.minValue)}${selectedRadar.unitSuffix}`
+                  : "—"}
               </span>
               <span>
-                Méd. {selectedRadar.medianPrice !== null ? formatCAD(selectedRadar.medianPrice) : "—"}
+                Méd.{" "}
+                {selectedRadar.medianValue !== null
+                  ? `${formatCAD(selectedRadar.medianValue)}${selectedRadar.unitSuffix}`
+                  : "—"}
               </span>
               <span>
-                Haut {selectedRadar.maxPrice !== null ? formatCAD(selectedRadar.maxPrice) : "—"}
+                Haut{" "}
+                {selectedRadar.maxValue !== null
+                  ? `${formatCAD(selectedRadar.maxValue)}${selectedRadar.unitSuffix}`
+                  : "—"}
               </span>
             </div>
-            <p className="text-[10px] text-[#7F8782]">
+            <p className="text-[10px] text-[#7F8782]" data-testid="radar-caption">
               {selectedRadar.count > 0
-                ? `Sur les ${selectedRadar.count} offre${selectedRadar.count > 1 ? "s" : ""} listée${selectedRadar.count > 1 ? "s" : ""} ci-dessous.`
+                ? selectedRadar.mode === "unit" && selectedRadar.basisLabel
+                  ? selectedRadar.count < selectedRadar.totalPriced
+                    ? `Comparé ${selectedRadar.basisLabel} sur ${selectedRadar.count} des ${selectedRadar.totalPriced} offres listées (${selectedRadar.totalPriced - selectedRadar.count} sans format).`
+                    : `Comparé ${selectedRadar.basisLabel} sur les ${selectedRadar.count} offre${selectedRadar.count > 1 ? "s" : ""} listée${selectedRadar.count > 1 ? "s" : ""} ci-dessous.`
+                  : `Sur les ${selectedRadar.count} offre${selectedRadar.count > 1 ? "s" : ""} listée${selectedRadar.count > 1 ? "s" : ""} ci-dessous.`
                 : "Aucune offre avec un prix listée."}
             </p>
 
             <p className="text-[11px] font-semibold text-[#535C57] leading-snug">
-              {selectedAnalytics && bestSelectedOffer
-                ? summaryForShownOffers(
-                    selectedAnalytics.verdictSummary,
-                    selectedAnalytics.verdictOffer,
-                    {
-                      merchant: bestSelectedOffer.merchant,
-                      price: bestSelectedOffer.isRebateOnly ? null : bestSelectedOffer.price,
-                      unitInfo: bestSelectedOffer.unitInfo,
-                    },
-                    row.offers.map((o) => ({
-                      ...o.item,
-                      formatDiffers: Boolean(
-                        o.item.unitInfo &&
-                          bestSelectedOffer.unitInfo &&
-                          o.item.unitInfo.quantity !== bestSelectedOffer.unitInfo.quantity
-                      ),
-                    }))
-                  )
+              {selectedAnalytics && (displayedBestOffer?.item ?? bestSelectedOffer)
+                ? (() => {
+                    const refItem = displayedBestOffer?.item ?? bestSelectedOffer!;
+                    return summaryForShownOffers(
+                      selectedAnalytics.verdictSummary,
+                      selectedAnalytics.verdictOffer,
+                      {
+                        merchant: refItem.merchant,
+                        price: refItem.isRebateOnly ? null : refItem.price,
+                        unitInfo: refItem.unitInfo,
+                      },
+                      displayedSelectedOffers.map((o) => ({
+                        ...o.item,
+                        formatDiffers: Boolean(
+                          o.item.unitInfo &&
+                            refItem.unitInfo &&
+                            (o.item.unitInfo.rawUnit !== refItem.unitInfo.rawUnit ||
+                              o.item.unitInfo.quantity !== refItem.unitInfo.quantity)
+                        ),
+                      })),
+                      weightUnit
+                    );
+                  })()
                 : row.signalReason}
             </p>
           </div>
@@ -1530,13 +1585,38 @@ export function FavoritesView({
         )}
 
         {/* Multi-Store Offers List with V4.1 5-Way Sort Bar */}
+        {(() => {
+          const hasWeightOffers = row.offers.some((o) => isWeightUnitInfo(o.item.unitInfo));
+          const hasVolumeOffers = row.offers.some(
+            (o) => typeof o.item.unitInfo?.per100ml === "number" && o.item.unitInfo.per100ml > 0
+          );
+          const unitSortLabel =
+            hasWeightOffers && !hasVolumeOffers
+              ? weightUnit === "lb"
+                ? "$/lb"
+                : "$/100g"
+              : hasVolumeOffers && !hasWeightOffers
+                ? "$/100ml"
+                : weightUnit === "lb"
+                  ? "$/lb · ml"
+                  : "$/100 ml-g";
+          return (
         <div className="space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span className="font-extrabold text-[#181C1A] flex items-center gap-1.5">
-              <Store className="h-3.5 w-3.5 text-[#114B3C]" />
-              Prix partout ({displayedSelectedOffers.length} offre
-              {displayedSelectedOffers.length > 1 ? "s" : ""})
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-extrabold text-[#181C1A] flex items-center gap-1.5">
+                <Store className="h-3.5 w-3.5 text-[#114B3C]" />
+                Prix partout ({displayedSelectedOffers.length} offre
+                {displayedSelectedOffers.length > 1 ? "s" : ""})
+              </span>
+              {hasWeightOffers && onChangeWeightUnit && (
+                <WeightUnitToggle
+                  value={weightUnit}
+                  onChange={onChangeWeightUnit}
+                  size="xs"
+                />
+              )}
+            </div>
 
             {/* V4.1 Sort Pills (Unit / Per Can / Price / Score / Discount) */}
             {onUpdateFavoriteProduct && row.offers.length > 1 && (
@@ -1548,7 +1628,7 @@ export function FavoritesView({
                 <ArrowUpDown className="h-3 w-3 text-[#7F8782] mr-0.5 hidden sm:inline" />
                 {(
                   [
-                    { id: "unit", label: "$/100 ml-g" },
+                    { id: "unit", label: unitSortLabel },
                     { id: "per_container", label: `$/${containerShort}` },
                     { id: "price", label: "Prix bas" },
                     { id: "score", label: "Note /10" },
@@ -1614,6 +1694,9 @@ export function FavoritesView({
                 const added = isInList?.(offer.item.id) ?? false;
                 const pmOk = isPriceMatchEligible(offer.item, priceMatchStore);
                 const favContext = { favoriteId: row.fav.id, label: row.fav.label };
+                const offerUnitBadge =
+                  formatUnitBadge(offer.item.unitInfo, weightUnit) ??
+                  convertWeightBadgeText(offer.anatomy.unitPriceBadge, weightUnit);
                 const openOffer = () => {
                   if (onPeekOffers) {
                     onPeekOffers(
@@ -1692,10 +1775,13 @@ export function FavoritesView({
                             {offer.anatomy.perContainerBadge}
                           </span>
                         )}
-                        {offer.anatomy.unitPriceBadge &&
-                          offer.anatomy.unitPriceBadge !== offer.anatomy.perContainerBadge && (
-                            <span className="rounded bg-[#FAF8F4] border border-[#E5DFD3] px-1.5 py-0.2 font-mono text-[10px] font-bold text-[#535C57]">
-                              {offer.anatomy.unitPriceBadge}
+                        {offerUnitBadge &&
+                          offerUnitBadge !== offer.anatomy.perContainerBadge && (
+                            <span
+                              data-testid="favorite-offer-unit-badge"
+                              className="rounded bg-[#FAF8F4] border border-[#E5DFD3] px-1.5 py-0.2 font-mono text-[10px] font-bold text-[#535C57]"
+                            >
+                              {offerUnitBadge}
                             </span>
                           )}
                       </div>
@@ -1827,7 +1913,12 @@ export function FavoritesView({
                           </div>
                           <div className="text-[11px] text-[#535C57] truncate">
                             {offer.anatomy.cleanName}
-                            {offer.anatomy.unitPriceBadge ? ` · ${offer.anatomy.unitPriceBadge}` : ""}
+                            {(() => {
+                              const upBadge =
+                                formatUnitBadge(offer.item.unitInfo, weightUnit) ??
+                                convertWeightBadgeText(offer.anatomy.unitPriceBadge, weightUnit);
+                              return upBadge ? ` · ${upBadge}` : "";
+                            })()}
                           </div>
                         </div>
                         <div className="ml-auto flex items-center gap-2 shrink-0">
@@ -1857,6 +1948,8 @@ export function FavoritesView({
               </div>
             )}
         </div>
+          );
+        })()}
       </div>
     );
   };
@@ -1925,6 +2018,14 @@ export function FavoritesView({
                 </button>
               ))}
             </div>
+
+            {onChangeWeightUnit && (
+              <WeightUnitToggle
+                value={weightUnit}
+                onChange={onChangeWeightUnit}
+                size="sm"
+              />
+            )}
 
             {buyCount > 0 && (
               <button
@@ -2391,7 +2492,8 @@ export function FavoritesView({
                           </div>
                           <div className="font-mono text-[10px] font-semibold text-[#7F8782]">
                             {best?.anatomy.perContainerBadge ??
-                              best?.anatomy.unitPriceBadge ??
+                              (best ? formatUnitBadge(best.item.unitInfo, weightUnit) : null) ??
+                              convertWeightBadgeText(best?.anatomy.unitPriceBadge, weightUnit) ??
                               (row.fav.targetPrice ? `≤ ${formatCAD(row.fav.targetPrice)}` : "Suivi")}
                           </div>
                         </div>
@@ -2405,7 +2507,7 @@ export function FavoritesView({
                             }}
                           >
                             <div
-                              className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 h-2.5 w-2.5 rounded-full bg-white border border-[#181C1A]"
+                              className="qc-keep-light absolute top-1/2 -translate-y-1/2 -translate-x-1/2 h-2.5 w-2.5 rounded-full bg-white border border-[#181C1A]"
                               style={{ left: `${row.gaugePct}%` }}
                             />
                           </div>

@@ -45,7 +45,7 @@ import {
 } from "@/lib/flyer-gestures";
 import { resolveFavoriteComparisonPlan } from "@/lib/favorite-filters";
 import { describePriceCondition } from "@/lib/offer-pricing";
-import { classifyAisle, formatCAD } from "@/lib/pricing";
+import { classifyAisle, formatCAD, formatUnitBadge } from "@/lib/pricing";
 import {
   analyzeProductAnatomy,
   cleanProductTitle,
@@ -68,6 +68,7 @@ import type {
   ShoppingListCollection,
   ShoppingListItem,
   UserProfileState,
+  WeightDisplayUnit,
 } from "@/lib/types";
 import {
   buildNavUrlSearch,
@@ -163,6 +164,7 @@ function profileContentFingerprint(p: Partial<UserProfileState>): string {
     p.loyaltyWallet ?? [],
     p.postalCode ?? "",
     p.priceMatchStore ?? "",
+    p.appearance?.weightUnit ?? "100g",
   ]);
 }
 
@@ -1367,34 +1369,56 @@ export function AppShell() {
     [listFlyerItemIds]
   );
 
-  const buildShoppingEntry = (
-    item: FlyerItem,
-    isPriceMatch: boolean,
-    targetStore: string
-  ): ShoppingListItem => ({
-    id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-    name: item.name,
-    merchant: item.merchant,
-    flyerId: item.flyerId,
-    flyerItemId: item.id,
-    price: item.price,
-    originalPrice: item.originalPrice,
-    unitBadge: item.unitInfo?.displayBadge ?? null,
-    quantity: 1,
-    aisle: item.aisle,
-    checked: false,
-    isPriceMatch,
-    priceMatchTargetStore: isPriceMatch ? targetStore : null,
-    cutoutImageUrl: item.cutoutImageUrl,
-    validFrom: item.validFrom,
-    validTo: item.validTo,
-    // Audit déc. 2026 (§4.2, §4.4) : la condition du prix (membre, « 3 pour 5 $ ») suit l'article
-    // jusqu'à la liste et à la preuve Imbattable.
-    saleStory:
-      [describePriceCondition(item), item.saleStory].filter(Boolean).join(" · ") || null,
-    notes: null,
-    createdAt: new Date().toISOString(),
-  });
+  const handleChangeWeightUnit = useCallback(
+    (unit: WeightDisplayUnit) => {
+      updateProfile((prev) => ({
+        ...prev,
+        appearance: normalizeAppearance({
+          ...normalizeAppearance(prev.appearance),
+          weightUnit: unit,
+        }),
+      }));
+      showToast(
+        unit === "lb"
+          ? "Comparaison au poids : $/lb partout"
+          : "Comparaison au poids : $/100 g partout"
+      );
+    },
+    [updateProfile, showToast]
+  );
+
+  const buildShoppingEntry = useCallback(
+    (
+      item: FlyerItem,
+      isPriceMatch: boolean,
+      targetStore: string,
+      weightUnit: WeightDisplayUnit
+    ): ShoppingListItem => ({
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      name: item.name,
+      merchant: item.merchant,
+      flyerId: item.flyerId,
+      flyerItemId: item.id,
+      price: item.price,
+      originalPrice: item.originalPrice,
+      unitBadge: formatUnitBadge(item.unitInfo, weightUnit),
+      quantity: 1,
+      aisle: item.aisle,
+      checked: false,
+      isPriceMatch,
+      priceMatchTargetStore: isPriceMatch ? targetStore : null,
+      cutoutImageUrl: item.cutoutImageUrl,
+      validFrom: item.validFrom,
+      validTo: item.validTo,
+      // Audit déc. 2026 (§4.2, §4.4) : la condition du prix (membre, « 3 pour 5 $ ») suit l'article
+      // jusqu'à la liste et à la preuve Imbattable.
+      saleStory:
+        [describePriceCondition(item), item.saleStory].filter(Boolean).join(" · ") || null,
+      notes: null,
+      createdAt: new Date().toISOString(),
+    }),
+    []
+  );
 
   const handleAddToList = useCallback(
     (item: FlyerItem, rawOptions?: { isPriceMatch?: boolean }) => {
@@ -1433,7 +1457,12 @@ export function AppShell() {
           );
         }
         return [
-          buildShoppingEntry(item, Boolean(options?.isPriceMatch), prev.priceMatchStore),
+          buildShoppingEntry(
+            item,
+            Boolean(options?.isPriceMatch),
+            prev.priceMatchStore,
+            normalizeAppearance(prev.appearance).weightUnit
+          ),
           ...items,
         ];
       });
@@ -1445,7 +1474,7 @@ export function AppShell() {
             : `Ajouté à « ${activeList.name} »`
       );
     },
-    [updateActiveListItems, activeList.name, showToast, profile.priceMatchStore]
+    [updateActiveListItems, activeList.name, showToast, profile.priceMatchStore, buildShoppingEntry]
   );
 
   const handleRemoveFromListByFlyerItemId = useCallback(
@@ -2262,6 +2291,7 @@ export function AppShell() {
                   }
                   postalCode={profile.postalCode}
                   priceMatchStore={profile.priceMatchStore}
+                  weightUnit={appearance.weightUnit}
                   isFavoriteMerchant={profile.favoriteMerchants.some(
                     (m) =>
                       m.merchantId === effectiveSelectedFlyer.merchantId ||
@@ -2282,6 +2312,7 @@ export function AppShell() {
                     <ShoppingListView
                       compact
                       priceMatchStore={profile.priceMatchStore}
+                      weightUnit={appearance.weightUnit}
                       {...listHandlers}
                       onOpenPriceMatch={(proof) => setPriceMatchProof(proof)}
                     />
@@ -2353,8 +2384,9 @@ export function AppShell() {
                             Les meilleures aubaines &amp; records de la semaine
                           </h2>
                           <p className="text-xs text-[#535C57]">
-                            Classement stable et vérifié au /100g sur les grandes épiceries du
-                            Québec ({profile.postalCode}).
+                            Classement stable et vérifié au{" "}
+                            {appearance.weightUnit === "lb" ? "/lb" : "/100g"} sur les grandes
+                            épiceries du Québec ({profile.postalCode}).
                           </p>
                         </div>
                       </div>
@@ -2373,6 +2405,7 @@ export function AppShell() {
                         <RecordsStrip
                           postalCode={profile.postalCode}
                           defaultHalal={profile.halalPreference}
+                          weightUnit={appearance.weightUnit}
                           favoriteMerchants={profile.favoriteMerchants}
                           isInList={isInList}
                           onSelectItem={(it) => setSelectedItem(it)}
@@ -2383,6 +2416,7 @@ export function AppShell() {
                         <TopDealsStrip
                           postalCode={profile.postalCode}
                           defaultHalal={profile.halalPreference}
+                          weightUnit={appearance.weightUnit}
                           isInList={isInList}
                           onSelectItem={(it) => setSelectedItem(it)}
                           onAddToList={(it) => handleAddToList(it)}
@@ -2400,6 +2434,8 @@ export function AppShell() {
                 defaultHalal={profile.halalPreference}
                 defaultTimingFilter={appearance.defaultTimingFilter}
                 defaultSort={appearance.defaultPromosSort}
+                weightUnit={appearance.weightUnit}
+                onChangeWeightUnit={handleChangeWeightUnit}
                 favoriteMerchants={profile.favoriteMerchants}
                 favoriteProducts={profile.favoriteProducts}
                 flyers={flyers}
@@ -2428,6 +2464,8 @@ export function AppShell() {
                 priceMatchStore={profile.priceMatchStore}
                 defaultTimingFilter={appearance.defaultTimingFilter}
                 defaultSort={appearance.defaultCompareSort}
+                weightUnit={appearance.weightUnit}
+                onChangeWeightUnit={handleChangeWeightUnit}
                 loyaltyCards={profile.loyaltyCards}
                 flyers={flyers}
                 favoriteMerchants={profile.favoriteMerchants}
@@ -2448,6 +2486,7 @@ export function AppShell() {
               <PlannerView
                 postalCode={profile.postalCode}
                 priceMatchStore={profile.priceMatchStore}
+                weightUnit={appearance.weightUnit}
                 staples={profile.staples}
                 loyaltyCards={profile.loyaltyCards}
                 halalPreference={profile.halalPreference}
@@ -2478,7 +2517,12 @@ export function AppShell() {
                     const additions = picks
                       .filter((p) => !existingIds.has(p.item.id))
                       .map((p) =>
-                        buildShoppingEntry(p.item, p.isPriceMatch, prev.priceMatchStore)
+                        buildShoppingEntry(
+                          p.item,
+                          p.isPriceMatch,
+                          prev.priceMatchStore,
+                          normalizeAppearance(prev.appearance).weightUnit
+                        )
                       );
                     return [...additions, ...items];
                   });
@@ -2493,6 +2537,7 @@ export function AppShell() {
               <div className="max-w-3xl mx-auto">
                 <ShoppingListView
                   priceMatchStore={profile.priceMatchStore}
+                  weightUnit={appearance.weightUnit}
                   {...listHandlers}
                   onOpenPriceMatch={(proof) => setPriceMatchProof(proof)}
                   onOpenScanner={() => setScannerOpen(true)}
@@ -2507,6 +2552,8 @@ export function AppShell() {
                 priceMatchStore={profile.priceMatchStore}
                 defaultTimingFilter={appearance.defaultTimingFilter}
                 defaultOfferSort={appearance.defaultFavOfferSort}
+                weightUnit={appearance.weightUnit}
+                onChangeWeightUnit={handleChangeWeightUnit}
                 flyers={flyers}
                 flyersLoading={flyersLoading}
                 customStoreFilters={profile.customStoreFilters ?? []}
@@ -2679,6 +2726,7 @@ export function AppShell() {
               <ShoppingListView
                 compact
                 priceMatchStore={profile.priceMatchStore}
+                weightUnit={appearance.weightUnit}
                 {...listHandlers}
                 onOpenPriceMatch={(proof) => setPriceMatchProof(proof)}
               />
@@ -2947,6 +2995,8 @@ export function AppShell() {
         item={selectedItem}
         postalCode={profile.postalCode}
         priceMatchStore={profile.priceMatchStore}
+        weightUnit={appearance.weightUnit}
+        onChangeWeightUnit={handleChangeWeightUnit}
         analyticsViewStyle={profile.analyticsViewStyle ?? "courbe"}
         onChangeAnalyticsViewStyle={(style) => {
           updateProfile((prev) => ({ ...prev, analyticsViewStyle: style }));
@@ -2981,6 +3031,7 @@ export function AppShell() {
         <OfferQuickLook
           state={quickLook}
           postalCode={profile.postalCode}
+          weightUnit={appearance.weightUnit}
           isInList={isInList}
           isWatched={isWatchedProduct}
           currentFlyerId={
@@ -3014,6 +3065,7 @@ export function AppShell() {
       <PriceMatchSheet
         proof={priceMatchProof}
         targetStore={profile.priceMatchStore}
+        weightUnit={appearance.weightUnit}
         onClose={() => setPriceMatchProof(null)}
       />
 
@@ -3024,6 +3076,7 @@ export function AppShell() {
         open={scannerOpen}
         postalCode={profile.postalCode}
         priceMatchStore={profile.priceMatchStore}
+        weightUnit={appearance.weightUnit}
         shoppingListItems={activeList.items}
         isWatched={isWatchedProduct}
         onClose={() => setScannerOpen(false)}

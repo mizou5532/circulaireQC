@@ -17,18 +17,20 @@ import {
   Store,
   Trash2,
 } from "lucide-react";
-import { formatCAD } from "@/lib/pricing";
+import { adaptWeightTextInSentence, formatCAD, formatUnitBadge } from "@/lib/pricing";
 import { isPriceMatchEligible } from "@/lib/item-actions";
 import type {
   FlyerItem,
   LoyaltyProgram,
   PlannerResponse,
   StapleItem,
+  WeightDisplayUnit,
 } from "@/lib/types";
 
 interface PlannerViewProps {
   postalCode: string;
   priceMatchStore: string;
+  weightUnit?: WeightDisplayUnit;
   staples: StapleItem[];
   loyaltyCards: LoyaltyProgram[];
   halalPreference: boolean;
@@ -75,6 +77,7 @@ const CLASSIC_STARTER_STAPLES: Array<{ query: string; label: string }> = [
 export function PlannerView({
   postalCode,
   priceMatchStore,
+  weightUnit = "100g",
   staples,
   loyaltyCards,
   halalPreference,
@@ -569,7 +572,9 @@ export function PlannerView({
                       )}
                     </div>
 
-                    <p className="text-xs text-[#535C57]">{r.timingMessage}</p>
+                    <p className="text-xs text-[#535C57]">
+                      {adaptWeightTextInSentence(r.timingMessage, weightUnit)}
+                    </p>
                     {r.halalNote && (
                       <p className="text-[11px] font-semibold text-[#114B3C]">{r.halalNote}</p>
                     )}
@@ -640,13 +645,16 @@ export function PlannerView({
                         <div className="font-mono text-lg font-extrabold text-[#D94E28] tabular-nums">
                           {best.priceDisplay}
                         </div>
-                        {best.unitInfo?.displayBadge && (
-                          <div className="font-mono text-[10px] text-[#114B3C]">
-                            {best.unitInfo.displayBadge}
-                          </div>
-                        )}
+                        {(() => {
+                          const badge = formatUnitBadge(best.unitInfo, weightUnit);
+                          return badge ? (
+                            <div className="font-mono text-[10px] text-[#114B3C]">{badge}</div>
+                          ) : null;
+                        })()}
                         {r.unitNote && (
-                          <div className="text-[10px] text-[#7F8782] max-w-[200px]">{r.unitNote}</div>
+                          <div className="text-[10px] text-[#7F8782] max-w-[200px]">
+                            {adaptWeightTextInSentence(r.unitNote, weightUnit)}
+                          </div>
                         )}
                       </div>
                       <button

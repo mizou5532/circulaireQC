@@ -1,6 +1,221 @@
-import type { FlyerItem, FlyerTrapWarning, GroceryAisle, NormalizedUnitInfo } from "./types";
+import type {
+  FlyerItem,
+  FlyerTrapWarning,
+  GroceryAisle,
+  NormalizedUnitInfo,
+  WeightDisplayUnit,
+} from "./types";
 
 const GRAMS_PER_LB = 453.59237;
+const LB_TO_100G_FACTOR = GRAMS_PER_LB / 100;
+
+/** Vrai si cette information d'unité représente un poids comparable ($/100g ou $/lb). */
+export function isWeightUnitInfo(unitInfo: NormalizedUnitInfo | null | undefined): boolean {
+  if (!unitInfo || unitInfo.needsCheck) return false;
+  return (
+    (typeof unitInfo.per100g === "number" && Number.isFinite(unitInfo.per100g) && unitInfo.per100g > 0) ||
+    (typeof unitInfo.perLb === "number" && Number.isFinite(unitInfo.perLb) && unitInfo.perLb > 0)
+  );
+}
+
+/**
+ * Valeur numérique comparable au poids dans l'unité choisie (`"100g"` par défaut ou `"lb"`).
+ * Convertit automatiquement $/lb ↔ $/100g (facteur exact 4,5359237) quand un seul champ est présent.
+ */
+export function weightMetricValue(
+  unitInfo: NormalizedUnitInfo | null | undefined,
+  weightUnit: WeightDisplayUnit = "100g"
+): number | null {
+  if (!unitInfo || unitInfo.needsCheck) return null;
+  if (weightUnit === "100g") {
+    if (typeof unitInfo.per100g === "number" && Number.isFinite(unitInfo.per100g) && unitInfo.per100g > 0) {
+      return unitInfo.per100g;
+    }
+    if (typeof unitInfo.perLb === "number" && Number.isFinite(unitInfo.perLb) && unitInfo.perLb > 0) {
+      return Math.round((unitInfo.perLb / LB_TO_100G_FACTOR) * 100) / 100;
+    }
+    return null;
+  }
+  if (typeof unitInfo.perLb === "number" && Number.isFinite(unitInfo.perLb) && unitInfo.perLb > 0) {
+    return unitInfo.perLb;
+  }
+  if (typeof unitInfo.per100g === "number" && Number.isFinite(unitInfo.per100g) && unitInfo.per100g > 0) {
+    return Math.round(unitInfo.per100g * LB_TO_100G_FACTOR * 100) / 100;
+  }
+  return null;
+}
+
+function formatFrDecimal(n: number): string {
+  return n.toFixed(2).replace(".", ",");
+}
+
+/**
+ * Extrait la borne basse d'une fourchette de prix au poids (ex. « 1,10–1,25 $/100g »)
+ * en lisant d'abord per100gLow/perLbLow, puis en secours la chaîne displayBadge des objets déjà en cache.
+ */
+function resolveWeightRangeLow(
+  unitInfo: NormalizedUnitInfo,
+  weightUnit: WeightDisplayUnit
+): number | null {
+  if (weightUnit === "100g") {
+    if (typeof unitInfo.per100gLow === "number" && unitInfo.per100gLow > 0) {
+      return unitInfo.per100gLow;
+    }
+    if (typeof unitInfo.perLbLow === "number" && unitInfo.perLbLow > 0) {
+      return Math.round((unitInfo.perLbLow / LB_TO_100G_FACTOR) * 100) / 100;
+    }
+  } else {
+    if (typeof unitInfo.perLbLow === "number" && unitInfo.perLbLow > 0) {
+      return unitInfo.perLbLow;
+    }
+    if (typeof unitInfo.per100gLow === "number" && unitInfo.per100gLow > 0) {
+      return Math.round(unitInfo.per100gLow * LB_TO_100G_FACTOR * 100) / 100;
+    }
+  }
+
+  // Compatibilité avec des offres mises en cache avant l'ajout de per100gLow/perLbLow
+  const badge = unitInfo.displayBadge ?? "";
+  const m = badge.match(/^(\d+[.,]\d{2})\s*[–-]\s*(\d+[.,]\d{2})\s*\$\/(100g|lb)\b/i);
+  if (!m) return null;
+  const lowParsed = Number.parseFloat(m[1].replace(",", "."));
+  if (!Number.isFinite(lowParsed) || lowParsed <= 0) return null;
+  const badgeUnit = m[3].toLowerCase();
+  if (weightUnit === "100g") {
+    return badgeUnit === "100g" ? lowParsed : Math.round((lowParsed / LB_TO_100G_FACTOR) * 100) / 100;
+  }
+  return badgeUnit === "lb" ? lowParsed : Math.round(lowParsed * LB_TO_100G_FACTOR * 100) / 100;
+}
+
+/**
+ * Badge unitaire UNIFORME pour tout l'affichage de l'appli :
+ * - Tout produit au poids (y compris un article vendu `/lb`!) s'affiche en `$/100g` par défaut,
+ *   ou en `$/lb` si l'utilisateur a choisi la livre dans les filtres/réglages.
+ * - Les liquides (`$/100ml`), les comptes (`$/u.`) et « Prix à vérifier » ne changent jamais.
+ */
+export function formatUnitBadge(
+  unitInfo: NormalizedUnitInfo | null | undefined,
+  weightUnit: WeightDisplayUnit = "100g"
+): string | null {
+  if (!unitInfo) return null;
+  if (unitInfo.needsCheck) return unitInfo.displayBadge ?? "Prix à vérifier";
+
+  const val = weightMetricValue(unitInfo, weightUnit);
+  if (val !== null) {
+    const suffix = weightUnit === "lb" ? "/lb" : "/100g";
+    const low = resolveWeightRangeLow(unitInfo, weightUnit);
+    if (low !== null && low < val) {
+      return `${formatFrDecimal(low)}–${formatCAD(val)}${suffix}`;
+    }
+    return `${formatCAD(val)}${suffix}`;
+  }
+
+  return unitInfo.displayBadge ?? null;
+}
+
+/**
+ * Badge secondaire complémentaire pour les vues qui montrent les deux repères (ex. Comparer) :
+ * - Pour un poids fixe : l'autre unité de poids (`$/lb` si mode `100g`, `$/100g` si mode `lb`).
+ * - Pour un format variable (« format variable 400–454 g ») : conserve la mention de format.
+ */
+export function formatSecondaryUnitBadge(
+  unitInfo: NormalizedUnitInfo | null | undefined,
+  weightUnit: WeightDisplayUnit = "100g"
+): string | null {
+  if (!unitInfo || unitInfo.needsCheck) return null;
+  if (unitInfo.secondaryBadge && /^format variable/i.test(unitInfo.secondaryBadge)) {
+    return unitInfo.secondaryBadge;
+  }
+  if (isWeightUnitInfo(unitInfo)) {
+    return formatUnitBadge(unitInfo, weightUnit === "100g" ? "lb" : "100g");
+  }
+  return unitInfo.secondaryBadge ?? null;
+}
+
+export function weightUnitShortLabel(weightUnit: WeightDisplayUnit = "100g"): string {
+  return weightUnit === "lb" ? "$/lb" : "$/100g";
+}
+
+export function weightUnitProseLabel(weightUnit: WeightDisplayUnit = "100g"): string {
+  return weightUnit === "lb" ? "à la livre" : "au 100 g";
+}
+
+/**
+ * Convertit un badge texte déjà enregistré (ex. dans Ma liste : « 1,88 $/lb » ou « 0,21 $/100g »)
+ * vers l'unité de poids active. Laisse intacts les badges non-poids (`$/100ml`, `$/u.`, etc.).
+ */
+export function convertWeightBadgeText(
+  badge: string | null | undefined,
+  weightUnit: WeightDisplayUnit = "100g"
+): string | null {
+  if (!badge) return null;
+  const trimmed = badge.trim();
+  if (!trimmed) return null;
+
+  const rangeMatch = trimmed.match(
+    /^(~?)(\d+[.,]\d{2})\s*[–-]\s*(\d+[.,]\d{2})\s*\$\/\s*(100\s*g|lb)\b/i
+  );
+  if (rangeMatch) {
+    const prefix = rangeMatch[1] ?? "";
+    const low = Number.parseFloat(rangeMatch[2].replace(",", "."));
+    const high = Number.parseFloat(rangeMatch[3].replace(",", "."));
+    const srcUnit: WeightDisplayUnit = rangeMatch[4].toLowerCase() === "lb" ? "lb" : "100g";
+    if (!Number.isFinite(low) || !Number.isFinite(high)) return trimmed;
+    const convert = (v: number) =>
+      srcUnit === weightUnit
+        ? Math.round(v * 100) / 100
+        : weightUnit === "lb"
+          ? Math.round(v * LB_TO_100G_FACTOR * 100) / 100
+          : Math.round((v / LB_TO_100G_FACTOR) * 100) / 100;
+    const cLow = convert(low);
+    const cHigh = convert(high);
+    const suffix = weightUnit === "lb" ? "/lb" : "/100g";
+    return cLow < cHigh
+      ? `${prefix}${formatFrDecimal(cLow)}–${formatCAD(cHigh)}${suffix}`
+      : `${prefix}${formatCAD(cHigh)}${suffix}`;
+  }
+
+  const singleMatch = trimmed.match(/^(~?)(\d+[.,]\d{2})\s*\$\/\s*(100\s*g|lb)\b/i);
+  if (singleMatch) {
+    const prefix = singleMatch[1] ?? "";
+    const val = Number.parseFloat(singleMatch[2].replace(",", "."));
+    const srcUnit: WeightDisplayUnit = singleMatch[3].toLowerCase() === "lb" ? "lb" : "100g";
+    if (!Number.isFinite(val)) return trimmed;
+    const converted =
+      srcUnit === weightUnit
+        ? Math.round(val * 100) / 100
+        : weightUnit === "lb"
+          ? Math.round(val * LB_TO_100G_FACTOR * 100) / 100
+          : Math.round((val / LB_TO_100G_FACTOR) * 100) / 100;
+    const suffix = weightUnit === "lb" ? "/lb" : "/100g";
+    return `${prefix}${formatCAD(converted)}${suffix}`;
+  }
+
+  return trimmed;
+}
+
+/**
+ * Adapte les mentions de prix au poids (`$/100g`, `$/lb`, « au 100 g ») à l'intérieur d'une phrase
+ * générée côté serveur (verdict, raison d'aubaine, note du planificateur) selon `weightUnit`.
+ * Ne touche jamais aux liquides (`$/100ml`, « au 100 ml ») ni aux unités (`$/u.`).
+ */
+export function adaptWeightTextInSentence(
+  text: string | null | undefined,
+  weightUnit: WeightDisplayUnit = "100g"
+): string {
+  if (!text) return "";
+  let out = text.replace(
+    /(~?)(\d+[.,]\d{2})\s*[–-]\s*(\d+[.,]\d{2})\s*\$\/\s*(100\s*g|lb)\b/gi,
+    (match) => convertWeightBadgeText(match, weightUnit) ?? match
+  );
+  out = out.replace(
+    /(~?)(\d+[.,]\d{2})\s*\$\/\s*(100\s*g|lb)\b/gi,
+    (match) => convertWeightBadgeText(match, weightUnit) ?? match
+  );
+  if (weightUnit === "lb") {
+    out = out.replace(/\bau\s+100\s*g\b/gi, "à la livre");
+  }
+  return out;
+}
 
 /**
  * V3.6.1 (retest) — Recherche par mots, insensible aux accents ET aux traits d'union / apostrophes :
@@ -253,6 +468,12 @@ function buildRangeInfo(price: number, v1: number, v2: number, unit: string): No
   return {
     ...worst,
     isEstimated: true,
+    ...(worst.rawUnit === "g"
+      ? {
+          per100gLow: best.per100g,
+          perLbLow: best.perLb,
+        }
+      : {}),
     // « 510/515 ml » : 0,68 $ aux deux bouts, on n'écrit pas « 0,68–0,68 ».
     displayBadge:
       bestVal === worstVal

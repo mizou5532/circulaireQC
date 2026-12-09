@@ -17,8 +17,8 @@ import {
 import { getClientCache, setClientCache } from "@/lib/client-cache";
 import { isPriceMatchEligible, isUnpricedItem, defaultFavoriteTarget } from "@/lib/item-actions";
 import { resolveOfferTiming } from "@/lib/offer-timing";
-import { listedOfferStats, summaryForShownOffers } from "@/lib/listed-offers";
-import { formatCAD } from "@/lib/pricing";
+import { listedComparableRange, listedOfferStats, summaryForShownOffers } from "@/lib/listed-offers";
+import { convertWeightBadgeText, formatCAD, formatUnitBadge } from "@/lib/pricing";
 import { analyticsCacheKey, analyticsRequestParams } from "@/lib/analytics-request";
 import { DEAL_TIER_VERDICT, dealTierFromScore10 } from "@/lib/deal-score";
 import { formatScore10, offerScore10 } from "@/lib/offer-score";
@@ -34,12 +34,14 @@ import type {
   ComparableOffer,
   FlyerItem,
   ProductAnalyticsResponse,
+  WeightDisplayUnit,
 } from "@/lib/types";
 
 interface FlyerInspectorPanelProps {
   item: FlyerItem | null;
   postalCode: string;
   priceMatchStore: string;
+  weightUnit?: WeightDisplayUnit;
   isInList: (flyerItemId: number) => boolean;
   isWatched: (name: string) => boolean;
   onAddToList: (item: FlyerItem, options?: { isPriceMatch?: boolean }) => void;
@@ -71,6 +73,7 @@ export function FlyerInspectorPanel({
   item,
   postalCode,
   priceMatchStore,
+  weightUnit = "100g",
   isInList,
   isWatched,
   onAddToList,
@@ -159,17 +162,48 @@ export function FlyerInspectorPanel({
   const allPeeks = allActiveComparables.map((e) => e.peek);
 
   // Audit déc. 2026 (§6.3) : « Bas », « Haut » et médiane = l'offre regardée + les offres LISTÉES
-  // ci-dessous (même format) ; pas de médiane sans autre offre. Le résumé ne cite qu'une offre affichée.
+  // ci-dessous ; dès qu'il y a des formats mélangés ou des offres au poids (/lb), la jauge bascule
+  // automatiquement sur l'échelle unitaire uniforme ($/100g ou $/lb).
   const shownOffers = allActiveComparables.map((e) => e.offer);
   const listedRef = { merchant: item.merchant, price: unpriced ? null : item.price, unitInfo: item.unitInfo };
   const weekStats = listedOfferStats(listedRef, shownOffers);
+  const comparableGauge =
+    shownOffers.length > 0
+      ? listedComparableRange(
+          [
+            { price: listedRef.price, unitInfo: item.unitInfo },
+            ...shownOffers.map((o) => ({
+              price: o.price,
+              isRebateOnly: o.isRebateOnly,
+              unitInfo: o.unitInfo,
+            })),
+          ],
+          {
+            weightUnit,
+            currentOffer: { price: listedRef.price, unitInfo: item.unitInfo },
+          }
+        )
+      : null;
   const shownSummary = cachedAnalytics
-    ? summaryForShownOffers(cachedAnalytics.verdictSummary, cachedAnalytics.verdictOffer, listedRef, shownOffers)
+    ? summaryForShownOffers(
+        cachedAnalytics.verdictSummary,
+        cachedAnalytics.verdictOffer,
+        listedRef,
+        shownOffers,
+        weightUnit
+      )
     : "";
+
+  const gaugeMin = comparableGauge?.mode === "unit" ? comparableGauge.minValue : weekStats.minPrice;
+  const gaugeMed = comparableGauge?.mode === "unit" ? comparableGauge.medianValue : weekStats.medianPrice;
+  const gaugeMax = comparableGauge?.mode === "unit" ? comparableGauge.maxValue : weekStats.maxPrice;
+  const gaugeSuffix = comparableGauge?.mode === "unit" ? comparableGauge.unitSuffix : "";
 
   // Compute gauge position (0 = lowest/best, 100 = highest)
   let gaugePct: number | null = null;
-  if (
+  if (comparableGauge?.mode === "unit") {
+    gaugePct = comparableGauge.gaugePct;
+  } else if (
     listedRef.price !== null &&
     weekStats.minPrice !== null &&
     weekStats.maxPrice !== null &&
@@ -178,6 +212,9 @@ export function FlyerInspectorPanel({
     const raw = ((listedRef.price - weekStats.minPrice) / (weekStats.maxPrice - weekStats.minPrice)) * 100;
     gaugePct = Math.max(4, Math.min(96, Math.round(raw)));
   }
+  const itemUnitBadge =
+    formatUnitBadge(item.unitInfo, weightUnit) ??
+    convertWeightBadgeText(anatomy.unitPriceBadge, weightUnit);
 
   return (
     <div className="p-3.5 space-y-3.5 text-xs">
@@ -291,9 +328,9 @@ export function FlyerInspectorPanel({
             {anatomy.perContainerBadge}
           </span>
         )}
-        {anatomy.unitPriceBadge && anatomy.unitPriceBadge !== anatomy.perContainerBadge && (
+        {itemUnitBadge && itemUnitBadge !== anatomy.perContainerBadge && (
           <span className="rounded-lg bg-[#F3FAF7] border border-[#D4E6DF] px-2 py-0.5 font-mono text-[10px] font-bold text-[#114B3C]">
-            {anatomy.unitPriceBadge}
+            {itemUnitBadge}
           </span>
         )}
         {anatomy.variants.map((v) => (
@@ -360,12 +397,12 @@ export function FlyerInspectorPanel({
           <div className="rounded-xl border border-[#EFEAE0] bg-[#FAF8F4] p-2.5 space-y-2">
             <div className="flex items-center justify-between gap-2">
               <span className="font-extrabold text-[#114B3C]">{DEAL_TIER_VERDICT[dealTierFromScore10(displayScore)]}</span>
-              {weekStats.medianPrice !== null && (
+              {gaugeMed !== null && (
                 <span
                   className="text-[10px] font-mono text-[#535C57]"
-                  title="Médiane des prix de cette offre et des offres listées ci-dessous (même format)"
+                  title="Médiane des prix de cette offre et des offres listées ci-dessous"
                 >
-                  Méd. {formatCAD(weekStats.medianPrice)}
+                  Méd. {formatCAD(gaugeMed)}{gaugeSuffix}
                 </span>
               )}
             </div>
@@ -380,13 +417,13 @@ export function FlyerInspectorPanel({
                   }}
                 >
                   <div
-                    className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 h-3.5 w-3.5 rounded-full bg-white border-2 border-[#181C1A] shadow"
+                    className="qc-keep-light absolute top-1/2 -translate-y-1/2 -translate-x-1/2 h-3.5 w-3.5 rounded-full bg-white border-2 border-[#181C1A] shadow"
                     style={{ left: `${gaugePct}%` }}
                   />
                 </div>
                 <div className="flex justify-between text-[10px] font-mono text-[#7F8782]">
-                  <span>Bas {formatCAD(weekStats.minPrice)}</span>
-                  <span>Haut {formatCAD(weekStats.maxPrice)}</span>
+                  <span>Bas {formatCAD(gaugeMin)}{gaugeSuffix}</span>
+                  <span>Haut {formatCAD(gaugeMax)}{gaugeSuffix}</span>
                 </div>
               </div>
             )}
@@ -416,9 +453,11 @@ export function FlyerInspectorPanel({
             ) : (
               <div className="space-y-1.5">
                 {activeComparables.map(({ offer, timing: ot, peek }, idx) => {
-                  const cmp = compareOfferToReference(peek, referencePeek);
+                  const cmp = compareOfferToReference(peek, referencePeek, weightUnit);
                   const logo = resolveHighResBannerLogo(offer.merchant, offer.merchantLogo);
                   const peekIndex = allPeeks.findIndex((p) => p.key === peek.key);
+                  const offerUnitBadge = formatUnitBadge(offer.unitInfo, weightUnit);
+                  const unitDeltaSuffix = cmp.dim === "g" && weightUnit === "lb" ? "/lb" : "/100";
                   return (
                     <div
                       key={`${offer.flyerId}-${offer.id}`}
@@ -481,11 +520,11 @@ export function FlyerInspectorPanel({
                         <div className="mt-0.5 flex items-center gap-1 flex-wrap">
                           {(offer.formatLabel ||
                             offer.unitInfo?.perContainerBadge ||
-                            offer.unitInfo?.displayBadge) && (
+                            offerUnitBadge) && (
                             <span className="font-mono text-[10px] text-[#535C57]">
                               {[
                                 offer.formatLabel,
-                                offer.unitInfo?.perContainerBadge ?? offer.unitInfo?.displayBadge,
+                                offer.unitInfo?.perContainerBadge ?? offerUnitBadge,
                               ]
                                 .filter(Boolean)
                                 .join(" · ")}
@@ -493,12 +532,12 @@ export function FlyerInspectorPanel({
                           )}
                           {cmp.verdict === "cheaper" && (
                             <span className="rounded bg-[#114B3C] px-1 text-[9px] font-extrabold text-white">
-                              {cmp.basis === "unit" ? `-${Math.abs(cmp.deltaPct ?? 0)} %/100` : "Moins cher"}
+                              {cmp.basis === "unit" ? `-${Math.abs(cmp.deltaPct ?? 0)} %${unitDeltaSuffix}` : "Moins cher"}
                             </span>
                           )}
                           {cmp.verdict === "pricier" && (
                             <span className="rounded bg-[#FCECE7] px-1 text-[9px] font-bold text-[#B83B19]">
-                              {cmp.basis === "unit" ? `+${Math.abs(cmp.deltaPct ?? 0)} %/100` : "Plus cher"}
+                              {cmp.basis === "unit" ? `+${Math.abs(cmp.deltaPct ?? 0)} %${unitDeltaSuffix}` : "Plus cher"}
                             </span>
                           )}
                           {offer.formatDiffers && (

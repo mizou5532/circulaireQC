@@ -1,6 +1,6 @@
-import { formatCAD } from "./pricing";
+import { formatCAD, weightMetricValue } from "./pricing";
 import { offerScore10, type ScorableOffer } from "./offer-score";
-import type { FlyerItem, NormalizedUnitInfo } from "./types";
+import type { FlyerItem, NormalizedUnitInfo, WeightDisplayUnit } from "./types";
 
 /**
  * V3.5 (P0-2) — Tri du Comparateur sans mélange d'unités.
@@ -9,7 +9,7 @@ import type { FlyerItem, NormalizedUnitInfo } from "./types";
  *   le plus courant des résultats d'abord (au poids, au volume ou à l'unité), du moins cher au plus
  *   cher au 100 g / 100 ml / unité ; les offres « au choix » de formats différents après les offres
  *   claires ; puis les autres formats ; puis les offres sans prix unitaire, au prix affiché.
- * - `"unit"` : regroupe d'abord les offres comparables dans la même dimension (poids `$/100g`,
+ * - `"unit"` : regroupe d'abord les offres comparables dans la même dimension (poids `$/100g` ou `$/lb`,
  *   puis volume `$/100ml`, puis `$/unité`, puis sans format) avant de trier par valeur.
  * - `"discount"` : plus gros rabais %.
  * - `"score"` : meilleure note d'aubaine `/10` (même estimateur que la grille et les Aubaines).
@@ -22,6 +22,23 @@ export const COMPARE_SORT_OPTIONS: Array<{ value: CompareSortKey; label: string 
   { value: "score", label: "Trier : Meilleure note (/10)" },
   { value: "discount", label: "Trier : Plus gros rabais %" },
 ];
+
+export function compareSortOptions(
+  weightUnit: WeightDisplayUnit = "100g"
+): Array<{ value: CompareSortKey; label: string }> {
+  return [
+    { value: "price", label: "Trier : Meilleur prix unitaire" },
+    {
+      value: "unit",
+      label:
+        weightUnit === "lb"
+          ? "Trier : Prix à la livre / 100 ml"
+          : "Trier : Prix au 100 g / 100 ml",
+    },
+    { value: "score", label: "Trier : Meilleure note (/10)" },
+    { value: "discount", label: "Trier : Plus gros rabais %" },
+  ];
+}
 
 /** L'article est-il vendu au poids (prix affiché /lb, /kg ou /100 g) plutôt qu'à l'emballage ? */
 export function isSoldByWeight(unitInfo: NormalizedUnitInfo | null | undefined): boolean {
@@ -56,18 +73,32 @@ export function unitSortKey(unitInfo: NormalizedUnitInfo | null | undefined): { 
 /** 1 lb = 453,592 g = 4,53592 × 100 g. */
 const LB_TO_100G = 4.53592;
 
-/** Libellé du groupe de dimension pour le tri au 100 g (séparateurs visuels du Comparateur). */
-export function unitSortGroupLabel(rank: number): string {
-  if (rank === 0) return "Au poids ($/100 g)";
+/** Libellé du groupe de dimension pour le tri unitaire (séparateurs visuels du Comparateur). */
+export function unitSortGroupLabel(rank: number, weightUnit: WeightDisplayUnit = "100g"): string {
+  if (rank === 0) return weightUnit === "lb" ? "Au poids ($/lb)" : "Au poids ($/100 g)";
   if (rank === 1) return "Au volume ($/100 ml)";
   if (rank === 2) return "À l'unité ($/u.)";
-  return "Sans prix unitaire (format non indiqué) — non comparables au 100 g";
+  return weightUnit === "lb"
+    ? "Sans prix unitaire (format non indiqué) — non comparables à la livre"
+    : "Sans prix unitaire (format non indiqué) — non comparables au 100 g";
 }
 
 /** Rang de dimension (0 poids, 1 volume, 2 unité, 3 sans format) et libellé de la valeur unitaire. */
-function unitValueLabel(rank: number, value: number): string | null {
+function unitValueLabel(
+  rank: number,
+  value: number,
+  unitInfo: NormalizedUnitInfo | null | undefined,
+  weightUnit: WeightDisplayUnit = "100g"
+): string | null {
   if (!Number.isFinite(value)) return null;
-  if (rank === 0) return `${formatCAD(value)}/100 g`;
+  if (rank === 0) {
+    if (weightUnit === "lb") {
+      const lb = weightMetricValue(unitInfo, "lb") ?? Math.round(value * LB_TO_100G * 100) / 100;
+      return `${formatCAD(lb)}/lb`;
+    }
+    const g = weightMetricValue(unitInfo, "100g") ?? value;
+    return `${formatCAD(g)}/100 g`;
+  }
   if (rank === 1) return `${formatCAD(value)}/100 ml`;
   if (rank === 2) return `${formatCAD(value)}/u.`;
   return null;
@@ -126,15 +157,22 @@ export interface BestPriceSection {
   label: string;
 }
 
-export function bestPriceSection(item: PricedItem & Pick<FlyerItem, "name">, primaryRank: number): BestPriceSection {
+export function bestPriceSection(
+  item: PricedItem & Pick<FlyerItem, "name">,
+  primaryRank: number,
+  weightUnit: WeightDisplayUnit = "100g"
+): BestPriceSection {
   if (!hasPrice(item)) return { order: 99, label: "Sans prix (à vérifier en magasin)" };
   const rank = unitSortKey(item.unitInfo).rank;
-  if (rank === 3) return { order: 90, label: unitSortGroupLabel(3) };
+  if (rank === 3) return { order: 90, label: unitSortGroupLabel(3, weightUnit) };
   const base = rank === primaryRank ? 0 : 10 + rank * 2;
   if (hasAmbiguousUnitPrice(item)) {
-    return { order: base + 1, label: `${unitSortGroupLabel(rank)} — au choix : le prix unitaire dépend du produit choisi` };
+    return {
+      order: base + 1,
+      label: `${unitSortGroupLabel(rank, weightUnit)} — au choix : le prix unitaire dépend du produit choisi`,
+    };
   }
-  return { order: base, label: unitSortGroupLabel(rank) };
+  return { order: base, label: unitSortGroupLabel(rank, weightUnit) };
 }
 
 function sortBestPrice<T extends PricedItem & Pick<FlyerItem, "name" | "id">>(items: T[]): T[] {
@@ -158,21 +196,31 @@ function sortBestPrice<T extends PricedItem & Pick<FlyerItem, "name" | "id">>(it
 /**
  * « Meilleur prix » du Comparateur = la carte nº 1 du tri par défaut (audit déc. 2026, §6.2) :
  * le meilleur prix unitaire du format le plus courant. `label` reprend le prix de la carte tel
- * qu'affiché (jamais un $/lb présenté comme un total) ; `unitLabel` donne son prix unitaire quand
- * le prix affiché n'est pas déjà un prix au poids.
+ * qu'affiché (jamais un $/lb présenté comme un total) ; `unitLabel` donne son prix unitaire dans
+ * l'unité choisie (`100g` ou `lb`) lorsqu'il n'est pas déjà redondant avec `label`.
  */
 export function cheapestOfferSummary<
   T extends Pick<FlyerItem, "id" | "name" | "price" | "unitInfo" | "priceDisplay" | "merchant">,
->(items: T[]): { item: T; label: string; unitLabel: string | null; soldByWeight: boolean } | null {
+>(
+  items: T[],
+  weightUnit?: WeightDisplayUnit
+): { item: T; label: string; unitLabel: string | null; soldByWeight: boolean } | null {
   const priced = items.filter(hasPrice);
   if (!priced.length) return null;
   const best = sortBestPrice(priced)[0];
   const soldByWeight = isSoldByWeight(best.unitInfo);
   const label = best.priceDisplay && /\d/.test(best.priceDisplay) ? best.priceDisplay : formatCAD(best.price!);
   const key = unitSortKey(best.unitInfo);
-  // Seulement quand le prix affiché n'est pas déjà un prix au poids (« 1,68 $/lb ») : un sac de 1 kg
-  // à 14,99 $ montre « · 1,50 $/100 g ».
-  const unitLabel = /\/\s*(lb|kg|100\s*g)\b/i.test(label) ? null : unitValueLabel(key.rank, key.value);
+  const effectiveUnit: WeightDisplayUnit = weightUnit ?? "100g";
+  const alreadyMatchesWeightLabel =
+    weightUnit !== undefined
+      ? effectiveUnit === "lb"
+        ? /\/\s*lbs?\b/i.test(label)
+        : /\/\s*100\s*g\b/i.test(label)
+      : /\/\s*(lb|kg|100\s*g)\b/i.test(label);
+  const unitLabel = alreadyMatchesWeightLabel
+    ? null
+    : unitValueLabel(key.rank, key.value, best.unitInfo, effectiveUnit);
   return { item: best, label, unitLabel, soldByWeight };
 }
 

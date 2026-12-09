@@ -2,10 +2,10 @@
 projet: CirculaireQC
 statut: en cours
 avancement: 100
-derniere_etape: Correctifs de l'audit du 7 déc. mis en ligne (main 27156f1), site vérifié en lecture seule
-prochaine_etape: Le propriétaire essaie sur son iPhone et tranche les décisions B à K (liste dans DECISIONS.md, 2026-12-08)
-mis_a_jour: 2026-12-08 10:09
-par: Claude Code (nuage)
+derniere_etape: Jauge « Position du prix » normalisée au prix unitaire + unité au poids unifiée ($/100g par défaut ↔ $/lb partout), testée (620/620 + Chromium/Firefox/WebKit + 12 captures clair/sombre) et poussée sur main
+prochaine_etape: Essai sur ton vrai iPhone (Favoris, bascule $/100g ↔ $/lb, mode sombre) et décisions B à K dans DECISIONS.md
+mis_a_jour: 2026-12-09 16:17
+par: Antigravity
 liens:
   - Site: https://circulaire-qc.vercel.app/
 ---
@@ -13,9 +13,9 @@ liens:
 ## En cours
 
 ## Où en est le projet
-- En ligne sur Vercel (`main`) : V4.4 + correctifs de l'audit combiné du 7 déc. 2026 (33 envois, 596 tests, batterie §13 14/14).
-- Reste du rapport : §4.6 en partie (poids écrits seulement sur l'image) : attend une décision d'architecture.
-- Retour en arrière possible : déploiement Vercel précédent `dpl_BY5oNgaD85sQdN71ktsBfkXVzAXZ` (main ad06506).
+- En ligne sur Vercel (`main`) : V4.4 + correctifs de l'audit du 7 déc. + correctif du 9 déc. (jauge « Position du prix » normalisée au prix comparable + choix global $/100g ↔ $/lb synchronisé sur tous les écrans, 620 tests au vert).
+- Reste du rapport précédent : §4.6 en partie (poids écrits seulement sur l'image) : attend une décision d'architecture.
+- Retour en arrière possible : commit précédent sur `main` (`d69d4ac`).
 
 ## Historique
 L'historique d'avant le kit est dans `PASSATION.md` (archive gelée) et la suite dans `docs/JOURNAL.md`.

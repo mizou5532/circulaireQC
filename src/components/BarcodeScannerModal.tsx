@@ -58,8 +58,8 @@ import {
 } from "@/lib/barcode-utils";
 import { isPriceMatchEligible, defaultFavoriteTarget } from "@/lib/item-actions";
 import { offerPeekFromFlyerItem, type OfferPeek } from "@/lib/offer-navigation";
-import { classifyAisle, formatCAD, normalizeProductKey } from "@/lib/pricing";
-import type { FlyerItem, GroceryAisle, ShoppingListItem } from "@/lib/types";
+import { classifyAisle, formatCAD, formatUnitBadge, normalizeProductKey } from "@/lib/pricing";
+import type { FlyerItem, GroceryAisle, ShoppingListItem, WeightDisplayUnit } from "@/lib/types";
 import { isOfferQuickLookOpen } from "./OfferQuickLook";
 import type { PriceMatchProofData } from "./PriceMatchSheet";
 
@@ -75,6 +75,7 @@ interface BarcodeScannerModalProps {
   open: boolean;
   postalCode: string;
   priceMatchStore: string;
+  weightUnit?: WeightDisplayUnit;
   shoppingListItems?: ShoppingListItem[];
   isWatched?: (name: string) => boolean;
   onClose: () => void;
@@ -216,6 +217,7 @@ export function BarcodeScannerModal({
   open,
   postalCode,
   priceMatchStore,
+  weightUnit = "100g",
   shoppingListItems = [],
   isWatched,
   onClose,
@@ -712,11 +714,14 @@ export function BarcodeScannerModal({
               >
                 {annotated.timingLabel}
               </span>
-              {offer.unitInfo?.displayBadge && (
-                <span className="rounded bg-white/90 border border-[#E5DFD3] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#535C57]">
-                  {offer.unitInfo.displayBadge}
-                </span>
-              )}
+              {(() => {
+                const badge = formatUnitBadge(offer.unitInfo, weightUnit);
+                return badge ? (
+                  <span className="rounded bg-white/90 border border-[#E5DFD3] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#535C57]">
+                    {badge}
+                  </span>
+                ) : null;
+              })()}
             </div>
             <div className="mt-0.5 text-xs font-bold text-[#181C1A] leading-snug">
               {offer.name}
@@ -804,7 +809,7 @@ export function BarcodeScannerModal({
                   validFrom: offer.validFrom,
                   validTo: offer.validTo,
                   saleStory: offer.saleStory,
-                  unitBadge: offer.unitInfo?.displayBadge ?? null,
+                  unitBadge: formatUnitBadge(offer.unitInfo, weightUnit),
                 })
               }
               className="inline-flex items-center gap-1 rounded-lg bg-[#114B3C] px-2.5 py-1 text-[11px] font-bold text-white hover:bg-[#0C392D] cursor-pointer"

@@ -3,6 +3,8 @@
 import { useEffect } from "react";
 import { createPortal } from "react-dom";
 import { Calendar, ShieldCheck, Store, X } from "lucide-react";
+import { convertWeightBadgeText } from "@/lib/pricing";
+import type { WeightDisplayUnit } from "@/lib/types";
 
 export interface PriceMatchProofData {
   name: string;
@@ -19,6 +21,7 @@ export interface PriceMatchProofData {
 interface PriceMatchSheetProps {
   proof: PriceMatchProofData | null;
   targetStore: string;
+  weightUnit?: WeightDisplayUnit;
   onClose: () => void;
 }
 
@@ -33,7 +36,12 @@ function fmt(iso: string | null): string {
   });
 }
 
-export function PriceMatchSheet({ proof, targetStore, onClose }: PriceMatchSheetProps) {
+export function PriceMatchSheet({
+  proof,
+  targetStore,
+  weightUnit = "100g",
+  onClose,
+}: PriceMatchSheetProps) {
   useEffect(() => {
     if (!proof) return;
     const onKey = (e: KeyboardEvent) => {
@@ -46,6 +54,7 @@ export function PriceMatchSheet({ proof, targetStore, onClose }: PriceMatchSheet
   if (!proof || typeof document === "undefined") return null;
 
   const portalTarget = document.fullscreenElement ?? document.body;
+  const formattedUnitBadge = convertWeightBadgeText(proof.unitBadge, weightUnit);
 
   return createPortal(
     <div
@@ -102,8 +111,10 @@ export function PriceMatchSheet({ proof, targetStore, onClose }: PriceMatchSheet
           <div className="text-5xl font-black font-mono text-[#D94E28] tabular-nums tracking-tight">
             {proof.priceDisplay}
           </div>
-          {proof.unitBadge && (
-            <div className="text-sm font-mono font-semibold text-[#114B3C]">{proof.unitBadge}</div>
+          {formattedUnitBadge && (
+            <div className="text-sm font-mono font-semibold text-[#114B3C]">
+              {formattedUnitBadge}
+            </div>
           )}
         </div>
 

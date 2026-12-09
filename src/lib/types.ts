@@ -68,6 +68,8 @@ export interface FlyerPage {
   bottom: number;
 }
 
+export type WeightDisplayUnit = "100g" | "lb";
+
 export interface NormalizedUnitInfo {
   quantity: number;
   rawUnit: string;
@@ -78,6 +80,9 @@ export interface NormalizedUnitInfo {
   displayBadge: string | null;
   secondaryBadge: string | null;
   isEstimated?: boolean;
+  /** Fourchette de format variable au poids : borne basse en $/100g et $/lb pour conversion fluide. */
+  per100gLow?: number | null;
+  perLbLow?: number | null;
   /** V4 : décomposition multipack (ex. 4 × 250 ml → packCount=4, 1,75 $/can.) */
   packCount?: number | null;
   containerType?: string | null;

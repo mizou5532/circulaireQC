@@ -1,3 +1,5 @@
+import type { WeightDisplayUnit } from "./types";
+
 export type SurfaceThemeId = "warm" | "mist" | "crisp" | "sand" | "dark" | "oled" | "auto";
 
 export type UiModeId = "epure" | "complet";
@@ -33,6 +35,7 @@ export type DefaultTimingFilterId = "active" | "upcoming" | "all";
 export type DefaultFavOfferSortId = "unit" | "per_container" | "price" | "score" | "discount";
 export type DefaultPromosSortId = "score" | "discount" | "price" | "unit";
 export type DefaultCompareSortId = "price" | "unit" | "score" | "discount";
+export type WeightUnitDisplayId = WeightDisplayUnit;
 
 export interface UserAppearanceSettings {
   uiMode: UiModeId;
@@ -61,6 +64,8 @@ export interface UserAppearanceSettings {
   defaultFavOfferSort: DefaultFavOfferSortId;
   defaultPromosSort: DefaultPromosSortId;
   defaultCompareSort: DefaultCompareSortId;
+  /** Unité de comparaison au poids partout dans l'appli : $/100g (défaut) ou $/lb */
+  weightUnit: WeightUnitDisplayId;
 }
 
 export const APPEARANCE_STORAGE_KEY = "circulaireqc_appearance_v1";
@@ -91,6 +96,7 @@ export const DEFAULT_APPEARANCE: UserAppearanceSettings = {
   defaultFavOfferSort: "unit",
   defaultPromosSort: "score",
   defaultCompareSort: "price",
+  weightUnit: "100g",
 };
 
 export interface SurfaceOption {
@@ -293,6 +299,7 @@ const VALID_FAV_SORTS = new Set<DefaultFavOfferSortId>([
 ]);
 const VALID_PROMOS_SORTS = new Set<DefaultPromosSortId>(["score", "discount", "price", "unit"]);
 const VALID_COMPARE_SORTS = new Set<DefaultCompareSortId>(["price", "unit", "score", "discount"]);
+const VALID_WEIGHT_UNITS = new Set<WeightUnitDisplayId>(["100g", "lb"]);
 
 export function normalizeAppearance(
   raw?: Partial<UserAppearanceSettings> | null
@@ -389,6 +396,10 @@ export function normalizeAppearance(
       raw.defaultCompareSort && VALID_COMPARE_SORTS.has(raw.defaultCompareSort)
         ? raw.defaultCompareSort
         : DEFAULT_APPEARANCE.defaultCompareSort,
+    weightUnit:
+      raw.weightUnit && VALID_WEIGHT_UNITS.has(raw.weightUnit)
+        ? raw.weightUnit
+        : DEFAULT_APPEARANCE.weightUnit,
   };
 }
 
