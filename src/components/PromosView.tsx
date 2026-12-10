@@ -74,7 +74,7 @@ import type {
 } from "@/lib/types";
 import { WeightUnitToggle } from "./WeightUnitToggle";
 
-type AspectTab =
+export type PromosAspectTab =
   | "surprises"
   | "page1"
   | "proteines"
@@ -84,11 +84,15 @@ type AspectTab =
   | "fidelite_eclair"
   | "duel";
 
+type AspectTab = PromosAspectTab;
+
 interface PromosViewProps {
   postalCode: string;
   defaultHalal: boolean;
   defaultTimingFilter?: OfferTimingFilter;
   defaultSort?: DefaultPromosSortId;
+  initialAspect?: PromosAspectTab;
+  aspectResetKey?: number;
   weightUnit?: WeightDisplayUnit;
   onChangeWeightUnit?: (unit: WeightDisplayUnit) => void;
   favoriteMerchants: FavoriteMerchant[];
@@ -580,6 +584,8 @@ export function PromosView({
   defaultHalal,
   defaultTimingFilter = "active",
   defaultSort = "score",
+  initialAspect = "surprises",
+  aspectResetKey = 0,
   weightUnit = "100g",
   onChangeWeightUnit,
   favoriteMerchants,
@@ -594,7 +600,12 @@ export function PromosView({
   onOpenFlyer,
   onNavigateToFavorites,
 }: PromosViewProps) {
-  const [aspect, setAspect] = useState<AspectTab>("surprises");
+  const [aspect, setAspect] = useState<AspectTab>(initialAspect);
+  const [prevAspectResetKey, setPrevAspectResetKey] = useState(aspectResetKey);
+  if (prevAspectResetKey !== aspectResetKey) {
+    setPrevAspectResetKey(aspectResetKey);
+    setAspect(initialAspect);
+  }
   const [halalOnly, setHalalOnly] = useResettableState(defaultHalal);
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [noTrapsOnly, setNoTrapsOnly] = useState(false);

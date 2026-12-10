@@ -333,6 +333,204 @@
 }
 
 /* ============================================================
+   VISUAL DESIGN STYLES:
+   - editorial (défaut actuel)
+   - liquid_glass (Maquette B · Style Apple Spatial / Liquid Glass)
+   - fresh_market (Maquette G · Style Airbnb / Instacart / Yuka)
+   ============================================================ */
+
+:root[data-design="liquid_glass"] {
+  --qc-radius-card: 22px;
+  --qc-radius-control: 999px;
+  --qc-shadow-card: 0 4px 18px rgba(15, 23, 42, 0.045), inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  --qc-shadow-hover: 0 12px 28px rgba(0, 102, 204, 0.11), inset 0 1px 0 rgba(255, 255, 255, 0.96);
+  --qc-glass-bg: rgba(255, 255, 255, 0.72);
+  --qc-glass-border: rgba(255, 255, 255, 0.88);
+  --qc-glass-shadow: 0 10px 30px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+:root[data-design="liquid_glass"][data-surface="warm"] {
+  --bg-paper: #f5f5f7;
+  --bg-card: #ffffff;
+  --bg-card-glass: rgba(255, 255, 255, 0.74);
+  --bg-subtle: #ebedf2;
+  --bg-input: #f2f4f8;
+  --border-warm: rgba(29, 29, 31, 0.1);
+  --border-subtle: rgba(29, 29, 31, 0.065);
+  --border-strong: rgba(29, 29, 31, 0.18);
+  --border-hover: rgba(0, 102, 204, 0.36);
+  --ink-primary: #1d1d1f;
+  --ink-secondary: #515157;
+  --ink-muted: #636369;
+  --qc-scrollbar: #cbd2dc;
+  --qc-scrollbar-hover: #9aa5b4;
+}
+
+:root[data-design="liquid_glass"][data-color-mode="light"][data-accent="foret"] {
+  --brand-forest: #0066cc;
+  --brand-solid: #0066cc;
+  --brand-ink: #0062c4;
+  --brand-forest-hover: #0052a3;
+  --brand-forest-soft: #e8f3ff;
+  --brand-forest-ultra: #f2f8ff;
+  --brand-forest-border: #bddbff;
+  --accent-maple: #bf3626;
+  --accent-maple-solid: #bf3626;
+  --accent-maple-hover: #9e2a1d;
+  --accent-maple-soft: #fff2f0;
+  --accent-maple-border: #f7c7be;
+}
+
+:root[data-design="liquid_glass"][data-color-mode="dark"] {
+  --bg-paper: #0e0f12;
+  --bg-card: #1a1c22;
+  --bg-card-glass: rgba(26, 28, 36, 0.76);
+  --bg-subtle: #242833;
+  --bg-input: #14161c;
+  --border-warm: rgba(255, 255, 255, 0.11);
+  --border-subtle: rgba(255, 255, 255, 0.07);
+  --border-strong: rgba(255, 255, 255, 0.18);
+  --border-hover: rgba(92, 176, 255, 0.4);
+  --ink-primary: #f5f5f7;
+  --ink-secondary: #b4b6c0;
+  --ink-muted: #8e909b;
+  --qc-shadow-card: 0 8px 26px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --qc-shadow-hover: 0 14px 32px rgba(0, 0, 0, 0.56), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  --qc-glass-bg: rgba(26, 28, 36, 0.72);
+  --qc-glass-border: rgba(255, 255, 255, 0.14);
+  --qc-glass-shadow: 0 14px 36px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+
+:root[data-design="liquid_glass"][data-surface="oled"] {
+  --bg-paper: #050706;
+  --bg-card: #111318;
+  --bg-subtle: #1b1e27;
+  --bg-input: #0b0d11;
+}
+
+:root[data-design="liquid_glass"][data-color-mode="dark"][data-accent="foret"] {
+  --brand-solid: #0b66c3;
+  --brand-ink: #5cb0ff;
+  --brand-forest: #0b66c3;
+  --brand-forest-hover: #0854a3;
+  --brand-forest-soft: rgba(41, 151, 255, 0.18);
+  --brand-forest-ultra: rgba(41, 151, 255, 0.1);
+  --brand-forest-border: rgba(92, 176, 255, 0.36);
+  --accent-maple: #ff7a6b;
+  --accent-maple-solid: #c74130;
+  --accent-maple-hover: #a93223;
+  --accent-maple-soft: rgba(255, 122, 107, 0.18);
+  --accent-maple-border: rgba(255, 122, 107, 0.36);
+}
+
+:root[data-design="liquid_glass"][data-surface="warm"] body {
+  background-image: radial-gradient(circle at 12% 8%, #e4effe 0%, #f5f5f7 45%, #edf2f8 100%);
+  background-attachment: fixed;
+}
+
+:root[data-design="liquid_glass"][data-surface="dark"] body {
+  background-image: radial-gradient(circle at 14% 8%, #132540 0%, #0e0f12 46%, #0a0b0e 100%);
+  background-attachment: fixed;
+}
+
+@layer components {
+  .qc-liquid-glass {
+    background: var(--qc-glass-bg, var(--bg-card-glass));
+    -webkit-backdrop-filter: blur(20px) saturate(1.45);
+    backdrop-filter: blur(20px) saturate(1.45);
+    border: 1px solid var(--qc-glass-border, var(--border-warm));
+    box-shadow: var(--qc-glass-shadow, var(--qc-shadow-card));
+  }
+
+  @media (prefers-reduced-transparency: reduce) {
+    .qc-liquid-glass {
+      background: var(--bg-card);
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
+  }
+}
+
+/* Marché Frais (Maquette G · Style Airbnb / Instacart / Yuka) */
+:root[data-design="fresh_market"] {
+  --qc-radius-card: 22px;
+  --qc-radius-control: 999px;
+  --qc-shadow-card: 0 4px 16px rgba(23, 35, 29, 0.055);
+  --qc-shadow-hover: 0 12px 28px rgba(20, 117, 70, 0.11);
+}
+
+:root[data-design="fresh_market"][data-surface="warm"] {
+  --bg-paper: #ffffff;
+  --bg-card: #ffffff;
+  --bg-card-glass: rgba(255, 255, 255, 0.94);
+  --bg-subtle: #f2f6f2;
+  --bg-input: #f5f8f5;
+  --border-warm: #e0e8e1;
+  --border-subtle: #ecf2ec;
+  --border-strong: #c8d6ca;
+  --border-hover: #9bc0a8;
+  --ink-primary: #17231d;
+  --ink-secondary: #495b51;
+  --ink-muted: #5c7065;
+  --qc-scrollbar: #c6d6c9;
+  --qc-scrollbar-hover: #9ab5a0;
+}
+
+:root[data-design="fresh_market"][data-color-mode="light"][data-accent="foret"] {
+  --brand-forest: #147546;
+  --brand-solid: #147546;
+  --brand-ink: #116a3f;
+  --brand-forest-hover: #0e5c36;
+  --brand-forest-soft: #e6f7ee;
+  --brand-forest-ultra: #f1fbf6;
+  --brand-forest-border: #b3e3ca;
+  --accent-maple: #bd3827;
+  --accent-maple-solid: #bd3827;
+  --accent-maple-hover: #9b2c1e;
+  --accent-maple-soft: #fff2f0;
+  --accent-maple-border: #f5c6be;
+}
+
+:root[data-design="fresh_market"][data-color-mode="dark"] {
+  --bg-paper: #0f1512;
+  --bg-card: #17201b;
+  --bg-card-glass: rgba(18, 25, 21, 0.92);
+  --bg-subtle: #202c25;
+  --bg-input: #141c17;
+  --border-warm: #2a3931;
+  --border-subtle: #223029;
+  --border-strong: #394d42;
+  --border-hover: #4e695a;
+  --ink-primary: #eff5f1;
+  --ink-secondary: #b0c2b8;
+  --ink-muted: #84998d;
+  --qc-shadow-card: 0 6px 22px rgba(0, 0, 0, 0.36);
+  --qc-shadow-hover: 0 12px 28px rgba(0, 0, 0, 0.5);
+}
+
+:root[data-design="fresh_market"][data-surface="oled"] {
+  --bg-paper: #050706;
+  --bg-card: #101613;
+  --bg-subtle: #19221d;
+  --bg-input: #0b0f0d;
+}
+
+:root[data-design="fresh_market"][data-color-mode="dark"][data-accent="foret"] {
+  --brand-solid: #167a4a;
+  --brand-ink: #4ad88d;
+  --brand-forest: #167a4a;
+  --brand-forest-hover: #10633b;
+  --brand-forest-soft: rgba(52, 199, 123, 0.17);
+  --brand-forest-ultra: rgba(52, 199, 123, 0.09);
+  --brand-forest-border: rgba(74, 216, 141, 0.34);
+  --accent-maple: #f68574;
+  --accent-maple-solid: #c74433;
+  --accent-maple-hover: #a73425;
+  --accent-maple-soft: rgba(244, 123, 106, 0.17);
+  --accent-maple-border: rgba(244, 123, 106, 0.36);
+}
+
+/* ============================================================
    SHAPE, TYPOGRAPHY SCALE, DENSITY & REDUCED MOTION
    ============================================================ */
 
@@ -413,6 +611,16 @@ body {
   border-radius: 16px;
 }
 
+/* Signature rounded feel for Verre Liquide & Marché Frais when using default rounded corners */
+:root[data-design="liquid_glass"]:not([data-radius="sharp"]):not([data-radius="pill"]) .rounded-2xl,
+:root[data-design="fresh_market"]:not([data-radius="sharp"]):not([data-radius="pill"]) .rounded-2xl {
+  border-radius: 22px;
+}
+:root[data-design="liquid_glass"]:not([data-radius="sharp"]):not([data-radius="pill"]) .rounded-xl,
+:root[data-design="fresh_market"]:not([data-radius="sharp"]):not([data-radius="pill"]) .rounded-xl {
+  border-radius: 15px;
+}
+
 :root[data-density="compact"] .qc-card {
   --tw-space-y-reverse: 0;
 }
@@ -446,7 +654,8 @@ body {
 :root[data-accent] .hover\:border-\[\#114B3C\]:hover {
   border-color: var(--brand-ink);
 }
-:root[data-accent] .focus\:border-\[\#114B3C\]:focus {
+:root[data-accent] .focus\:border-\[\#114B3C\]:focus,
+:root[data-accent] .focus-within\:border-\[\#114B3C\]:focus-within {
   border-color: var(--brand-ink);
 }
 :root[data-accent] .bg-\[\#E6F2EE\] {
@@ -470,7 +679,7 @@ body {
 }
 
 :root[data-accent] .bg-\[\#D94E28\] {
-  background-color: var(--accent-maple);
+  background-color: var(--accent-maple-solid, var(--accent-maple));
 }
 :root[data-accent] .hover\:bg-\[\#B83B19\]:hover {
   background-color: var(--accent-maple-hover);
@@ -494,54 +703,54 @@ body {
   border-color: var(--accent-maple-border);
 }
 
-/* Surface & ink mapping (non-default light surfaces + dark/OLED) */
-:root[data-surface]:not([data-surface="warm"]) .bg-\[\#F7F5F0\] {
+/* Surface & ink mapping (non-default light surfaces, dark/OLED, and Verre Liquide / Marché Frais designs) */
+:is(:root[data-surface]:not([data-surface="warm"]), :root[data-design="liquid_glass"], :root[data-design="fresh_market"]) .bg-\[\#F7F5F0\] {
   background-color: var(--bg-paper);
 }
-:root[data-surface]:not([data-surface="warm"]) .bg-\[\#FAF8F4\] {
+:is(:root[data-surface]:not([data-surface="warm"]), :root[data-design="liquid_glass"], :root[data-design="fresh_market"]) .bg-\[\#FAF8F4\] {
   background-color: var(--bg-input);
 }
-:root[data-surface]:not([data-surface="warm"]) .hover\:bg-\[\#FAF8F4\]:hover {
+:is(:root[data-surface]:not([data-surface="warm"]), :root[data-design="liquid_glass"], :root[data-design="fresh_market"]) .hover\:bg-\[\#FAF8F4\]:hover {
   background-color: var(--bg-subtle);
 }
-:root[data-surface]:not([data-surface="warm"]) .bg-\[\#EFEAE0\] {
+:is(:root[data-surface]:not([data-surface="warm"]), :root[data-design="liquid_glass"], :root[data-design="fresh_market"]) .bg-\[\#EFEAE0\] {
   background-color: var(--bg-subtle);
 }
-:root[data-surface]:not([data-surface="warm"]) .hover\:bg-\[\#EFEAE0\]:hover {
+:is(:root[data-surface]:not([data-surface="warm"]), :root[data-design="liquid_glass"], :root[data-design="fresh_market"]) .hover\:bg-\[\#EFEAE0\]:hover {
   background-color: var(--border-warm);
 }
-:root[data-surface]:not([data-surface="warm"]) .bg-\[\#F4F1EA\]:not(.qc-keep-light):not(.qc-keep-light *) {
+:is(:root[data-surface]:not([data-surface="warm"]), :root[data-design="liquid_glass"], :root[data-design="fresh_market"]) .bg-\[\#F4F1EA\]:not(.qc-keep-light):not(.qc-keep-light *) {
   /* Audit déc. 2026 (captures) : ce beige des pastilles restait clair en sombre, texte illisible. */
   background-color: var(--bg-subtle);
 }
-:root[data-surface]:not([data-surface="warm"]) .hover\:bg-\[\#F4F1EA\]:hover:not(.qc-keep-light):not(.qc-keep-light *) {
+:is(:root[data-surface]:not([data-surface="warm"]), :root[data-design="liquid_glass"], :root[data-design="fresh_market"]) .hover\:bg-\[\#F4F1EA\]:hover:not(.qc-keep-light):not(.qc-keep-light *) {
   background-color: var(--bg-subtle);
 }
-:root[data-surface]:not([data-surface="warm"]) .hover\:bg-\[\#EAE5DA\]:hover:not(.qc-keep-light):not(.qc-keep-light *) {
+:is(:root[data-surface]:not([data-surface="warm"]), :root[data-design="liquid_glass"], :root[data-design="fresh_market"]) .hover\:bg-\[\#EAE5DA\]:hover:not(.qc-keep-light):not(.qc-keep-light *) {
   background-color: var(--border-warm);
 }
-:root[data-surface]:not([data-surface="warm"]) .divide-\[\#F4F1EA\] > :not(:last-child) {
+:is(:root[data-surface]:not([data-surface="warm"]), :root[data-design="liquid_glass"], :root[data-design="fresh_market"]) .divide-\[\#F4F1EA\] > :not(:last-child) {
   border-color: var(--border-subtle);
 }
-:root[data-surface]:not([data-surface="warm"]) .border-\[\#E5DFD3\] {
+:is(:root[data-surface]:not([data-surface="warm"]), :root[data-design="liquid_glass"], :root[data-design="fresh_market"]) .border-\[\#E5DFD3\] {
   border-color: var(--border-warm);
 }
-:root[data-surface]:not([data-surface="warm"]) .border-\[\#EFEAE0\] {
+:is(:root[data-surface]:not([data-surface="warm"]), :root[data-design="liquid_glass"], :root[data-design="fresh_market"]) .border-\[\#EFEAE0\] {
   border-color: var(--border-subtle);
 }
-:root[data-surface]:not([data-surface="warm"]) .border-\[\#D5CEC0\] {
+:is(:root[data-surface]:not([data-surface="warm"]), :root[data-design="liquid_glass"], :root[data-design="fresh_market"]) .border-\[\#D5CEC0\] {
   border-color: var(--border-strong);
 }
-:root[data-surface]:not([data-surface="warm"]) .text-\[\#181C1A\] {
+:is(:root[data-surface]:not([data-surface="warm"]), :root[data-design="liquid_glass"], :root[data-design="fresh_market"]) .text-\[\#181C1A\] {
   color: var(--ink-primary);
 }
-:root[data-surface]:not([data-surface="warm"]) .hover\:text-\[\#181C1A\]:hover {
+:is(:root[data-surface]:not([data-surface="warm"]), :root[data-design="liquid_glass"], :root[data-design="fresh_market"]) .hover\:text-\[\#181C1A\]:hover {
   color: var(--ink-primary);
 }
-:root[data-surface]:not([data-surface="warm"]) .text-\[\#535C57\] {
+:is(:root[data-surface]:not([data-surface="warm"]), :root[data-design="liquid_glass"], :root[data-design="fresh_market"]) .text-\[\#535C57\] {
   color: var(--ink-secondary);
 }
-:root[data-surface]:not([data-surface="warm"]) .text-\[\#7F8782\] {
+:is(:root[data-surface]:not([data-surface="warm"]), :root[data-design="liquid_glass"], :root[data-design="fresh_market"]) .text-\[\#7F8782\] {
   color: var(--ink-muted);
 }
 
@@ -617,7 +826,7 @@ body {
   color: var(--accent-amber-ink);
 }
 
-/* Keep cashier proof, loyalty barcodes & store logos crisp bright white in dark mode */
+/* Keep cashier proof, loyalty barcodes & store logos crisp bright white with high-contrast dark inks in dark mode */
 .qc-keep-light {
   color-scheme: light;
   --bg-paper: #f7f5f0;
@@ -626,9 +835,22 @@ body {
   --bg-input: #faf8f4;
   --border-warm: #e5dfd3;
   --border-subtle: #efeae0;
+  --border-strong: #d8d1c4;
   --ink-primary: #181c1a;
   --ink-secondary: #535c57;
-  --ink-muted: #7f8782;
+  --ink-muted: #6e7571;
+  --brand-forest: #114b3c;
+  --brand-solid: #114b3c;
+  --brand-ink: #114b3c;
+  --brand-forest-hover: #0c392d;
+  --brand-forest-soft: #e6f2ee;
+  --brand-forest-ultra: #f3faf7;
+  --brand-forest-border: #b6ddd0;
+  --accent-maple: #c74120;
+  --accent-maple-solid: #c74120;
+  --accent-maple-hover: #a63317;
+  --accent-maple-soft: #fff2ef;
+  --accent-maple-border: #f2c3b5;
   background-color: #ffffff;
   color: #181c1a;
 }
@@ -650,6 +872,14 @@ body {
 
 ::-webkit-scrollbar-thumb:hover {
   background: var(--qc-scrollbar-hover);
+}
+
+.qc-no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.qc-no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
 
 /* Safe area padding for iOS PWA bottom nav */

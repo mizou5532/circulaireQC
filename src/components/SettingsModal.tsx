@@ -43,6 +43,7 @@ import { createDefaultAiAccess, generateAiApiKey, maskAiApiKey } from "@/lib/ai-
 import {
   ACCENT_OPTIONS,
   DEFAULT_APPEARANCE,
+  DESIGN_STYLE_OPTIONS,
   SURFACE_OPTIONS,
   type ContainerWidthId,
   type CornerStyleId,
@@ -468,9 +469,13 @@ export function SettingsModal({
                 {/* Live Mini Preview Banner */}
                 <div className="qc-card p-4 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 font-extrabold text-sm text-[#181C1A]">
+                    <div className="flex flex-wrap items-center gap-2 font-extrabold text-sm text-[#181C1A]">
                       <Sparkles className="h-4 w-4 text-[#114B3C]" />
-                      Aperçu instantané du thème actif
+                      <span>Aperçu instantané du thème actif</span>
+                      <span className="rounded-full bg-[#E6F2EE] px-2.5 py-0.5 text-[10px] font-extrabold text-[#114B3C]">
+                        {DESIGN_STYLE_OPTIONS.find((d) => d.id === appearance.designStyle)?.label ??
+                          "Éditorial QC"}
+                      </span>
                     </div>
                     {!isDefaultAppearance && (
                       <button
@@ -486,7 +491,11 @@ export function SettingsModal({
 
                   <div className="rounded-xl border border-[#E5DFD3] bg-[#F7F5F0] p-3 flex flex-wrap items-center justify-between gap-3">
                     <div className="flex items-center gap-2.5 min-w-0">
-                      <div className="h-10 w-10 rounded-xl bg-[#114B3C] text-white flex items-center justify-center font-extrabold text-sm shadow-xs shrink-0">
+                      <div
+                        className={`h-10 w-10 bg-[#114B3C] text-white flex items-center justify-center font-extrabold text-sm shadow-xs shrink-0 ${
+                          appearance.designStyle === "editorial" ? "rounded-xl" : "rounded-full"
+                        }`}
+                      >
                         QC
                       </div>
                       <div className="min-w-0">
@@ -504,11 +513,164 @@ export function SettingsModal({
                       </div>
                     </div>
                     <div className="flex items-center gap-2">
-                      <span className="font-mono text-lg font-black text-[#D94E28]">4,99 $</span>
-                      <span className="rounded-xl bg-[#114B3C] px-3 py-1.5 text-[11px] font-bold text-white">
+                      <span className="font-mono text-lg font-black text-[#D94E28]">4,99&nbsp;$</span>
+                      <span
+                        className={`bg-[#114B3C] px-3 py-1.5 text-[11px] font-bold text-white ${
+                          appearance.designStyle === "editorial" ? "rounded-xl" : "rounded-full"
+                        }`}
+                      >
                         + Liste
                       </span>
                     </div>
+                  </div>
+                </div>
+
+                {/* Style visuel / Design global (Éditorial QC | Verre Liquide | Marché Frais) */}
+                <div className="qc-card p-4 space-y-3" data-testid="design-style-picker">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 font-extrabold text-sm text-[#181C1A]">
+                      <LayoutGrid className="h-4 w-4 text-[#114B3C]" />
+                      Style visuel de l&apos;application
+                    </div>
+                    <span className="text-[11px] font-semibold text-[#7F8782]">
+                      S&apos;applique tout de suite · Clair &amp; Sombre
+                    </span>
+                  </div>
+                  <p className="text-xs text-[#535C57]">
+                    Choisis l&apos;habillage et la disposition que tu préfères. Toute la logique,
+                    tes favoris, tes listes et tes prix restent identiques.
+                  </p>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                    {DESIGN_STYLE_OPTIONS.map((opt) => {
+                      const active = appearance.designStyle === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          data-testid={`design-option-${opt.id}`}
+                          aria-pressed={active}
+                          onClick={() => onUpdateAppearance({ designStyle: opt.id })}
+                          className={`group rounded-2xl border p-3 text-left transition cursor-pointer flex flex-col justify-between gap-2.5 ${
+                            active
+                              ? "border-[#114B3C] bg-[#F3FAF7] ring-1 ring-[#114B3C]/25"
+                              : "border-[#E5DFD3] bg-white hover:border-[#D5CEC0]"
+                          }`}
+                        >
+                          {/* Miniature structural layout preview */}
+                          <div
+                            className="h-20 w-full rounded-xl border border-black/10 p-2 overflow-hidden flex flex-col justify-between qc-keep-light"
+                            style={{ background: opt.previewBg }}
+                            aria-hidden="true"
+                          >
+                            {opt.id === "liquid_glass" ? (
+                              <div className="flex h-full gap-1.5">
+                                <div
+                                  className="w-1/3 h-full rounded-lg border border-white/80 p-1 flex flex-col gap-1 shadow-xs"
+                                  style={{ background: "rgba(255,255,255,0.78)" }}
+                                >
+                                  <span
+                                    className="h-2 w-full rounded-full"
+                                    style={{ backgroundColor: opt.previewPrimary }}
+                                  />
+                                  <span className="h-1.5 w-4/5 rounded-full bg-slate-300" />
+                                  <span className="h-1.5 w-3/5 rounded-full bg-slate-200" />
+                                </div>
+                                <div className="flex-1 grid grid-cols-2 gap-1">
+                                  <div className="rounded-lg bg-white border border-black/5 p-1 flex flex-col justify-between">
+                                    <span className="h-1.5 w-3/4 rounded-full bg-slate-700" />
+                                    <span
+                                      className="h-2 w-1/2 rounded-full"
+                                      style={{ backgroundColor: opt.previewPrimary }}
+                                    />
+                                  </div>
+                                  <div className="rounded-lg bg-white border border-black/5 p-1 flex flex-col justify-between">
+                                    <span className="h-1.5 w-2/3 rounded-full bg-slate-700" />
+                                    <span
+                                      className="h-2 w-1/2 rounded-full"
+                                      style={{ backgroundColor: opt.previewSecondary }}
+                                    />
+                                  </div>
+                                </div>
+                              </div>
+                            ) : opt.id === "fresh_market" ? (
+                              <div className="flex flex-col h-full justify-between gap-1">
+                                <div className="h-4 w-full rounded-full bg-white border border-emerald-200 px-1.5 flex items-center justify-between shadow-xs">
+                                  <span className="h-1.5 w-12 rounded-full bg-slate-300" />
+                                  <span
+                                    className="h-2.5 w-6 rounded-full"
+                                    style={{ backgroundColor: opt.previewPrimary }}
+                                  />
+                                </div>
+                                <div className="flex gap-1">
+                                  <span
+                                    className="h-2.5 w-7 rounded-full"
+                                    style={{ backgroundColor: "#DDF3E6" }}
+                                  />
+                                  <span className="h-2.5 w-7 rounded-full bg-slate-100" />
+                                  <span className="h-2.5 w-7 rounded-full bg-slate-100" />
+                                </div>
+                                <div className="grid grid-cols-2 gap-1 flex-1">
+                                  <div className="rounded-lg bg-[#F2F6F2] border border-emerald-100 p-1" />
+                                  <div className="rounded-lg bg-[#F2F6F2] border border-emerald-100 p-1" />
+                                </div>
+                              </div>
+                            ) : (
+                              <div className="flex flex-col h-full justify-between gap-1.5">
+                                <div className="h-3.5 w-full rounded-md bg-white border border-[#E5DFD3] px-1.5 flex items-center justify-between">
+                                  <span
+                                    className="h-1.5 w-6 rounded-full"
+                                    style={{ backgroundColor: opt.previewPrimary }}
+                                  />
+                                  <span
+                                    className="h-1.5 w-4 rounded-full"
+                                    style={{ backgroundColor: opt.previewSecondary }}
+                                  />
+                                </div>
+                                <div className="grid grid-cols-2 gap-1.5 flex-1">
+                                  <div className="rounded-md bg-white border border-[#E5DFD3] p-1 flex flex-col justify-between">
+                                    <span className="h-1.5 w-3/4 rounded-full bg-[#181C1A]/75" />
+                                    <span
+                                      className="h-1.5 w-1/2 rounded-full"
+                                      style={{ backgroundColor: opt.previewPrimary }}
+                                    />
+                                  </div>
+                                  <div className="rounded-md bg-white border border-[#E5DFD3] p-1 flex flex-col justify-between">
+                                    <span className="h-1.5 w-2/3 rounded-full bg-[#181C1A]/75" />
+                                    <span
+                                      className="h-1.5 w-1/2 rounded-full"
+                                      style={{ backgroundColor: opt.previewSecondary }}
+                                    />
+                                  </div>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="space-y-1">
+                            <div className="flex items-center justify-between gap-1.5">
+                              <span className="text-xs font-extrabold text-[#181C1A]">
+                                {opt.label}
+                              </span>
+                              {active ? (
+                                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#114B3C] text-white">
+                                  <Check className="h-3 w-3" />
+                                </span>
+                              ) : (
+                                <span className="rounded-full bg-[#F4F1EA] px-2 py-0.5 text-[10px] font-bold text-[#535C57]">
+                                  {opt.badge}
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] font-semibold text-[#114B3C]">
+                              {opt.tagline}
+                            </div>
+                            <p className="text-[10px] text-[#535C57] leading-snug">
+                              {opt.desc}
+                            </p>
+                          </div>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 
@@ -525,10 +687,32 @@ export function SettingsModal({
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                     {SURFACE_OPTIONS.map((opt) => {
                       const active = appearance.surface === opt.id;
+                      const displayOpt =
+                        opt.id === "warm" && appearance.designStyle === "liquid_glass"
+                          ? {
+                              ...opt,
+                              label: "Clair Apple",
+                              desc: "Fond perle translucide (défaut)",
+                              previewBg: "linear-gradient(135deg, #EEF3FA 0%, #F5F2FB 100%)",
+                              previewCard: "#FFFFFF",
+                              previewBorder: "#D2D9E5",
+                            }
+                          : opt.id === "warm" && appearance.designStyle === "fresh_market"
+                            ? {
+                                ...opt,
+                                label: "Blanc marché",
+                                desc: "Fond blanc lumineux (défaut)",
+                                previewBg: "#FFFFFF",
+                                previewCard: "#F4F8F4",
+                                previewBorder: "#DFE7E1",
+                              }
+                            : opt;
                       return (
                         <button
                           key={opt.id}
                           type="button"
+                          data-testid={`surface-option-${opt.id}`}
+                          aria-pressed={active}
                           onClick={() => onUpdateAppearance({ surface: opt.id })}
                           className={`group rounded-xl border p-2.5 text-left transition cursor-pointer ${
                             active
@@ -540,18 +724,18 @@ export function SettingsModal({
                           <div
                             className="h-12 w-full rounded-lg border p-1.5 flex flex-col justify-between mb-2"
                             style={{
-                              background: opt.previewBg,
-                              borderColor: opt.previewBorder,
+                              background: displayOpt.previewBg,
+                              borderColor: displayOpt.previewBorder,
                             }}
                           >
                             <div className="flex items-center justify-between">
                               <span
                                 className="h-2 w-8 rounded-full"
-                                style={{ backgroundColor: opt.previewInk, opacity: 0.75 }}
+                                style={{ backgroundColor: displayOpt.previewInk, opacity: 0.75 }}
                               />
-                              {opt.id === "auto" ? (
+                              {displayOpt.id === "auto" ? (
                                 <Monitor className="h-3 w-3 text-[#535C57]" />
-                              ) : opt.isDark ? (
+                              ) : displayOpt.isDark ? (
                                 <Moon className="h-3 w-3 text-amber-300" />
                               ) : (
                                 <Sun className="h-3 w-3 text-amber-500" />
@@ -560,8 +744,8 @@ export function SettingsModal({
                             <div
                               className="h-4 w-full rounded-md border flex items-center px-1.5 gap-1"
                               style={{
-                                backgroundColor: opt.previewCard,
-                                borderColor: opt.previewBorder,
+                                backgroundColor: displayOpt.previewCard,
+                                borderColor: displayOpt.previewBorder,
                               }}
                             >
                               <span className="h-1.5 w-4 rounded-full bg-[#114B3C]" />
@@ -571,12 +755,12 @@ export function SettingsModal({
 
                           <div className="flex items-center justify-between gap-1">
                             <span className="text-xs font-extrabold text-[#181C1A]">
-                              {opt.label}
+                              {displayOpt.label}
                             </span>
                             {active && <Check className="h-3.5 w-3.5 text-[#114B3C] shrink-0" />}
                           </div>
                           <div className="text-[10px] text-[#535C57] mt-0.5 leading-tight">
-                            {opt.desc}
+                            {displayOpt.desc}
                           </div>
                         </button>
                       );
@@ -593,6 +777,26 @@ export function SettingsModal({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     {ACCENT_OPTIONS.map((pal) => {
                       const active = appearance.accent === pal.id;
+                      const displayPal =
+                        pal.id === "foret" && appearance.designStyle === "liquid_glass"
+                          ? {
+                              ...pal,
+                              label: "Couleur du design (Bleu Apple)",
+                              tagline: "Palette d'origine Verre Liquide",
+                              primary: "#0066CC",
+                              accent: "#BF3626",
+                              soft: "#E8F3FF",
+                            }
+                          : pal.id === "foret" && appearance.designStyle === "fresh_market"
+                            ? {
+                                ...pal,
+                                label: "Couleur du design (Basilic & corail)",
+                                tagline: "Palette d'origine Marché Frais",
+                                primary: "#147546",
+                                accent: "#BD3827",
+                                soft: "#E6F7EE",
+                              }
+                            : pal;
                       return (
                         <button
                           key={pal.id}
@@ -608,23 +812,23 @@ export function SettingsModal({
                             <div className="flex items-center -space-x-1.5 shrink-0">
                               <span
                                 className="h-6 w-6 rounded-full border-2 border-white shadow-xs"
-                                style={{ backgroundColor: pal.primary }}
+                                style={{ backgroundColor: displayPal.primary }}
                               />
                               <span
                                 className="h-6 w-6 rounded-full border-2 border-white shadow-xs"
-                                style={{ backgroundColor: pal.accent }}
+                                style={{ backgroundColor: displayPal.accent }}
                               />
                               <span
                                 className="h-5 w-5 rounded-full border-2 border-white shadow-xs"
-                                style={{ backgroundColor: pal.soft }}
+                                style={{ backgroundColor: displayPal.soft }}
                               />
                             </div>
                             <div className="min-w-0">
                               <div className="text-xs font-extrabold text-[#181C1A] truncate">
-                                {pal.label}
+                                {displayPal.label}
                               </div>
                               <div className="text-[10px] text-[#535C57] truncate">
-                                {pal.tagline}
+                                {displayPal.tagline}
                               </div>
                             </div>
                           </div>

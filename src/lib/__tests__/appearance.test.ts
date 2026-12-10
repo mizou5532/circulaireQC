@@ -21,6 +21,7 @@ describe("appearance settings & theming", () => {
 
   it("preserves valid custom theme, color, layout, and viewer preferences", () => {
     const custom: UserAppearanceSettings = {
+      designStyle: "liquid_glass",
       uiMode: "complet",
       surface: "oled",
       accent: "laurent",
@@ -50,6 +51,8 @@ describe("appearance settings & theming", () => {
     };
     assert.deepEqual(normalizeAppearance(custom), custom);
     assert.equal(normalizeAppearance({ surface: "mist" }).surface, "mist");
+    assert.equal(normalizeAppearance({ designStyle: "fresh_market" }).designStyle, "fresh_market");
+    assert.equal(DEFAULT_APPEARANCE.designStyle, "editorial");
     assert.equal(DEFAULT_APPEARANCE.uiMode, "epure");
   });
 

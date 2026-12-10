@@ -97,7 +97,7 @@ import {
 } from "@/lib/offer-navigation";
 import { PlannerView } from "./PlannerView";
 import { PriceMatchSheet, type PriceMatchProofData } from "./PriceMatchSheet";
-import { PromosView } from "./PromosView";
+import { PromosView, type PromosAspectTab } from "./PromosView";
 import { RecordsStrip } from "./RecordsStrip";
 import type { SettingsSectionId } from "./SettingsModal";
 import { ShoppingListView, type ItemCouponPatch } from "./ShoppingListView";
@@ -165,6 +165,7 @@ function profileContentFingerprint(p: Partial<UserProfileState>): string {
     p.postalCode ?? "",
     p.priceMatchStore ?? "",
     p.appearance?.weightUnit ?? "100g",
+    p.appearance?.designStyle ?? "editorial",
   ]);
 }
 
@@ -279,6 +280,8 @@ export function AppShell() {
     window.scrollTo(0, tabScrollRef.current[activeTab] ?? 0);
   }, [activeTab]);
   const [showDesktopDrawer, setShowDesktopDrawer] = useState(true);
+  const [promosInitialAspect, setPromosInitialAspect] = useState<PromosAspectTab>("surprises");
+  const [promosAspectNonce, setPromosAspectNonce] = useState(0);
 
   const [flyers, setFlyers] = useState<FlyerSummary[]>([]);
   const [flyersLoading, setFlyersLoading] = useState(true);
@@ -458,17 +461,15 @@ export function AppShell() {
 
   // Apply live appearance settings (surface, accent palette, radius, density, font scale)
   useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (!hydrated || typeof window === "undefined") return;
     const mq = window.matchMedia?.("(prefers-color-scheme: dark)");
     const apply = () => applyAppearanceToDocument(appearance, Boolean(mq?.matches));
     apply();
 
-    if (hydrated) {
-      try {
-        localStorage.setItem(APPEARANCE_STORAGE_KEY, JSON.stringify(appearance));
-      } catch {
-        // ignore quota errors
-      }
+    try {
+      localStorage.setItem(APPEARANCE_STORAGE_KEY, JSON.stringify(appearance));
+    } catch {
+      // ignore quota errors
     }
 
     if (appearance.surface === "auto" && mq) {
@@ -1815,10 +1816,21 @@ export function AppShell() {
         ? "space-y-6"
         : "space-y-5";
 
+  const isLiquidGlass = appearance.designStyle === "liquid_glass";
+  const isFreshMarket = appearance.designStyle === "fresh_market";
+
   return (
-    <div className="min-h-screen flex flex-col pb-20 md:pb-6">
-      {/* Top Navigation Header */}
-      <header className="sticky top-0 z-30 border-b border-[#E5DFD3] bg-white/95 backdrop-blur-sm">
+    <div className={`min-h-screen flex flex-col ${isLiquidGlass ? "pb-24 lg:pb-6" : "pb-20 md:pb-6"}`}>
+      {/* Top Navigation Header (hidden on desktop for Verre Liquide which uses the frosted left sidebar) */}
+      <header
+        className={`sticky top-0 z-30 ${
+          isLiquidGlass
+            ? "lg:hidden qc-liquid-glass border-x-0 border-t-0"
+            : isFreshMarket
+              ? "border-b border-[#E5DFD3] bg-white/95 backdrop-blur-sm shadow-[0_1px_10px_rgba(23,35,29,0.045)]"
+              : "border-b border-[#E5DFD3] bg-white/95 backdrop-blur-sm"
+        }`}
+      >
         <div
           className={`mx-auto ${containerMaxWidth} px-3 sm:px-5 h-15 flex items-center justify-between gap-2.5`}
         >
@@ -1837,7 +1849,9 @@ export function AppShell() {
             <img
               src="/icons/icon-192.png"
               alt="CirculaireQC"
-              className="h-9 w-9 rounded-xl shadow-xs border border-[#114B3C]/15"
+              className={`h-9 w-9 shadow-xs border border-[#114B3C]/15 ${
+                isFreshMarket || isLiquidGlass ? "rounded-full" : "rounded-xl"
+              }`}
             />
             {/* Sous 390 px, le mot « CirculaireQC » + les 4 boutons de droite (378 px) débordaient de
                 l'écran et coupaient le bouton Réglages : on garde l'icône seule (son alt nomme l'appli). */}
@@ -1882,7 +1896,11 @@ export function AppShell() {
             const ActiveSecondaryIcon = activeSecondary?.icon ?? MoreHorizontal;
 
             return (
-              <nav className="hidden lg:flex items-center gap-1 rounded-xl bg-[#F4F1EA] p-1 border border-[#E5DFD3] shrink-0">
+              <nav
+                className={`hidden lg:flex items-center gap-1 p-1 border border-[#E5DFD3] shrink-0 ${
+                  isFreshMarket ? "rounded-full bg-[#F4F1EA] px-1.5" : "rounded-xl bg-[#F4F1EA]"
+                }`}
+              >
                 {primaryTabs.map((tab) => {
                   const Icon = tab.icon;
                   const active = activeTab === tab.id;
@@ -1891,8 +1909,11 @@ export function AppShell() {
                       key={tab.id}
                       type="button"
                       onClick={() => navigateToTab(tab.id)}
+                      aria-current={active ? "page" : undefined}
                       title={tab.label}
-                      className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                      className={`inline-flex items-center gap-1.5 whitespace-nowrap px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                        isFreshMarket ? "rounded-full" : "rounded-lg"
+                      } ${
                         active
                           ? "bg-[#114B3C] text-white shadow-xs"
                           : "text-[#535C57] hover:text-[#181C1A] hover:bg-white/80"
@@ -1969,7 +1990,9 @@ export function AppShell() {
                       onClick={() => setMoreMenuOpen((v) => !v)}
                       aria-expanded={moreMenuOpen}
                       aria-haspopup="menu"
-                      className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                      className={`inline-flex items-center gap-1.5 whitespace-nowrap px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
+                        isFreshMarket ? "rounded-full" : "rounded-lg"
+                      } ${
                         activeSecondary || moreMenuOpen
                           ? "bg-[#114B3C] text-white shadow-xs"
                           : "text-[#535C57] hover:text-[#181C1A] hover:bg-white/80"
@@ -2226,10 +2249,207 @@ export function AppShell() {
         </div>
       </header>
 
-      {/* Main Content + Desktop Persistent Shopping List Sidebar */}
-      <main
-        className={`mx-auto w-full ${containerMaxWidth} flex-1 px-3 sm:px-5 pt-4 sm:pt-5`}
+      {/* Desktop Spatial Frame (for Verre Liquide: floating frosted left sidebar + fluid main workspace) */}
+      <div
+        className={
+          isLiquidGlass
+            ? `flex-1 flex flex-col lg:flex-row lg:items-start lg:mx-auto lg:w-full ${containerMaxWidth} lg:gap-4 lg:px-4 lg:pt-3.5`
+            : "flex-1 flex flex-col"
+        }
       >
+        {isLiquidGlass && (
+          <aside
+            aria-label="Navigation principale"
+            data-testid="liquid-glass-sidebar"
+            className="hidden lg:flex flex-col justify-between w-[224px] shrink-0 sticky top-3.5 h-[calc(100vh-1.75rem)] rounded-[22px] qc-liquid-glass p-3.5 overflow-y-auto"
+          >
+            <div className="space-y-4">
+              {/* Brand & Postal Code */}
+              <div className="flex items-center justify-between gap-2 px-1 pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedFlyer(null);
+                    setPendingFlyerId(null);
+                    setSplitViewActive(false);
+                    setActiveTab("circulaires");
+                  }}
+                  className="flex items-center gap-2.5 cursor-pointer min-w-0"
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src="/icons/icon-192.png"
+                    alt="CirculaireQC"
+                    className="h-8 w-8 rounded-full shadow-xs border border-[#114B3C]/15 shrink-0"
+                  />
+                  <div className="text-left min-w-0">
+                    <div className="font-extrabold text-sm tracking-tight text-[#114B3C] leading-none truncate">
+                      Circulaire<span className="text-[#D94E28]">QC</span>
+                    </div>
+                    <div className="text-[10px] font-mono text-[#7F8782] mt-0.5">
+                      {profile.postalCode}
+                    </div>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openSettings("sync")}
+                  title="Code postal & synchro"
+                  aria-label="Code postal et synchronisation"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#FAF8F4] text-[#535C57] hover:text-[#114B3C] transition cursor-pointer shrink-0"
+                >
+                  <MapPin className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              {/* Vertical Pill Navigation */}
+              <nav className="space-y-1" aria-label="Onglets principaux">
+                {(
+                  [
+                    { id: "circulaires", label: "Circulaires", icon: BookOpen },
+                    { id: "promos", label: "Aubaines", icon: Flame },
+                    { id: "favoris", label: "Favoris", icon: Star },
+                    { id: "comparer", label: "Comparer", icon: Scale },
+                    { id: "liste", label: "Ma liste", icon: ShoppingBasket },
+                    { id: "planificateur", label: "Planificateur", icon: Sparkles },
+                    { id: "budget", label: "Budget", icon: PiggyBank },
+                  ] as Array<{ id: NavTab; label: string; icon: typeof BookOpen }>
+                ).map((tab) => {
+                  const Icon = tab.icon;
+                  const active = activeTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => navigateToTab(tab.id)}
+                      aria-current={active ? "page" : undefined}
+                      className={`w-full flex items-center justify-between gap-2 rounded-full px-3 py-2 text-xs font-bold transition cursor-pointer ${
+                        active
+                          ? "bg-[#114B3C] text-white shadow-xs"
+                          : "text-[#535C57] hover:bg-[#FAF8F4] hover:text-[#181C1A]"
+                      }`}
+                    >
+                      <span className="inline-flex items-center gap-2.5 min-w-0 truncate">
+                        <Icon className="h-4 w-4 shrink-0" />
+                        <span className="truncate">{tab.label}</span>
+                      </span>
+                      {tab.id === "favoris" && profile.favoriteProducts.length > 0 && (
+                        <span
+                          className={`rounded-full px-1.5 py-0.5 text-[10px] font-mono shrink-0 ${
+                            active ? "bg-white/20 text-white" : "bg-[#FDF4E3] text-[#8F5D0B]"
+                          }`}
+                        >
+                          {profile.favoriteProducts.length}
+                        </span>
+                      )}
+                      {tab.id === "liste" && listMetrics.unchecked > 0 && (
+                        <span
+                          className={`rounded-full px-1.5 py-0.5 text-[10px] font-mono shrink-0 ${
+                            active ? "bg-white/20 text-white" : "bg-[#114B3C] text-white"
+                          }`}
+                        >
+                          {listMetrics.unchecked}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </nav>
+
+              {/* Quick Tools */}
+              <div className="pt-2 border-t border-[#E5DFD3] space-y-1">
+                <button
+                  type="button"
+                  onClick={() => setWalletOpen(true)}
+                  className="w-full flex items-center justify-between gap-2 rounded-full px-3 py-2 text-xs font-semibold text-[#535C57] hover:bg-[#FAF8F4] hover:text-[#181C1A] transition cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-2.5">
+                    <CreditCard className="h-4 w-4 text-[#114B3C]" />
+                    <span>Cartes fidélité</span>
+                  </span>
+                  {(profile.loyaltyWallet ?? []).length > 0 && (
+                    <span className="rounded-full bg-[#E6F2EE] text-[#114B3C] px-1.5 py-0.5 text-[10px] font-mono font-bold">
+                      {(profile.loyaltyWallet ?? []).length}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setScannerOpen(true)}
+                  className="w-full flex items-center gap-2.5 rounded-full px-3 py-2 text-xs font-semibold text-[#535C57] hover:bg-[#FAF8F4] hover:text-[#181C1A] transition cursor-pointer"
+                >
+                  <ScanBarcode className="h-4 w-4 text-[#114B3C]" />
+                  <span>Scanner code-barres</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openSettings("theme")}
+                  className="w-full flex items-center gap-2.5 rounded-full px-3 py-2 text-xs font-semibold text-[#535C57] hover:bg-[#FAF8F4] hover:text-[#181C1A] transition cursor-pointer"
+                >
+                  <Settings className="h-4 w-4 text-[#114B3C]" />
+                  <span>Réglages &amp; design</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Bottom Sync & Drawer Status Pill */}
+            <div className="mt-4 space-y-2">
+              {!isFlyerViewerOpen &&
+                (activeTab === "circulaires" ||
+                  activeTab === "promos" ||
+                  activeTab === "comparer" ||
+                  activeTab === "planificateur") && (
+                  <button
+                    type="button"
+                    onClick={() => setShowDesktopDrawer((v) => !v)}
+                    className="hidden min-[1440px]:flex w-full items-center justify-between gap-2 rounded-full border border-[#E5DFD3] bg-white px-3 py-1.5 text-[11px] font-bold text-[#114B3C] hover:bg-[#F3FAF7] transition cursor-pointer"
+                    title="Afficher/masquer le panneau Mes Listes"
+                  >
+                    <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+                      {showDesktopDrawer ? (
+                        <PanelRightClose className="h-3.5 w-3.5 shrink-0" />
+                      ) : (
+                        <PanelRightOpen className="h-3.5 w-3.5 shrink-0" />
+                      )}
+                      <span className="truncate">
+                        {showDesktopDrawer ? "Masquer la liste" : "Afficher la liste"}
+                      </span>
+                    </span>
+                    <span className="font-mono shrink-0">
+                      {listMetrics.unchecked}/{listMetrics.itemCount}
+                    </span>
+                  </button>
+                )}
+              <button
+                type="button"
+                onClick={() => navigateToTab("liste")}
+                className="w-full text-left rounded-2xl bg-[#FAF8F4] border border-[#E5DFD3] hover:border-[#114B3C] p-3 space-y-1 transition cursor-pointer"
+              >
+                <div className="flex items-center justify-between text-[11px] font-bold text-[#181C1A]">
+                  <span className="inline-flex items-center gap-1.5">
+                    <Cloud className="h-3.5 w-3.5 text-[#114B3C]" />
+                    {profile.syncLinkedAt ? "Synchro à jour" : "Profil prêt"}
+                  </span>
+                  {profile.familySyncEnabled && (
+                    <span className="h-2 w-2 rounded-full bg-[#1C9E63]" aria-hidden="true" />
+                  )}
+                </div>
+                <div className="text-[10px] text-[#7F8782] truncate">
+                  {activeList.name} · {listMetrics.unchecked}/{listMetrics.itemCount}
+                </div>
+              </button>
+            </div>
+          </aside>
+        )}
+
+        {/* Main Content + Desktop Persistent Shopping List Sidebar */}
+        <main
+          className={
+            isLiquidGlass
+              ? "flex-1 min-w-0 w-full px-3 sm:px-5 lg:px-0 pt-4 sm:pt-5 lg:pt-1"
+              : `mx-auto w-full ${containerMaxWidth} flex-1 px-3 sm:px-5 pt-4 sm:pt-5`
+          }
+        >
         <div
           className={`flex items-start ${densityGapClass} ${
             appearance.sidebarPosition === "left" ? "xl:flex-row-reverse" : ""
@@ -2353,6 +2573,7 @@ export function AppShell() {
                     loading={flyersLoading}
                     postalCode={profile.postalCode}
                     favoriteMerchants={profile.favoriteMerchants}
+                    designStyle={appearance.designStyle}
                     gridStyle={appearance.flyerGridStyle}
                     density={appearance.density}
                     onOpenFlyer={(f) => {
@@ -2365,6 +2586,11 @@ export function AppShell() {
                       setCompareQuery(q);
                       setCompareResetNonce((n) => n + 1);
                       setActiveTab("comparer");
+                    }}
+                    onSelectAisle={(aspect) => {
+                      setPromosInitialAspect(aspect);
+                      setPromosAspectNonce((n) => n + 1);
+                      navigateToTab("promos");
                     }}
                     onOpenSplitView={() => {
                       const first = flyers[0] ?? null;
@@ -2434,6 +2660,8 @@ export function AppShell() {
                 defaultHalal={profile.halalPreference}
                 defaultTimingFilter={appearance.defaultTimingFilter}
                 defaultSort={appearance.defaultPromosSort}
+                initialAspect={promosInitialAspect}
+                aspectResetKey={promosAspectNonce}
                 weightUnit={appearance.weightUnit}
                 onChangeWeightUnit={handleChangeWeightUnit}
                 favoriteMerchants={profile.favoriteMerchants}
@@ -2720,9 +2948,13 @@ export function AppShell() {
             )}
           </div>
 
-          {/* Desktop Persistent Live Multi-List Sidebar */}
+          {/* Desktop Persistent Live Multi-List Sidebar (on Verre Liquide, activates at >= 1440px so 1280px stays ultra-spacious alongside the frosted left nav) */}
           {showSidePanel && (
-            <aside className="hidden xl:block w-[340px] shrink-0 sticky top-20 max-h-[calc(100vh-6rem)] overflow-y-auto pr-0.5">
+            <aside
+              className={`hidden ${
+                isLiquidGlass ? "min-[1440px]:block w-[320px] top-4" : "xl:block w-[340px] top-20"
+              } shrink-0 sticky max-h-[calc(100vh-6rem)] overflow-y-auto pr-0.5`}
+            >
               <ShoppingListView
                 compact
                 priceMatchStore={profile.priceMatchStore}
@@ -2774,12 +3006,21 @@ export function AppShell() {
           </p>
           </div>
         </footer>
-      </main>
+        </main>
+      </div>
 
-      {/* Mobile Bottom Navigation Bar */}
-      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 border-t border-[#E5DFD3] bg-white/95 backdrop-blur-sm pb-safe">
+      {/* Mobile Bottom Navigation Bar (Verre Liquide = floating translucent pill dock; Marché Frais = soft basil pill indicator) */}
+      <nav
+        aria-label="Navigation mobile"
+        data-testid="mobile-bottom-nav"
+        className={
+          isLiquidGlass
+            ? "lg:hidden fixed bottom-[max(0.625rem,env(safe-area-inset-bottom))] inset-x-3 z-30 rounded-full qc-liquid-glass px-1.5 py-1 shadow-xl"
+            : "lg:hidden fixed bottom-0 inset-x-0 z-30 border-t border-[#E5DFD3] bg-white/95 backdrop-blur-sm pb-safe"
+        }
+      >
         {appearance.uiMode === "epure" ? (
-          <div className="grid grid-cols-5 px-1 pt-1.5">
+          <div className={`grid grid-cols-5 px-1 ${isLiquidGlass ? "py-0.5" : "pt-1.5"}`}>
             {(
               [
                 { id: "liste", label: "Ma liste", icon: ShoppingBasket },
@@ -2795,11 +3036,22 @@ export function AppShell() {
                   key={tab.id}
                   type="button"
                   onClick={() => navigateToTab(tab.id)}
+                  aria-current={active ? "page" : undefined}
                   className={`relative flex flex-col items-center justify-center gap-0.5 py-1.5 text-[10px] font-bold transition cursor-pointer ${
-                    active ? "text-[#114B3C]" : "text-[#7F8782]"
+                    isLiquidGlass ? "rounded-full" : ""
+                  } ${
+                    active
+                      ? isLiquidGlass
+                        ? "bg-[#E6F2EE] text-[#114B3C]"
+                        : "text-[#114B3C]"
+                      : "text-[#7F8782]"
                   }`}
                 >
-                  <div className="relative">
+                  <div
+                    className={`relative flex items-center justify-center ${
+                      isFreshMarket && active ? "rounded-full bg-[#E6F2EE] px-3 py-0.5" : ""
+                    }`}
+                  >
                     <Icon
                       className={`h-5 w-5 ${active ? "stroke-[2.5]" : ""} ${
                         tab.id === "favoris" && !active ? "text-[#B87A14]" : ""
@@ -2830,11 +3082,15 @@ export function AppShell() {
               type="button"
               onClick={() => setMobileMoreOpen((v) => !v)}
               className={`relative flex flex-col items-center justify-center gap-0.5 py-1.5 text-[10px] font-bold transition cursor-pointer ${
+                isLiquidGlass ? "rounded-full" : ""
+              } ${
                 mobileMoreOpen ||
                 activeTab === "promos" ||
                 activeTab === "planificateur" ||
                 activeTab === "budget"
-                  ? "text-[#114B3C]"
+                  ? isLiquidGlass
+                    ? "bg-[#E6F2EE] text-[#114B3C]"
+                    : "text-[#114B3C]"
                   : "text-[#7F8782]"
               }`}
             >
@@ -2843,7 +3099,7 @@ export function AppShell() {
             </button>
           </div>
         ) : (
-          <div className="grid grid-cols-6 px-0.5 pt-1.5">
+          <div className={`grid grid-cols-6 px-0.5 ${isLiquidGlass ? "py-0.5" : "pt-1.5"}`}>
             {(
               [
                 { id: "liste", label: "Listes", icon: ShoppingBasket },
@@ -2860,11 +3116,22 @@ export function AppShell() {
                   key={tab.id}
                   type="button"
                   onClick={() => navigateToTab(tab.id)}
+                  aria-current={active ? "page" : undefined}
                   className={`relative flex flex-col items-center justify-center gap-0.5 py-1.5 text-[10px] font-bold transition cursor-pointer ${
-                    active ? "text-[#114B3C]" : "text-[#7F8782]"
+                    isLiquidGlass ? "rounded-full" : ""
+                  } ${
+                    active
+                      ? isLiquidGlass
+                        ? "bg-[#E6F2EE] text-[#114B3C]"
+                        : "text-[#114B3C]"
+                      : "text-[#7F8782]"
                   }`}
                 >
-                  <div className="relative">
+                  <div
+                    className={`relative flex items-center justify-center ${
+                      isFreshMarket && active ? "rounded-full bg-[#E6F2EE] px-2.5 py-0.5" : ""
+                    }`}
+                  >
                     <Icon
                       className={`h-5 w-5 ${active ? "stroke-[2.5]" : ""} ${
                         tab.id === "promos" && !active
@@ -2894,8 +3161,12 @@ export function AppShell() {
               onClick={() => setMobileMoreOpen((v) => !v)}
               aria-label="Plus d'outils : Tournée, Budget, Cartes, Scanner"
               className={`relative flex flex-col items-center justify-center gap-0.5 py-1.5 text-[10px] font-bold transition cursor-pointer ${
+                isLiquidGlass ? "rounded-full" : ""
+              } ${
                 mobileMoreOpen || activeTab === "planificateur" || activeTab === "budget"
-                  ? "text-[#114B3C]"
+                  ? isLiquidGlass
+                    ? "bg-[#E6F2EE] text-[#114B3C]"
+                    : "text-[#114B3C]"
                   : "text-[#7F8782]"
               }`}
             >

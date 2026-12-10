@@ -1,5 +1,7 @@
 import type { WeightDisplayUnit } from "./types";
 
+export type DesignStyleId = "editorial" | "liquid_glass" | "fresh_market";
+
 export type SurfaceThemeId = "warm" | "mist" | "crisp" | "sand" | "dark" | "oled" | "auto";
 
 export type UiModeId = "epure" | "complet";
@@ -38,6 +40,7 @@ export type DefaultCompareSortId = "price" | "unit" | "score" | "discount";
 export type WeightUnitDisplayId = WeightDisplayUnit;
 
 export interface UserAppearanceSettings {
+  designStyle: DesignStyleId;
   uiMode: UiModeId;
   surface: SurfaceThemeId;
   accent: AccentPaletteId;
@@ -71,6 +74,7 @@ export interface UserAppearanceSettings {
 export const APPEARANCE_STORAGE_KEY = "circulaireqc_appearance_v1";
 
 export const DEFAULT_APPEARANCE: UserAppearanceSettings = {
+  designStyle: "editorial",
   uiMode: "epure",
   surface: "warm",
   accent: "foret",
@@ -98,6 +102,54 @@ export const DEFAULT_APPEARANCE: UserAppearanceSettings = {
   defaultCompareSort: "price",
   weightUnit: "100g",
 };
+
+export interface DesignStyleOption {
+  id: DesignStyleId;
+  label: string;
+  badge: string;
+  tagline: string;
+  desc: string;
+  previewBg: string;
+  previewSurface: string;
+  previewPrimary: string;
+  previewSecondary: string;
+}
+
+export const DESIGN_STYLE_OPTIONS: DesignStyleOption[] = [
+  {
+    id: "editorial",
+    label: "Éditorial QC",
+    badge: "Actuel",
+    tagline: "Papier chaud & vert forêt",
+    desc: "Le visuel d'origine : barre supérieure classique, tons chauds apaisants et cartes sobres.",
+    previewBg: "#F7F5F0",
+    previewSurface: "#FFFFFF",
+    previewPrimary: "#114B3C",
+    previewSecondary: "#D94E28",
+  },
+  {
+    id: "liquid_glass",
+    label: "Verre Liquide",
+    badge: "Style Apple",
+    tagline: "Menu givré & bleu d'action",
+    desc: "Barre latérale gauche translucide sur ordinateur, barre flottante en pilule sur téléphone et cartes solides ultra-nettes.",
+    previewBg: "linear-gradient(135deg, #E6F0FD 0%, #F5F5F7 55%, #EDF2F8 100%)",
+    previewSurface: "rgba(255, 255, 255, 0.85)",
+    previewPrimary: "#0066CC",
+    previewSecondary: "#157347",
+  },
+  {
+    id: "fresh_market",
+    label: "Marché Frais",
+    badge: "Style marché",
+    tagline: "Recherche en pilule & rayons",
+    desc: "Accueil lumineux avec grande recherche en pilule, ruban de rayons visuels, vert basilic frais et cartes généreusement arrondies.",
+    previewBg: "#FFFFFF",
+    previewSurface: "#F2F6F2",
+    previewPrimary: "#147546",
+    previewSecondary: "#C74332",
+  },
+];
 
 export interface SurfaceOption {
   id: SurfaceThemeId;
@@ -254,6 +306,7 @@ export const ACCENT_OPTIONS: AccentOption[] = [
   },
 ];
 
+const VALID_DESIGN_STYLES = new Set<DesignStyleId>(["editorial", "liquid_glass", "fresh_market"]);
 const VALID_UI_MODES = new Set<UiModeId>(["epure", "complet"]);
 const VALID_SURFACES = new Set<SurfaceThemeId>([
   "warm",
@@ -307,6 +360,10 @@ export function normalizeAppearance(
   if (!raw || typeof raw !== "object") return { ...DEFAULT_APPEARANCE };
 
   return {
+    designStyle:
+      raw.designStyle && VALID_DESIGN_STYLES.has(raw.designStyle)
+        ? raw.designStyle
+        : DEFAULT_APPEARANCE.designStyle,
     uiMode:
       raw.uiMode && VALID_UI_MODES.has(raw.uiMode) ? raw.uiMode : DEFAULT_APPEARANCE.uiMode,
     surface:
@@ -423,7 +480,15 @@ export function getThemeColorForAppearance(
 ): string {
   const effective = resolveEffectiveSurface(appearance.surface, systemPrefersDark);
   if (effective === "oled") return "#050706";
-  if (effective === "dark") return "#111615";
+  if (effective === "dark") {
+    if (appearance.designStyle === "liquid_glass") return "#0E0F12";
+    if (appearance.designStyle === "fresh_market") return "#0F1512";
+    return "#111615";
+  }
+  if (appearance.accent === "foret") {
+    if (appearance.designStyle === "liquid_glass") return "#0066CC";
+    if (appearance.designStyle === "fresh_market") return "#147546";
+  }
   const accent = ACCENT_OPTIONS.find((a) => a.id === appearance.accent);
   return accent?.primary ?? "#114B3C";
 }
@@ -443,6 +508,7 @@ export function applyAppearanceToDocument(
   const effectiveSurface = resolveEffectiveSurface(appearance.surface, systemPrefersDark);
   const dark = isDarkSurface(effectiveSurface);
 
+  root.dataset.design = appearance.designStyle;
   root.dataset.surface = effectiveSurface;
   root.dataset.colorMode = dark ? "dark" : "light";
   root.dataset.accent = appearance.accent;

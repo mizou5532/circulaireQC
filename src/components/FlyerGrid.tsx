@@ -12,7 +12,7 @@ import {
   Store,
   X,
 } from "lucide-react";
-import type { DensityId, FlyerGridStyleId } from "@/lib/appearance";
+import type { DensityId, DesignStyleId, FlyerGridStyleId } from "@/lib/appearance";
 import { formatQuebecFlyerTitle } from "@/lib/flyer-title";
 import {
   classifyFlyerSchedule,
@@ -20,18 +20,21 @@ import {
 } from "@/lib/offer-timing";
 import { merchantCanonicalKey } from "@/lib/product-matcher";
 import type { FavoriteMerchant, FlyerSummary, OfferTimingFilter } from "@/lib/types";
+import type { PromosAspectTab } from "./PromosView";
 
 interface FlyerGridProps {
   flyers: FlyerSummary[];
   loading: boolean;
   postalCode: string;
   favoriteMerchants: FavoriteMerchant[];
+  designStyle?: DesignStyleId;
   gridStyle?: FlyerGridStyleId;
   density?: DensityId;
   onOpenFlyer: (flyer: FlyerSummary) => void;
   onToggleFavoriteMerchant: (flyer: FlyerSummary) => void;
   onRefresh: () => void;
   onQuickSearch: (query: string) => void;
+  onSelectAisle?: (aspect: PromosAspectTab) => void;
   onOpenSplitView?: () => void;
 }
 
@@ -106,12 +109,14 @@ export function FlyerGrid({
   loading,
   postalCode,
   favoriteMerchants,
+  designStyle = "editorial",
   gridStyle = "cards",
   density = "standard",
   onOpenFlyer,
   onToggleFavoriteMerchant,
   onRefresh,
   onQuickSearch,
+  onSelectAisle,
   onOpenSplitView,
 }: FlyerGridProps) {
   const [category, setCategory] = useState<CategoryTab>("epicerie");
@@ -309,49 +314,146 @@ export function FlyerGrid({
     return { activeMain, upcoming, specials };
   }, [pickingGroup]);
 
+  const isFreshMarket = designStyle === "fresh_market";
+  const isLiquidGlass = designStyle === "liquid_glass";
+
+  const marketAisles: Array<{ id: PromosAspectTab; emoji: string; label: string }> = [
+    { id: "surprises", emoji: "✨", label: "Tout" },
+    { id: "page1", emoji: "⭐", label: "Page 1" },
+    { id: "proteines", emoji: "🥩", label: "Viandes" },
+    { id: "fruits_legumes", emoji: "🥬", label: "Fruits & légumes" },
+    { id: "essentiels", emoji: "🧈", label: "Laitier & essentiels" },
+    { id: "boissons_collations", emoji: "🥤", label: "Boissons" },
+  ];
+
   return (
     <div className="space-y-5">
-      {/* Editorial Header + Quick Search + Temporal Filter Pills */}
+      {/* Header + Quick Search + Temporal Filter Pills (adapts structurally to designStyle) */}
       <div className="qc-card p-4 sm:p-5 bg-white space-y-4">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div>
-            <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-[#181C1A]">
-              Bannières &amp; Circulaires —{" "}
-              <span className="text-[#114B3C] font-mono">{postalCode}</span>
-            </h1>
-            <p className="text-xs sm:text-sm text-[#535C57] mt-1">
-              Repère d&apos;un coup d&apos;œil ce qui est <strong>en cours maintenant</strong> vs{" "}
-              <strong>la semaine prochaine</strong>, puis ouvre le circulaire en studio plein écran.
-            </p>
-          </div>
-
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (quickProductQuery.trim()) {
-                onQuickSearch(quickProductQuery.trim());
-              }
-            }}
-            className="flex items-center gap-2 w-full lg:w-[400px]"
-          >
-            <div className="relative flex-1">
-              <Search className="absolute left-3 top-2.5 h-4 w-4 text-[#7F8782]" />
-              <input
-                type="text"
-                value={quickProductQuery}
-                onChange={(e) => setQuickProductQuery(e.target.value)}
-                placeholder="Comparer un produit (ex. Red Bull, poulet halal, beurre)…"
-                className="w-full rounded-xl border border-[#D5CEC0] bg-[#FAF8F4] py-2 pl-9 pr-3 text-sm text-[#181C1A] placeholder:text-[#7F8782] focus:border-[#114B3C] focus:bg-white focus:outline-none"
-              />
+        {isFreshMarket ? (
+          <div className="space-y-4" data-testid="fresh-market-hero">
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <div>
+                <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-[#181C1A]">
+                  Circulaires de la semaine
+                </h1>
+                <p className="text-xs sm:text-sm text-[#535C57] mt-0.5">
+                  Ton marché du Québec · Secteur{" "}
+                  <span className="font-mono font-bold text-[#114B3C]">{postalCode}</span>
+                </p>
+              </div>
+              {onOpenSplitView && (
+                <button
+                  type="button"
+                  onClick={onOpenSplitView}
+                  className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-[#E5DFD3] bg-[#FAF8F4] px-3.5 py-1.5 text-xs font-bold text-[#114B3C] hover:border-[#114B3C] transition cursor-pointer"
+                >
+                  <Columns2 className="h-3.5 w-3.5" />
+                  Côte à côte
+                </button>
+              )}
             </div>
-            <button
-              type="submit"
-              className="rounded-xl bg-[#114B3C] px-4 py-2 text-sm font-bold text-white hover:bg-[#0C392D] transition shrink-0 cursor-pointer"
+
+            {/* Airbnb / Instacart style Pill Search Bar */}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (quickProductQuery.trim()) {
+                  onQuickSearch(quickProductQuery.trim());
+                }
+              }}
+              className="flex items-center gap-2 rounded-full border border-[#D5CEC0] bg-white p-1.5 pl-3.5 sm:pl-4 shadow-sm focus-within:border-[#114B3C] focus-within:ring-2 focus-within:ring-[#114B3C]/15 transition"
             >
-              Comparer
-            </button>
-          </form>
-        </div>
+              <div className="flex items-center gap-2 flex-1 min-w-0">
+                <Search className="h-4 w-4 text-[#7F8782] shrink-0" />
+                <input
+                  type="text"
+                  value={quickProductQuery}
+                  onChange={(e) => setQuickProductQuery(e.target.value)}
+                  placeholder="Chercher beurre, poulet halal, fraises…"
+                  className="w-full bg-transparent py-1.5 text-sm text-[#181C1A] placeholder:text-[#7F8782] focus:outline-none min-w-0"
+                />
+              </div>
+              <span className="hidden md:inline-flex items-center rounded-full bg-[#F4F1EA] px-3 py-1.5 font-mono text-xs font-bold text-[#535C57] shrink-0">
+                {postalCode}
+              </span>
+              <button
+                type="submit"
+                className="rounded-full bg-[#114B3C] px-4 sm:px-5 py-2 text-xs sm:text-sm font-bold text-white hover:bg-[#0C392D] transition shrink-0 cursor-pointer"
+              >
+                Comparer
+              </button>
+            </form>
+
+            {/* Visual Aisle Ribbon -> opens Aubaines directly on that aisle */}
+            {onSelectAisle && (
+              <nav
+                className="flex items-center gap-2 overflow-x-auto qc-no-scrollbar pb-0.5 -mx-1 px-1"
+                aria-label="Accès rapide par rayon"
+              >
+                {marketAisles.map((aisle, idx) => (
+                  <button
+                    key={aisle.id}
+                    type="button"
+                    onClick={() => onSelectAisle(aisle.id)}
+                    className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-bold whitespace-nowrap transition cursor-pointer shrink-0 ${
+                      idx === 0
+                        ? "bg-[#E6F2EE] text-[#114B3C] border border-[#B6DDD0]"
+                        : "bg-[#F4F1EA] text-[#181C1A] border border-transparent hover:border-[#114B3C]"
+                    }`}
+                  >
+                    <span aria-hidden="true">{aisle.emoji}</span>
+                    <span>{aisle.label}</span>
+                  </button>
+                ))}
+              </nav>
+            )}
+          </div>
+        ) : (
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div>
+              <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-[#181C1A]">
+                Bannières &amp; Circulaires —{" "}
+                <span className="text-[#114B3C] font-mono">{postalCode}</span>
+              </h1>
+              <p className="text-xs sm:text-sm text-[#535C57] mt-1">
+                Repère d&apos;un coup d&apos;œil ce qui est <strong>en cours maintenant</strong> vs{" "}
+                <strong>la semaine prochaine</strong>, puis ouvre le circulaire en studio plein écran.
+              </p>
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (quickProductQuery.trim()) {
+                  onQuickSearch(quickProductQuery.trim());
+                }
+              }}
+              className="flex items-center gap-2 w-full lg:w-[400px]"
+            >
+              <div className="relative flex-1 min-w-0">
+                <Search className="absolute left-3.5 top-2.5 h-4 w-4 text-[#7F8782]" />
+                <input
+                  type="text"
+                  value={quickProductQuery}
+                  onChange={(e) => setQuickProductQuery(e.target.value)}
+                  placeholder="Comparer un produit (ex. Red Bull, poulet halal, beurre)…"
+                  className={`w-full ${
+                    isLiquidGlass ? "rounded-full pl-10 pr-4" : "rounded-xl pl-9 pr-3"
+                  } border border-[#D5CEC0] bg-[#FAF8F4] py-2 text-sm text-[#181C1A] placeholder:text-[#7F8782] focus:border-[#114B3C] focus:bg-white focus:outline-none`}
+                />
+              </div>
+              <button
+                type="submit"
+                className={`${
+                  isLiquidGlass ? "rounded-full px-5" : "rounded-xl px-4"
+                } bg-[#114B3C] py-2 text-sm font-bold text-white hover:bg-[#0C392D] transition shrink-0 cursor-pointer`}
+              >
+                Comparer
+              </button>
+            </form>
+          </div>
+        )}
 
         {/* V4 Temporal Bar: En cours | Semaine prochaine | Tous */}
         <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-[#EFEAE0] bg-[#FAF8F4] px-3 py-2.5">

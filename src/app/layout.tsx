@@ -56,9 +56,10 @@ const APPEARANCE_BOOTSTRAP_SCRIPT = `
     var surface = a.surface || "warm";
     var prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
     var effective = surface === "auto" ? (prefersDark ? "dark" : "warm") : surface;
+    root.dataset.design = a.designStyle || "editorial";
     root.dataset.surface = effective;
     root.dataset.colorMode = (effective === "dark" || effective === "oled") ? "dark" : "light";
-    if (a.accent) root.dataset.accent = a.accent;
+    root.dataset.accent = a.accent || "foret";
     if (a.density) root.dataset.density = a.density;
     if (a.cornerStyle) root.dataset.radius = a.cornerStyle;
     if (a.fontScale) root.dataset.fontScale = a.fontScale;
@@ -71,6 +72,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html
       lang="fr-CA"
+      data-design="editorial"
       suppressHydrationWarning
       className={`${jakarta.variable} ${jetbrainsMono.variable} h-full antialiased`}
     >

@@ -2,9 +2,9 @@
 projet: CirculaireQC
 statut: en cours
 avancement: 100
-derniere_etape: Options A, B, C et D complètes — collecte hebdo automatique activée (GitHub Actions 4×/sem. + CIRCULAIREQC_URL), historique unitaire ($/100g ↔ $/lb, $/100ml), verdict historique clair sur cartes/Favoris/Fiche, suivi des prix réguliers rayon (API niveau 3 + agent MacBook Air serveur maison), 2e IA + 637 tests + E2E multi-navigateurs + captures clair/sombre
-prochaine_etape: Installer l'agent sur ton MacBook Air serveur maison (./tools/home-server/install-macos.sh --test) et tester sur ton vrai iPhone
-mis_a_jour: 2026-12-09 21:45
+derniere_etape: 3 styles visuels au choix dans Réglages (Éditorial QC actuel + Verre Liquide [B] + Marché Frais [G]), synchronisés multi-appareils, clair/sombre/OLED, relecture 2e IA (9 points corrigés), 641 tests × 2 + E2E Chrome réel + 13 captures clair/sombre inspectées
+prochaine_etape: Essayer les 3 designs dans Réglages → Thème & Couleurs sur ton ordi et ton vrai iPhone (et installer l'agent serveur maison si souhaité)
+mis_a_jour: 2026-12-10 01:20
 par: Antigravity
 liens:
   - Site: https://circulaire-qc.vercel.app/
@@ -13,10 +13,11 @@ liens:
 ## En cours
 
 ## Où en est le projet
-- En ligne sur Vercel (`main`) : V4.4 + audit 7 déc. + jauge unitaire & unité `$/100g ↔ $/lb` + **Options A, B, C et D** (historique automatique 4×/sem., courbes et statistiques normalisées au 100 g / lb / 100 ml, pastilles de verdict historique sur Comparer/Favoris/Fiche, suivi des prix réguliers hors circulaire avec agent macOS serveur maison).
+- En ligne sur Vercel (`main`) : V4.4 + audit 7 déc. + Options A–D + **Sélecteur de design dans Réglages** permettant de passer en un clic entre **Éditorial QC** (actuel, par défaut), **Verre Liquide** (menu givré latéral sur ordi + barre flottante en pilule sur téléphone) et **Marché Frais** (recherche en pilule + ruban de rayons visuels), en clair, sombre et OLED, synchronisé automatiquement sur tous tes appareils.
 - GitHub Actions : variable `CIRCULAIREQC_URL` configurée (`https://circulaire-qc.vercel.app`) pour activer `sync-flyers.yml` dès le prochain passage automatique (mar./mer./jeu./ven.).
 - Reste du rapport précédent : §4.6 en partie (poids écrits seulement sur l'image) : attend une décision d'architecture.
-- Retour en arrière possible : commit précédent sur `main` (`4a8a824`).
+- Retour en arrière possible : commit précédent sur `main` (`e68ca26`).
 
 ## Historique
 L'historique d'avant le kit est dans `PASSATION.md` (archive gelée) et la suite dans `docs/JOURNAL.md`.
+
