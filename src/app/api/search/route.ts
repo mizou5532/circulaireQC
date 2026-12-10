@@ -1,4 +1,5 @@
 import { after, NextRequest, NextResponse } from "next/server";
+import { computeProductSimilarity } from "@/lib/analytics";
 import { singleFlight } from "@/lib/async-tools";
 import { resolveFavoriteComparisonPlan } from "@/lib/favorite-filters";
 import {
@@ -9,6 +10,8 @@ import {
 } from "@/lib/flipp";
 import { sortFlyerItemsStable } from "@/lib/dedupe";
 import { cacheHeadersFor } from "@/lib/http-cache";
+import { buildProductHistoryVerdict } from "@/lib/price-history";
+import { classifyProductIdentity, evaluateProductMatch } from "@/lib/product-matcher";
 import {
   halalAttributeBaseQuery,
   intentExtraSearches,
@@ -16,8 +19,9 @@ import {
   keepHalalBadged,
   passesFoodGuard,
 } from "@/lib/query-relevance";
-import { recordPriceSnapshotsStore } from "@/lib/storage";
+import { getPriceHistoryForKeysStore, recordPriceSnapshotsStore } from "@/lib/storage";
 import type { FlyerItem } from "@/lib/types";
+import { getIsoWeekKey, startOfMontrealDayIso } from "@/lib/week-key";
 
 export const dynamic = "force-dynamic";
 
@@ -40,6 +44,74 @@ interface SearchPayload {
   incompleteCount: number;
   /** Flipp a coupé la liste (plafond de 150 articles) : l'écran invite à préciser la recherche. */
   truncated: SearchTruncation | null;
+}
+
+/**
+ * Option C : enrichit les résultats de recherche avec le verdict historique (« Plus bas sur N sem. »,
+ * « Déjà vu moins cher », « Prix régulier en rayon ») à partir des relevés passés (avant minuit Montréal).
+ * Ne bloque ni ne fait jamais échouer la recherche si la base est lente ou vide.
+ */
+async function attachHistoryVerdicts(items: FlyerItem[]): Promise<FlyerItem[]> {
+  if (items.length === 0) return items;
+  const uniqueKeys = Array.from(
+    new Set(
+      items
+        .filter((it) => !it.isRebateOnly && it.price !== null && it.price > 0 && it.normalizedKey)
+        .map((it) => it.normalizedKey)
+    )
+  ).slice(0, 60);
+  if (uniqueKeys.length === 0) return items;
+
+  const historyRes = await getPriceHistoryForKeysStore(uniqueKeys, {
+    observedBefore: startOfMontrealDayIso(),
+    includeShelfRegular: true,
+  }).catch(() => null);
+  if (!historyRes || historyRes.historyByKey.size === 0) return items;
+
+  const fallbackWeek = getIsoWeekKey(null);
+  return items.map((it) => {
+    if (it.isRebateOnly || it.price === null || it.price <= 0) return it;
+    const rawSnapshots = historyRes.historyByKey.get(it.normalizedKey);
+    if (!rawSnapshots || rawSnapshots.length === 0) return it;
+
+    const targetInput = {
+      name: it.name,
+      brand: it.brand,
+      description: it.description,
+      saleStory: it.saleStory,
+      postPriceText: it.postPriceText,
+      price: it.price,
+      unitInfo: it.unitInfo,
+      aisle: it.aisle,
+      merchant: it.merchant,
+      isRebateOnly: it.isRebateOnly,
+    };
+    const targetIdentity = classifyProductIdentity(targetInput);
+    const matched = rawSnapshots.filter((row) => {
+      const evalRes = evaluateProductMatch(targetInput, {
+        name: row.product_name,
+        price: row.price,
+        unitInfo: null,
+        merchant: row.merchant_name,
+      });
+      if (evalRes.compatible) return true;
+      if (evalRes.reason === "non_food_mismatch" || targetIdentity.family !== "other") {
+        return false;
+      }
+      const { score, exactBrandMatch } = computeProductSimilarity(it.name, row.product_name);
+      return exactBrandMatch ? score >= 0.5 : score >= 0.6;
+    });
+    if (matched.length === 0) return it;
+
+    const verdict = buildProductHistoryVerdict({
+      currentPrice: it.price,
+      currentUnitInfo: it.unitInfo,
+      currentWeekKey: getIsoWeekKey(it.validFrom) || fallbackWeek,
+      snapshots: matched,
+    });
+    if (verdict.status === "building") return it;
+    return { ...it, historyVerdict: verdict };
+  });
 }
 
 async function runSearch(q: string, label: string, broad: boolean, postalCode: string): Promise<SearchPayload> {
@@ -75,13 +147,14 @@ async function runSearch(q: string, label: string, broad: boolean, postalCode: s
       maxItems: MAX_DETAILED_RESULTS,
     });
     const incompleteCount = enrichment.failedCount;
+    const itemsWithVerdicts = await attachHistoryVerdicts(enrichment.items);
     return {
       query: q,
       intentQuery: plan.intentQuery,
       queriesUsed: plan.searchQueries,
       familyLabel: plan.familyLabel,
       postalCode,
-      items: enrichment.items,
+      items: itemsWithVerdicts,
       complete: sourcesComplete && incompleteCount === 0,
       incompleteCount,
       truncated,
@@ -117,7 +190,8 @@ async function runSearch(q: string, label: string, broad: boolean, postalCode: s
   const rawItems = merged.filter((it) => passesFoodGuard(it, q));
   const enrichment = await enrichItemsWithDetails(rawItems, postalCode, { maxItems: MAX_DETAILED_RESULTS });
   const incompleteCount = enrichment.failedCount;
-  const items = halalBase ? keepHalalBadged([enrichment.items]) : enrichment.items;
+  const filteredItems = halalBase ? keepHalalBadged([enrichment.items]) : enrichment.items;
+  const items = await attachHistoryVerdicts(filteredItems);
   return {
     query: q,
     postalCode,

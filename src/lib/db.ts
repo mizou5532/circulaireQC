@@ -88,13 +88,29 @@ export function recordPriceSnapshots(items: FlyerItem[], postalCode: string): nu
   const nowIso = new Date().toISOString();
 
   const stmt = db.prepare(`
-    INSERT OR IGNORE INTO price_snapshots (
+    INSERT INTO price_snapshots (
       flyer_id, flyer_item_id, merchant_id, merchant_name,
       product_name, normalized_key, brand, aisle,
       price, original_price, per_100g, per_lb, per_100ml, unit_badge,
       sale_story, cutout_image_url, valid_from, valid_to,
       postal_code, observed_week, observed_at
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(flyer_item_id, observed_week) DO UPDATE SET
+      price = CASE WHEN price_snapshots.flyer_id = 0 THEN excluded.price ELSE price_snapshots.price END,
+      original_price = CASE
+        WHEN price_snapshots.flyer_id = 0 THEN excluded.original_price
+        ELSE COALESCE(price_snapshots.original_price, excluded.original_price)
+      END,
+      per_100g = COALESCE(excluded.per_100g, price_snapshots.per_100g),
+      per_lb = COALESCE(excluded.per_lb, price_snapshots.per_lb),
+      per_100ml = COALESCE(excluded.per_100ml, price_snapshots.per_100ml),
+      unit_badge = COALESCE(excluded.unit_badge, price_snapshots.unit_badge),
+      observed_at = excluded.observed_at
+    WHERE (price_snapshots.flyer_id = 0 AND price_snapshots.price != excluded.price)
+       OR (price_snapshots.original_price IS NULL AND excluded.original_price IS NOT NULL)
+       OR (price_snapshots.per_100g IS NULL AND excluded.per_100g IS NOT NULL)
+       OR (price_snapshots.per_lb IS NULL AND excluded.per_lb IS NOT NULL)
+       OR (price_snapshots.per_100ml IS NULL AND excluded.per_100ml IS NOT NULL)
   `);
 
   let inserted = 0;
@@ -146,17 +162,26 @@ export interface RealSnapshotRow {
   valid_from: string | null;
   observed_at: string;
   observed_week: string;
+  per_100g?: number | null;
+  per_lb?: number | null;
+  per_100ml?: number | null;
+  unit_badge?: string | null;
+  sale_story?: string | null;
+  flyer_id?: number | null;
 }
+
+const REAL_SNAPSHOT_COLS =
+  "price, merchant_name, product_name, valid_from, observed_at, observed_week, per_100g, per_lb, per_100ml, unit_badge, sale_story, flyer_id";
 
 export function getRealSnapshotsForKey(normalizedKey: string, fallbackKeyword?: string): RealSnapshotRow[] {
   const db = getDb();
   const exact = db
     .prepare(
-      `SELECT price, merchant_name, product_name, valid_from, observed_at, observed_week
+      `SELECT ${REAL_SNAPSHOT_COLS}
        FROM price_snapshots
        WHERE normalized_key = ?
        ORDER BY COALESCE(valid_from, observed_at) ASC
-       LIMIT 120`
+       LIMIT 160`
     )
     .all(normalizedKey) as unknown as RealSnapshotRow[];
 
@@ -179,15 +204,55 @@ export function getRealSnapshotsForKey(normalizedKey: string, fallbackKeyword?: 
   const p2 = `%${tokens[1]}%`;
   const broad = db
     .prepare(
-      `SELECT price, merchant_name, product_name, valid_from, observed_at, observed_week
+      `SELECT ${REAL_SNAPSHOT_COLS}
        FROM price_snapshots
        WHERE lower(product_name) LIKE ? AND lower(product_name) LIKE ?
        ORDER BY COALESCE(valid_from, observed_at) ASC
-       LIMIT 120`
+       LIMIT 160`
     )
     .all(p1, p2) as unknown as RealSnapshotRow[];
 
   return broad.length > exact.length ? broad : exact;
+}
+
+export function getRegularPriceStats(): {
+  totalRegularSnapshots: number;
+  distinctProducts: number;
+  distinctMerchants: number;
+  lastObservedAt: string | null;
+} {
+  const db = getDb();
+  const row = db
+    .prepare(
+      `SELECT
+        COUNT(*) as totalRegularSnapshots,
+        COUNT(DISTINCT normalized_key) as distinctProducts,
+        COUNT(DISTINCT merchant_name) as distinctMerchants,
+        MAX(observed_at) as lastObservedAt
+       FROM price_snapshots
+       WHERE flyer_id = 0`
+    )
+    .get() as unknown as {
+      totalRegularSnapshots: number;
+      distinctProducts: number;
+      distinctMerchants: number;
+      lastObservedAt: string | null;
+    };
+
+  return {
+    totalRegularSnapshots: Number(row?.totalRegularSnapshots ?? 0),
+    distinctProducts: Number(row?.distinctProducts ?? 0),
+    distinctMerchants: Number(row?.distinctMerchants ?? 0),
+    lastObservedAt: row?.lastObservedAt ?? null,
+  };
+}
+
+export function deleteRegularSnapshotsForKey(normalizedKey: string): number {
+  const db = getDb();
+  const res = db
+    .prepare(`DELETE FROM price_snapshots WHERE normalized_key = ? AND flyer_id = 0`)
+    .run(normalizedKey);
+  return Number(res.changes ?? 0);
 }
 
 export function getDatabaseSummaryStats(): {
@@ -204,7 +269,8 @@ export function getDatabaseSummaryStats(): {
         COUNT(DISTINCT merchant_name) as distinctMerchants,
         COUNT(DISTINCT observed_week) as distinctWeeks,
         MAX(observed_at) as lastObservedAt
-       FROM price_snapshots`
+       FROM price_snapshots
+       WHERE flyer_id > 0`
     )
     .get() as unknown as {
       totalSnapshots: number;
@@ -261,6 +327,7 @@ export function getTopWeeklyDeals(params: {
       sale_story, cutout_image_url, valid_from, valid_to
     FROM price_snapshots
     WHERE postal_code = ?
+      AND flyer_id > 0
       AND price >= 0.99 AND price <= 25
       AND cutout_image_url IS NOT NULL
       AND (valid_to IS NULL OR valid_to >= ?)
@@ -305,6 +372,14 @@ export interface RecordHistoryPoint {
   merchant_name: string;
   price: number;
   observed_week: string;
+  valid_from?: string | null;
+  observed_at?: string | null;
+  per_100g?: number | null;
+  per_lb?: number | null;
+  per_100ml?: number | null;
+  unit_badge?: string | null;
+  sale_story?: string | null;
+  flyer_id?: number | null;
 }
 
 export function getWeeklyRecordCandidates(params: {
@@ -328,6 +403,7 @@ export function getWeeklyRecordCandidates(params: {
       sale_story, cutout_image_url, valid_from, valid_to
     FROM price_snapshots
     WHERE postal_code = ?
+      AND flyer_id > 0
       AND price >= 0.79 AND price <= 35
       AND cutout_image_url IS NOT NULL
       AND (valid_to IS NULL OR valid_to >= ?)
@@ -383,9 +459,10 @@ export function getWeeklyRecordCandidates(params: {
     const placeholders = uniqueKeys.map(() => "?").join(",");
     const histRows = db
       .prepare(
-        `SELECT normalized_key, product_name, merchant_name, price, observed_week
+        `SELECT normalized_key, product_name, merchant_name, price, observed_week, valid_from, observed_at, per_100g, per_lb, per_100ml, unit_badge, sale_story, flyer_id
          FROM price_snapshots
          WHERE normalized_key IN (${placeholders})
+           AND flyer_id > 0
            AND price > 0
          ORDER BY observed_week ASC, price ASC
          LIMIT 2500`
@@ -409,7 +486,7 @@ export function getWeeklyRecordCandidates(params: {
  */
 export function getPriceHistoryForKeys(
   keys: string[],
-  options: { observedBefore?: string } = {}
+  options: { observedBefore?: string; includeShelfRegular?: boolean } = {}
 ): Map<string, RecordHistoryPoint[]> {
   const historyByKey = new Map<string, RecordHistoryPoint[]>();
   const unique = Array.from(new Set(keys.filter(Boolean))).sort();
@@ -420,11 +497,18 @@ export function getPriceHistoryForKeys(
     const placeholders = batch.map(() => "?").join(",");
     const rows = db
       .prepare(
-        `SELECT normalized_key, product_name, merchant_name, price, observed_week
+        `SELECT normalized_key, product_name, merchant_name, price, observed_week, valid_from, observed_at, per_100g, per_lb, per_100ml, unit_badge, sale_story, flyer_id
          FROM price_snapshots
          WHERE normalized_key IN (${placeholders})
            AND price > 0
-           ${options.observedBefore ? "AND observed_at < ?" : ""}
+           ${options.includeShelfRegular ? "" : "AND flyer_id > 0"}
+           ${
+             options.observedBefore
+               ? options.includeShelfRegular
+                 ? "AND (flyer_id = 0 OR observed_at < ?)"
+                 : "AND observed_at < ?"
+               : ""
+           }
          ORDER BY normalized_key ASC, observed_week ASC, price ASC, merchant_name ASC`
       )
       .all(
@@ -444,7 +528,7 @@ export function countSnapshotsForPostalCode(postalCode: string): number {
   const db = getDb();
   const cleanPostal = postalCode.toUpperCase().replace(/\s+/g, "");
   const row = db
-    .prepare(`SELECT COUNT(*) as c FROM price_snapshots WHERE postal_code = ?`)
+    .prepare(`SELECT COUNT(*) as c FROM price_snapshots WHERE postal_code = ? AND flyer_id > 0`)
     .get(cleanPostal) as { c?: number } | undefined;
   return Number(row?.c ?? 0);
 }

@@ -555,6 +555,24 @@ body {
 :root[data-color-mode="dark"] .bg-white\/90:not(.qc-keep-light):not(.qc-keep-light *) {
   background-color: var(--bg-card-glass);
 }
+:root[data-color-mode="dark"] .bg-white\/80:not(.qc-keep-light):not(.qc-keep-light *) {
+  background-color: var(--bg-card-glass);
+}
+:root[data-color-mode="dark"] .text-\[\#0D3D30\]:not(.qc-keep-light):not(.qc-keep-light *) {
+  color: var(--brand-ink);
+}
+:root[data-color-mode="dark"] .bg-\[\#EFF7E8\]:not(.qc-keep-light):not(.qc-keep-light *) {
+  background-color: var(--brand-forest-soft);
+}
+:root[data-color-mode="dark"] .text-\[\#2F6A1E\]:not(.qc-keep-light):not(.qc-keep-light *) {
+  color: var(--brand-ink);
+}
+:root[data-color-mode="dark"] .border-\[\#C9E2B6\]:not(.qc-keep-light):not(.qc-keep-light *) {
+  border-color: var(--brand-forest-border);
+}
+:root[data-color-mode="dark"] .text-\[\#B83B19\]:not(.qc-keep-light):not(.qc-keep-light *) {
+  color: var(--accent-maple);
+}
 :root[data-color-mode="dark"] .hover\:bg-white\/70:hover:not(.qc-keep-light):not(.qc-keep-light *) {
   background-color: var(--bg-subtle);
 }

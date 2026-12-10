@@ -23,6 +23,15 @@ import {
 } from "./product-matcher";
 import { resolveStoreProductUrl } from "./search-taxonomy";
 import { fetchStatCanQuebecBenchmark } from "./statcan-qc";
+import {
+  attachTargetUnitScaleToPrice,
+  buildProductHistoryVerdict,
+  extractSnapshotUnitMetrics,
+  isWithinComparableHistoryFence,
+  snapshotSortScore,
+} from "./price-history";
+import { isRegularShelfSnapshot } from "./regular-prices";
+import { getIsoWeekKey } from "./week-key";
 import type {
   ComparableOffer,
   DealVerdict,
@@ -548,11 +557,24 @@ export async function buildProductAnalytics(params: {
     )
     .slice(0, 18);
 
-  // 4. Filter real historical snapshots from Supabase/SQLite with strict family + outlier checks
+  // 4. Filter real historical snapshots from Supabase/SQLite with strict family + unit-aware outlier checks
   const cutoffTime = Date.now() - (RANGE_DAYS[range] ?? 95) * 86400 * 1000;
+  const preferredDim: "g" | "ml" | null =
+    computedUnitInfo && (computedUnitInfo.per100g !== null || computedUnitInfo.perLb !== null)
+      ? "g"
+      : computedUnitInfo?.per100ml !== null && computedUnitInfo?.per100ml !== undefined
+        ? "ml"
+        : null;
 
   let rejectedOutlierCount = 0;
-  const matchedRealRows = rawRealRows.filter((r) => {
+  const matchedEntries: Array<{
+    row: (typeof rawRealRows)[number];
+    metrics: ReturnType<typeof extractSnapshotUnitMetrics>;
+    isShelfRegular: boolean;
+  }> = [];
+
+  for (const r of rawRealRows) {
+    const metrics = extractSnapshotUnitMetrics(r);
     const { score, exactBrandMatch } = computeProductSimilarity(name, r.product_name);
     const matchEval = evaluateProductMatch(targetMatchInput, {
       name: r.product_name,
@@ -565,39 +587,75 @@ export async function buildProductAnalytics(params: {
       (matchEval.reason !== "non_food_mismatch" &&
         targetIdentity.family === "other" &&
         (exactBrandMatch ? score >= 0.5 : score >= 0.6));
-    const passesFence = anchorPrice !== null ? isWithinPriceFence(r.price, anchorPrice) : true;
+    const passesFence = isWithinComparableHistoryFence(
+      { price: r.price, metrics },
+      { price: anchorPrice, unitInfo: computedUnitInfo }
+    );
     if (!passesMatch || !passesFence) {
       rejectedOutlierCount += 1;
-      return false;
+      continue;
     }
     const ts = Date.parse(r.valid_from || r.observed_at);
-    if (!Number.isNaN(ts) && ts < cutoffTime) return false;
-    return true;
-  });
+    if (!Number.isNaN(ts) && ts < cutoffTime) continue;
+    matchedEntries.push({
+      row: r,
+      metrics,
+      isShelfRegular: isRegularShelfSnapshot(r),
+    });
+  }
 
-  // Group verified real snapshots by week (Quebec-wide cheapest per week)
-  const realByWeek = new Map<string, PriceHistoryPoint>();
-  for (const r of matchedRealRows) {
+  const matchedRealRows = matchedEntries.map((e) => e.row);
+  const matchedPromoEntries = matchedEntries.filter((e) => !e.isShelfRegular);
+  const matchedShelfEntries = matchedEntries
+    .filter((e) => e.isShelfRegular)
+    .sort((a, b) =>
+      (b.row.observed_at || b.row.valid_from || "").localeCompare(
+        a.row.observed_at || a.row.valid_from || ""
+      )
+    );
+
+  // Group verified real promo snapshots by week (Quebec-wide cheapest per week, unit-aware!)
+  const realByWeek = new Map<string, { point: PriceHistoryPoint; sortScore: number }>();
+  for (const { row: r, metrics } of matchedPromoEntries) {
     const d = new Date(r.valid_from || r.observed_at);
     const iso = Number.isNaN(d.getTime()) ? r.observed_at : d.toISOString();
+    const scoreVal = snapshotSortScore(
+      { price: r.price, per100g: metrics.per100g, perLb: metrics.perLb, per100ml: metrics.per100ml },
+      preferredDim
+    );
     const existing = realByWeek.get(r.observed_week);
-    if (!existing || r.price < existing.price) {
+    if (!existing || scoreVal < existing.sortScore) {
       realByWeek.set(r.observed_week, {
-        date: iso,
-        label: formatShortFrDate(new Date(iso)),
-        price: r.price,
-        merchant: canonicalizeQuebecMerchant(r.merchant_name),
-        isRealSnapshot: true,
-        sourceType: "snapshot",
+        sortScore: scoreVal,
+        point: {
+          date: iso,
+          label: formatShortFrDate(new Date(iso)),
+          price: r.price,
+          merchant: canonicalizeQuebecMerchant(r.merchant_name),
+          isRealSnapshot: true,
+          sourceType: "snapshot",
+          per100g: metrics.per100g,
+          perLb: metrics.perLb,
+          per100ml: metrics.per100ml,
+          unitBadge: metrics.unitBadge,
+        },
       });
     }
   }
-  const sortedRealWeeks = Array.from(realByWeek.values()).sort((a, b) =>
-    a.date.localeCompare(b.date)
-  );
+  const sortedRealWeeks = Array.from(realByWeek.values())
+    .map((entry) => entry.point)
+    .sort((a, b) => a.date.localeCompare(b.date));
 
   // Store-specific real snapshots (strictly THIS banner + same brand when brand is known!)
-  const storeRealRows = matchedRealRows.filter((r) => {
+  const storePromoEntries = matchedPromoEntries.filter(({ row: r }) => {
+    if (merchantCanonicalKey(r.merchant_name) !== merchantKey) return false;
+    if (effectiveBrand) {
+      const rowBrand = extractBrand(r.product_name);
+      if (rowBrand && rowBrand.key !== effectiveBrand.key) return false;
+    }
+    return true;
+  });
+  const storeShelfEntries = matchedShelfEntries.filter(({ row: r }) => {
     if (merchantCanonicalKey(r.merchant_name) !== merchantKey) return false;
     if (effectiveBrand) {
       const rowBrand = extractBrand(r.product_name);
@@ -606,39 +664,102 @@ export async function buildProductAnalytics(params: {
     return true;
   });
 
-  const storeByWeek = new Map<string, PriceHistoryPoint>();
-  for (const r of storeRealRows) {
+  const storeByWeek = new Map<string, { point: PriceHistoryPoint; sortScore: number }>();
+  for (const { row: r, metrics } of storePromoEntries) {
     const d = new Date(r.valid_from || r.observed_at);
     const iso = Number.isNaN(d.getTime()) ? r.observed_at : d.toISOString();
+    const scoreVal = snapshotSortScore(
+      { price: r.price, per100g: metrics.per100g, perLb: metrics.perLb, per100ml: metrics.per100ml },
+      preferredDim
+    );
     const existing = storeByWeek.get(r.observed_week);
-    if (!existing || r.price < existing.price) {
+    if (!existing || scoreVal < existing.sortScore) {
       storeByWeek.set(r.observed_week, {
-        date: iso,
-        label: formatShortFrDate(new Date(iso)),
-        price: r.price,
-        merchant,
-        isRealSnapshot: true,
-        sourceType: "snapshot",
+        sortScore: scoreVal,
+        point: {
+          date: iso,
+          label: formatShortFrDate(new Date(iso)),
+          price: r.price,
+          merchant,
+          isRealSnapshot: true,
+          sourceType: "snapshot",
+          per100g: metrics.per100g,
+          perLb: metrics.perLb,
+          per100ml: metrics.per100ml,
+          unitBadge: metrics.unitBadge,
+        },
       });
     }
   }
-  const sortedStoreWeeks = Array.from(storeByWeek.values()).sort((a, b) =>
-    a.date.localeCompare(b.date)
-  );
+  const sortedStoreWeeks = Array.from(storeByWeek.values())
+    .map((entry) => entry.point)
+    .sort((a, b) => a.date.localeCompare(b.date));
 
-  // Determine honest regular price (from Flipp original_price or exact-same-brand comparables)
+  // Determine honest regular price (Flipp original_price -> same-brand comparables -> Option D shelf regular)
   const sameBrandOriginals = comparables
     .filter((c) => c.isSameBrand && !c.formatDiffers)
     .map((c) => c.originalPrice)
     .filter(
       (p): p is number => p !== null && p > 0 && (anchorPrice === null || p <= anchorPrice * 2.3)
     );
+  const latestShelf = storeShelfEntries[0] ?? matchedShelfEntries[0] ?? null;
+  const shelfRegularCandidate =
+    latestShelf &&
+    (anchorPrice === null ||
+      (latestShelf.row.price >= anchorPrice * 0.75 && latestShelf.row.price <= anchorPrice * 2.5))
+      ? latestShelf.row.price
+      : null;
+
   const regularPrice =
     effectiveOriginalPrice ??
     (sameBrandOriginals.length > 0
       ? Math.round((sameBrandOriginals.reduce((a, b) => a + b, 0) / sameBrandOriginals.length) * 100) /
         100
-      : null);
+      : shelfRegularCandidate);
+
+  const currentPointUnitMeta = {
+    per100g: computedUnitInfo?.per100g ?? null,
+    perLb: computedUnitInfo?.perLb ?? null,
+    per100ml: computedUnitInfo?.per100ml ?? null,
+    unitBadge: computedUnitInfo?.displayBadge ?? null,
+  };
+
+  const nowMs = Date.now();
+  const shelfRefIso = new Date(nowMs - 24 * 3600 * 1000).toISOString();
+  const latestShelfPoint: PriceHistoryPoint | null = latestShelf
+    ? {
+        date: (() => {
+          const rawIso = latestShelf.row.observed_at || latestShelf.row.valid_from || shelfRefIso;
+          return rawIso > shelfRefIso ? shelfRefIso : rawIso;
+        })(),
+        label: "Prix rég. rayon",
+        price: latestShelf.row.price,
+        merchant: canonicalizeQuebecMerchant(latestShelf.row.merchant_name),
+        isRealSnapshot: true,
+        sourceType: "shelf_regular",
+        per100g: latestShelf.metrics.per100g,
+        perLb: latestShelf.metrics.perLb,
+        per100ml: latestShelf.metrics.per100ml,
+        unitBadge: latestShelf.metrics.unitBadge,
+      }
+    : null;
+
+  const ensureCurrentPointLast = (pts: PriceHistoryPoint[]) => {
+    pts.sort((a, b) => a.date.localeCompare(b.date));
+    if (price === null) return;
+    const last = pts[pts.length - 1];
+    if (!last || last.sourceType !== "snapshot" || Math.abs(last.price - price) >= 0.01) {
+      pts.push({
+        date: new Date(nowMs).toISOString(),
+        label: "Auj.",
+        price,
+        merchant,
+        isRealSnapshot: true,
+        sourceType: "snapshot",
+        ...currentPointUnitMeta,
+      });
+    }
+  };
 
   // 5. Build Quebec Market History (with StatCan official QC benchmark when < 3 real weeks!)
   const history: PriceHistoryPoint[] = [];
@@ -647,11 +768,22 @@ export async function buildProductAnalytics(params: {
   if (sortedRealWeeks.length >= 3) {
     dataSourceMode = "verified";
     history.push(...sortedRealWeeks);
+    if (latestShelfPoint) {
+      history.push(latestShelfPoint);
+    }
+    ensureCurrentPointLast(history);
   } else if (statcanBenchmark && statcanBenchmark.points.length >= 2) {
     dataSourceMode = "statcan_augmented";
-    history.push(...statcanBenchmark.points);
-    if (regularPrice && price !== null && regularPrice > price) {
-      const oneWeekAgo = new Date(Date.now() - 7 * 86400 * 1000);
+    history.push(
+      ...statcanBenchmark.points.map((pt) => ({
+        ...pt,
+        ...attachTargetUnitScaleToPrice(pt.price, computedUnitInfo, price),
+      }))
+    );
+    if (latestShelfPoint) {
+      history.push(latestShelfPoint);
+    } else if (regularPrice && price !== null && regularPrice > price) {
+      const oneWeekAgo = new Date(nowMs - 7 * 86400 * 1000);
       history.push({
         date: oneWeekAgo.toISOString(),
         label: "Prix rég.",
@@ -659,22 +791,17 @@ export async function buildProductAnalytics(params: {
         merchant: `Tarif régulier (${merchant})`,
         isRealSnapshot: true,
         sourceType: "regular_price",
+        ...attachTargetUnitScaleToPrice(regularPrice, computedUnitInfo, price),
       });
     }
-    if (price !== null) {
-      history.push({
-        date: new Date().toISOString(),
-        label: "Auj.",
-        price,
-        merchant,
-        isRealSnapshot: true,
-        sourceType: "snapshot",
-      });
-    }
+    ensureCurrentPointLast(history);
   } else {
-    dataSourceMode = comparables.length >= 2 || regularPrice ? "market_snapshot" : "building";
-    if (regularPrice && price !== null && regularPrice > price) {
-      const twoWeeksAgo = new Date(Date.now() - 14 * 86400 * 1000);
+    dataSourceMode =
+      comparables.length >= 2 || regularPrice || latestShelfPoint ? "market_snapshot" : "building";
+    if (latestShelfPoint) {
+      history.push(latestShelfPoint);
+    } else if (regularPrice && price !== null && regularPrice > price) {
+      const twoWeeksAgo = new Date(nowMs - 14 * 86400 * 1000);
       history.push({
         date: twoWeeksAgo.toISOString(),
         label: "Prix rég.",
@@ -682,30 +809,35 @@ export async function buildProductAnalytics(params: {
         merchant: `Tarif régulier (${merchant})`,
         isRealSnapshot: true,
         sourceType: "regular_price",
+        ...attachTargetUnitScaleToPrice(regularPrice, computedUnitInfo, price),
       });
     }
     for (const pt of sortedRealWeeks) {
       history.push(pt);
     }
-    if (
-      price !== null &&
-      !history.some((h) => h.merchant === merchant && Math.abs(h.price - price) < 0.01)
-    ) {
-      history.push({
-        date: new Date().toISOString(),
-        label: "Auj.",
-        price,
-        merchant,
-        isRealSnapshot: true,
-        sourceType: "snapshot",
-      });
-    }
+    ensureCurrentPointLast(history);
   }
 
   // 6. Build Store-Specific History ("Chez [Magasin] seulement")
   const storeHistory: PriceHistoryPoint[] = [];
-  if (effectiveOriginalPrice && price !== null && effectiveOriginalPrice > price) {
-    const twoWeeksAgo = new Date(Date.now() - 14 * 86400 * 1000);
+  const storeRegularPrice = effectiveOriginalPrice ?? storeShelfEntries[0]?.row.price ?? null;
+  if (storeShelfEntries[0]) {
+    const s = storeShelfEntries[0];
+    const rawIso = s.row.observed_at || s.row.valid_from || shelfRefIso;
+    storeHistory.push({
+      date: rawIso > shelfRefIso ? shelfRefIso : rawIso,
+      label: "Prix rég. rayon",
+      price: s.row.price,
+      merchant: `Rayon · ${merchant}`,
+      isRealSnapshot: true,
+      sourceType: "shelf_regular",
+      per100g: s.metrics.per100g,
+      perLb: s.metrics.perLb,
+      per100ml: s.metrics.per100ml,
+      unitBadge: s.metrics.unitBadge,
+    });
+  } else if (effectiveOriginalPrice && price !== null && effectiveOriginalPrice > price) {
+    const twoWeeksAgo = new Date(nowMs - 14 * 86400 * 1000);
     storeHistory.push({
       date: twoWeeksAgo.toISOString(),
       label: "Prix rég.",
@@ -713,24 +845,13 @@ export async function buildProductAnalytics(params: {
       merchant: `Tarif régulier · ${merchant}`,
       isRealSnapshot: true,
       sourceType: "regular_price",
+      ...attachTargetUnitScaleToPrice(effectiveOriginalPrice, computedUnitInfo, price),
     });
   }
   for (const pt of sortedStoreWeeks) {
     storeHistory.push(pt);
   }
-  if (
-    price !== null &&
-    !storeHistory.some((h) => h.sourceType === "snapshot" && Math.abs(h.price - price) < 0.01)
-  ) {
-    storeHistory.push({
-      date: new Date().toISOString(),
-      label: "Auj.",
-      price,
-      merchant,
-      isRealSnapshot: true,
-      sourceType: "snapshot",
-    });
-  }
+  ensureCurrentPointLast(storeHistory);
 
   const storePool = storeHistory
     .map((h) => h.price)
@@ -740,9 +861,17 @@ export async function buildProductAnalytics(params: {
     minPrice: storePool.length ? storePool[0] : price,
     medianPrice: storePool.length ? storePool[Math.floor(storePool.length / 2)] : price,
     maxPrice: storePool.length ? storePool[storePool.length - 1] : price,
-    regularPrice: effectiveOriginalPrice,
-    realSnapshotCount: storeRealRows.length,
+    regularPrice: storeRegularPrice,
+    realSnapshotCount: storePromoEntries.length + storeShelfEntries.length,
   };
+
+  // Option C: Verdict historique unitaire + comparaison prix régulier rayon (Option D)
+  const historyVerdict = buildProductHistoryVerdict({
+    currentPrice: price,
+    currentUnitInfo: computedUnitInfo,
+    currentWeekKey: getIsoWeekKey(targetDetail?.validFrom ?? null),
+    snapshots: matchedRealRows,
+  });
 
   // 7. Compute Quebec-wide Min / Median / Max strictly from comparable same-scale prices
   const sameScaleCompPrices = comparables
@@ -836,14 +965,27 @@ export async function buildProductAnalytics(params: {
     medianPrice,
     maxPrice,
     estimatedPromoCycleWeeks: estimatePromoCycleWeeks(
-      matchedRealRows.map((r) => ({ week: r.observed_week ?? null, price: r.price }))
+      matchedPromoEntries.map((e) => ({
+        week: e.row.observed_week ?? null,
+        price: snapshotSortScore(
+          {
+            price: e.row.price,
+            per100g: e.metrics.per100g,
+            perLb: e.metrics.perLb,
+            per100ml: e.metrics.per100ml,
+          },
+          preferredDim
+        ),
+      }))
     ),
     dataSourceMode,
     realSnapshotCount: matchedRealRows.length,
+    shelfRegularSnapshotCount: matchedShelfEntries.length,
     rejectedOutlierCount,
     history,
     storeHistory,
     storeStats,
+    historyVerdict,
     statcanBenchmark,
     comparables,
     // §6.3 : l'offre citée par « moins cher chez » (l'écran vérifie qu'elle est bien affichée)

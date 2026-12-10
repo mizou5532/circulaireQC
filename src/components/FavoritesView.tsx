@@ -63,6 +63,11 @@ import { analyticsCacheKey, analyticsRequestParams } from "@/lib/analytics-reque
 import { formatScore10, offerScore10 } from "@/lib/offer-score";
 import { favoriteSignal, type RadarSignal } from "@/lib/favorite-signal";
 import {
+  formatHistoryVerdictBadge,
+  formatHistoryVerdictDetail,
+  projectHistoryForDisplay,
+} from "@/lib/price-history";
+import {
   analyzeProductAnatomy,
   suggestFavoriteCategory,
   type ProductAnatomy,
@@ -353,7 +358,7 @@ function renderMiniSparkline(points: Array<{ price: number }>): React.ReactNode 
     <svg viewBox={`0 0 ${w} ${h}`} className="w-full h-11 overflow-visible" aria-hidden="true">
       <polyline
         fill="none"
-        stroke="#114B3C"
+        stroke="var(--brand-ink, #114B3C)"
         strokeWidth="2.2"
         strokeLinecap="round"
         strokeLinejoin="round"
@@ -364,7 +369,7 @@ function renderMiniSparkline(points: Array<{ price: number }>): React.ReactNode 
         cy={last[1]}
         r="3.8"
         fill="#16A34A"
-        stroke="#FFFFFF"
+        stroke="var(--bg-card, #FFFFFF)"
         strokeWidth="1.6"
       />
     </svg>
@@ -1466,39 +1471,83 @@ export function FavoritesView({
             </p>
           </div>
 
-          <div className="rounded-xl border border-[#EFEAE0] bg-[#FAF8F4] p-3 flex flex-col justify-between gap-1.5">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-extrabold text-[#181C1A]">Tendance 90 jours</span>
-              {selectedAnalytics?.estimatedPromoCycleWeeks ? (
-                <span className="rounded-full bg-[#E6F2EE] px-2 py-0.5 text-[10px] font-bold text-[#114B3C]">
-                  Cycle ~{selectedAnalytics.estimatedPromoCycleWeeks} sem.
-                </span>
-              ) : (
-                <span className="text-[10px] text-[#7F8782]">Relevés QC</span>
-              )}
-            </div>
+          {(() => {
+            const projectedTrend = selectedAnalytics
+              ? projectHistoryForDisplay(selectedAnalytics.history, {
+                  weightUnit,
+                  targetUnitInfo: best?.item.unitInfo ?? null,
+                  currentPrice: best?.item.price ?? null,
+                  regularPrice: selectedAnalytics.regularPrice,
+                })
+              : null;
+            const trendVerdict = selectedAnalytics?.historyVerdict ?? best?.item.historyVerdict ?? null;
+            const trendBadge = formatHistoryVerdictBadge(trendVerdict, weightUnit);
+            const trendDetail = formatHistoryVerdictDetail(trendVerdict, weightUnit);
+            const sparkPoints = projectedTrend?.points ?? selectedAnalytics?.history ?? [];
 
-            {selectedAnalytics && selectedAnalytics.history.length >= 2 ? (
-              renderMiniSparkline(selectedAnalytics.history)
-            ) : (
-              <div className="flex-1 flex items-center justify-center text-[11px] text-[#7F8782] py-2 text-center">
-                {best
-                  ? "Historique en cours de collecte — clique Analyse complète pour StatCan QC."
-                  : "En attente d'une prochaine offre en circulaire."}
+            return (
+              <div className="rounded-xl border border-[#EFEAE0] bg-[#FAF8F4] p-3 flex flex-col justify-between gap-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
+                  <span className="font-extrabold text-[#181C1A]">Tendance 90 jours</span>
+                  <div className="flex items-center gap-1">
+                    {projectedTrend?.mode === "unit" && (
+                      <span
+                        data-testid="favorite-trend-unit"
+                        className="rounded-full bg-white border border-[#D4E6DF] px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-[#114B3C]"
+                      >
+                        ${projectedTrend.unitSuffix}
+                      </span>
+                    )}
+                    {selectedAnalytics?.estimatedPromoCycleWeeks ? (
+                      <span className="rounded-full bg-[#E6F2EE] px-2 py-0.5 text-[10px] font-bold text-[#114B3C]">
+                        Cycle ~{selectedAnalytics.estimatedPromoCycleWeeks} sem.
+                      </span>
+                    ) : (
+                      <span className="text-[10px] text-[#7F8782]">Relevés QC</span>
+                    )}
+                  </div>
+                </div>
+
+                {sparkPoints.length >= 2 ? (
+                  renderMiniSparkline(sparkPoints)
+                ) : (
+                  <div className="flex-1 flex items-center justify-center text-[11px] text-[#7F8782] py-2 text-center">
+                    {best
+                      ? "Historique en cours de collecte — clique Analyse complète pour StatCan QC."
+                      : "En attente d'une prochaine offre en circulaire."}
+                  </div>
+                )}
+
+                {trendBadge && (
+                  <div
+                    data-testid="favorite-history-verdict"
+                    title={trendDetail ?? undefined}
+                    className={`rounded-lg border px-2 py-1 text-[10px] leading-snug ${
+                      trendBadge.tone === "green"
+                        ? "border-[#B6DDD0] bg-[#E6F2EE] text-[#114B3C]"
+                        : trendBadge.tone === "red"
+                          ? "border-[#F2C3B5] bg-[#FCECE7] text-[#B83B19]"
+                          : "border-[#ECD5A6] bg-[#FDF4E3] text-[#8F5D0B]"
+                    }`}
+                  >
+                    <div className="font-extrabold">{trendBadge.label}</div>
+                    {trendDetail && <div className="line-clamp-2 opacity-90">{trendDetail}</div>}
+                  </div>
+                )}
+
+                {best && (
+                  <button
+                    type="button"
+                    onClick={() => onSelectItem(best.item)}
+                    className="inline-flex items-center justify-center gap-1 rounded-lg border border-[#D4E6DF] bg-white px-2.5 py-1 text-[11px] font-extrabold text-[#114B3C] hover:bg-[#114B3C] hover:text-white transition cursor-pointer"
+                  >
+                    <BarChart3 className="h-3.5 w-3.5" />
+                    Analyse complète &amp; StatCan QC
+                  </button>
+                )}
               </div>
-            )}
-
-            {best && (
-              <button
-                type="button"
-                onClick={() => onSelectItem(best.item)}
-                className="inline-flex items-center justify-center gap-1 rounded-lg border border-[#D4E6DF] bg-white px-2.5 py-1 text-[11px] font-extrabold text-[#114B3C] hover:bg-[#114B3C] hover:text-white transition cursor-pointer"
-              >
-                <BarChart3 className="h-3.5 w-3.5" />
-                Analyse complète &amp; StatCan QC
-              </button>
-            )}
-          </div>
+            );
+          })()}
         </div>
 
         {/* Smart Pantry Strip (#3 Integration) */}
@@ -1697,6 +1746,14 @@ export function FavoritesView({
                 const offerUnitBadge =
                   formatUnitBadge(offer.item.unitInfo, weightUnit) ??
                   convertWeightBadgeText(offer.anatomy.unitPriceBadge, weightUnit);
+                const offerHistBadge = formatHistoryVerdictBadge(
+                  offer.item.historyVerdict,
+                  weightUnit
+                );
+                const offerHistDetail = formatHistoryVerdictDetail(
+                  offer.item.historyVerdict,
+                  weightUnit
+                );
                 const openOffer = () => {
                   if (onPeekOffers) {
                     onPeekOffers(
@@ -1784,6 +1841,21 @@ export function FavoritesView({
                               {offerUnitBadge}
                             </span>
                           )}
+                        {offerHistBadge && (
+                          <span
+                            data-testid="favorite-offer-history-badge"
+                            title={offerHistDetail ?? undefined}
+                            className={`rounded border px-1.5 py-0.2 text-[10px] font-bold ${
+                              offerHistBadge.tone === "green"
+                                ? "border-[#B6DDD0] bg-[#E6F2EE] text-[#114B3C]"
+                                : offerHistBadge.tone === "red"
+                                  ? "border-[#F2C3B5] bg-[#FCECE7] text-[#B83B19]"
+                                  : "border-[#ECD5A6] bg-[#FDF4E3] text-[#8F5D0B]"
+                            }`}
+                          >
+                            {offerHistBadge.label}
+                          </span>
+                        )}
                       </div>
                     </div>
 

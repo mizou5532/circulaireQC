@@ -5,11 +5,13 @@ import { formatCAD } from "@/lib/pricing";
 import type { PriceHistoryPoint } from "@/lib/types";
 
 interface PriceChartProps {
-  history: PriceHistoryPoint[];
+  history: Array<PriceHistoryPoint & { rawPrice?: number }>;
   medianPrice: number | null;
   currentPrice: number | null;
   regularPrice?: number | null;
   variant?: "smooth" | "step";
+  unitSuffix?: string;
+  basisLabel?: string | null;
 }
 
 export function PriceChart({
@@ -18,6 +20,8 @@ export function PriceChart({
   currentPrice,
   regularPrice = null,
   variant = "smooth",
+  unitSuffix = "",
+  basisLabel = null,
 }: PriceChartProps) {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
 
@@ -31,7 +35,7 @@ export function PriceChart({
 
   const width = 640;
   const height = 215;
-  const padLeft = 56;
+  const padLeft = unitSuffix ? 86 : 56;
   const padRight = 22;
   const padTop = 20;
   const padBottom = 34;
@@ -43,7 +47,8 @@ export function PriceChart({
 
   const rawMin = Math.min(...prices);
   const rawMax = Math.max(...prices);
-  const spread = Math.max(0.6, rawMax - rawMin);
+  const minSpread = unitSuffix ? 0.12 : 0.6;
+  const spread = Math.max(minSpread, rawMax - rawMin);
   const minVal = Math.max(0, rawMin - spread * 0.16);
   const maxVal = rawMax + spread * 0.16;
 
@@ -97,8 +102,9 @@ export function PriceChart({
       ? points[hoveredIdx]
       : points[points.length - 1];
 
-  const strokeColor = variant === "step" ? "#1E40AF" : "#114B3C";
+  const strokeColor = variant === "step" ? "var(--brand-ink, #1E40AF)" : "var(--brand-ink, #114B3C)";
   const gradientId = variant === "step" ? "qcPriceAreaStep" : "qcPriceAreaSmooth";
+  const formatVal = (v: number | null) => `${formatCAD(v)}${unitSuffix}`;
 
   const sourceBadge =
     activePoint.sourceType === "statcan_qc"
@@ -107,51 +113,84 @@ export function PriceChart({
           dot: "bg-[#0E5A6F]",
           label: "Statistique Canada · Moy. QC",
         }
-      : activePoint.sourceType === "regular_price"
+      : activePoint.sourceType === "shelf_regular"
         ? {
             cls: "bg-[#FCECE7] text-[#B83B19]",
             dot: "bg-[#D94E28]",
-            label: "Tarif régulier",
+            label: "Prix rég. rayon",
           }
-        : activePoint.isRealSnapshot
+        : activePoint.sourceType === "regular_price"
           ? {
-              cls: "bg-[#E6F2EE] text-[#114B3C]",
-              dot: "bg-[#114B3C]",
-              label: "Relevé CirculaireQC",
+              cls: "bg-[#FCECE7] text-[#B83B19]",
+              dot: "bg-[#D94E28]",
+              label: "Tarif régulier",
             }
-          : {
-              cls: "bg-[#EFEAE0] text-[#535C57]",
-              dot: "bg-[#8A8F89]",
-              label: "Prix observé",
-            };
+          : activePoint.isRealSnapshot
+            ? {
+                cls: "bg-[#E6F2EE] text-[#114B3C]",
+                dot: "bg-[#114B3C]",
+                label: "Relevé CirculaireQC",
+              }
+            : {
+                cls: "bg-[#EFEAE0] text-[#535C57]",
+                dot: "bg-[#8A8F89]",
+                label: "Prix observé",
+              };
+
+  const showRawPackHint = Boolean(
+    unitSuffix &&
+      typeof activePoint.rawPrice === "number" &&
+      Number.isFinite(activePoint.rawPrice) &&
+      Math.abs(activePoint.rawPrice - activePoint.price) > 0.02
+  );
 
   return (
-    <div className="relative select-none">
+    <div className="relative select-none" data-testid="price-chart">
       {/* Live readout strip above SVG */}
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs">
-        <div className="flex items-center gap-2 text-[#181C1A]">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[#181C1A]">
           <span className="font-semibold">{activePoint.label}</span>
           <span
+            data-testid="price-chart-readout"
             className="font-mono font-bold text-sm tabular-nums"
             style={{ color: strokeColor }}
           >
-            {formatCAD(activePoint.price)}
+            {formatVal(activePoint.price)}
           </span>
+          {showRawPackHint && (
+            <span className="text-[11px] font-mono text-[#7F8782]">
+              ({formatCAD(activePoint.rawPrice)})
+            </span>
+          )}
           <span className="text-[#535C57]">· {activePoint.merchant}</span>
         </div>
-        <span
-          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${sourceBadge.cls}`}
-        >
-          <span className={`h-1.5 w-1.5 rounded-full ${sourceBadge.dot}`} />
-          {sourceBadge.label}
-        </span>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {basisLabel && (
+            <span
+              data-testid="price-chart-basis"
+              className="inline-flex items-center rounded-full bg-[#E6F2EE] px-2 py-0.5 text-[10px] font-extrabold text-[#114B3C]"
+            >
+              Comparé {basisLabel}
+            </span>
+          )}
+          <span
+            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${sourceBadge.cls}`}
+          >
+            <span className={`h-1.5 w-1.5 rounded-full ${sourceBadge.dot}`} />
+            {sourceBadge.label}
+          </span>
+        </div>
       </div>
 
       <svg
         viewBox={`0 0 ${width} ${height}`}
         className="w-full h-auto overflow-visible"
         role="img"
-        aria-label="Graphique d'évolution du prix"
+        aria-label={
+          basisLabel
+            ? `Graphique d'évolution du prix (${basisLabel})`
+            : "Graphique d'évolution du prix"
+        }
       >
         <defs>
           <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
@@ -170,16 +209,16 @@ export function PriceChart({
                 x2={width - padRight}
                 y1={y}
                 y2={y}
-                stroke="#E5DFD3"
+                stroke="var(--border-warm, #E5DFD3)"
                 strokeDasharray="3 3"
               />
               <text
                 x={padLeft - 8}
                 y={y + 4}
                 textAnchor="end"
-                className="fill-[#7F8782] text-[11px] font-mono"
+                className="fill-[#7F8782] text-[10px] font-mono"
               >
-                {tick.toFixed(2).replace(".", ",")}$
+                {tick.toFixed(2).replace(".", ",")}${unitSuffix}
               </text>
             </g>
           );
@@ -204,7 +243,7 @@ export function PriceChart({
               textAnchor="start"
               className="fill-[#D94E28] text-[10px] font-semibold"
             >
-              Prix rég. {formatCAD(regularPrice)}
+              Prix rég. {formatVal(regularPrice)}
             </text>
           </g>
         )}
@@ -227,7 +266,7 @@ export function PriceChart({
               textAnchor="end"
               className="fill-[#B87A14] text-[10px] font-semibold"
             >
-              Médiane {formatCAD(medianPrice)}
+              Médiane {formatVal(medianPrice)}
             </text>
           </g>
         )}
@@ -269,11 +308,13 @@ export function PriceChart({
                     ? "#D94E28"
                     : p.sourceType === "statcan_qc"
                       ? "#0E5A6F"
-                      : p.sourceType === "regular_price"
-                        ? "#B87A14"
-                        : strokeColor
+                      : p.sourceType === "shelf_regular"
+                        ? "#D94E28"
+                        : p.sourceType === "regular_price"
+                          ? "#B87A14"
+                          : strokeColor
                 }
-                stroke="#FFFFFF"
+                stroke="var(--bg-card, #FFFFFF)"
                 strokeWidth={isLast || isHovered ? 2.5 : 1.75}
               />
               {/* Invisible wide touch/hover column */}

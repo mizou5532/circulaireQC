@@ -1,40 +1,79 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getDatabaseSummaryStatsStore, recordPriceSnapshotsStore } from "@/lib/storage";
-import { fetchFlyerDetail, fetchFlyersByPostalCode, sanitizePostalCode } from "@/lib/flipp";
+import {
+  enrichItemsWithDetails,
+  fetchFlyerDetail,
+  fetchFlyersByPostalCode,
+  sanitizePostalCode,
+} from "@/lib/flipp";
+import {
+  pickItemsForDetailEnrichment,
+  selectFlyersForHistorySync,
+  verifySyncFlyersSecret,
+} from "@/lib/sync-flyers";
+import type { FlyerItem } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 export async function POST(request: NextRequest) {
   try {
+    if (!verifySyncFlyersSecret(request.headers.get("authorization"))) {
+      return NextResponse.json(
+        { error: "Autorisation invalide pour la synchronisation." },
+        { status: 401 }
+      );
+    }
+
     const body = (await request.json().catch(() => ({}))) as {
       postalCode?: string;
       limit?: number;
+      enrichLimit?: number;
     };
     const postalCode = sanitizePostalCode(body.postalCode);
-    const limit = Math.min(Math.max(Number(body.limit ?? 8), 1), 20);
+    const limit = Math.min(Math.max(Number(body.limit ?? 20) || 20, 1), 30);
+    const enrichLimit = Math.min(Math.max(Number(body.enrichLimit ?? 60) || 0, 0), 150);
 
     const { flyers } = await fetchFlyersByPostalCode(postalCode, true);
-    const majorFlyers = flyers.filter((f) => f.isMajorQuebecGrocery).slice(0, limit);
+    const majorFlyers = selectFlyersForHistorySync(flyers, limit);
 
     let flyersSynced = 0;
-    let itemsRecorded = 0;
     const syncedMerchants: string[] = [];
+    const collectedItems: FlyerItem[] = [];
 
-    for (let i = 0; i < majorFlyers.length; i += 3) {
-      const batch = majorFlyers.slice(i, i + 3);
+    for (let i = 0; i < majorFlyers.length; i += 4) {
+      const batch = majorFlyers.slice(i, i + 4);
       const results = await Promise.allSettled(
         batch.map((f) => fetchFlyerDetail(f.id, postalCode))
       );
       for (const res of results) {
         if (res.status === "fulfilled") {
-          const inserted = await recordPriceSnapshotsStore(res.value.items, postalCode);
-          itemsRecorded += inserted;
+          collectedItems.push(...res.value.items);
           flyersSynced += 1;
           syncedMerchants.push(res.value.flyer.merchant);
         }
       }
     }
 
+    let enrichedCount = 0;
+    let itemsToRecord = collectedItems;
+    if (enrichLimit > 0 && collectedItems.length > 0) {
+      const targets = pickItemsForDetailEnrichment(collectedItems, enrichLimit);
+      if (targets.length > 0) {
+        const enriched = await enrichItemsWithDetails(targets, postalCode, {
+          maxItems: enrichLimit,
+          concurrency: 16,
+          timeoutMs: 3500,
+        });
+        const enrichedById = new Map(enriched.items.map((it) => [it.id, it]));
+        enrichedCount = enriched.items.length - enriched.failedCount;
+        itemsToRecord = collectedItems.map((it) => enrichedById.get(it.id) ?? it);
+      }
+    }
+
+    const itemsRecorded = await recordPriceSnapshotsStore(itemsToRecord, postalCode, {
+      allowUpdate: enrichedCount > 0,
+    });
     const dbStats = await getDatabaseSummaryStatsStore();
 
     return NextResponse.json({
@@ -42,6 +81,7 @@ export async function POST(request: NextRequest) {
       postalCode,
       flyersSynced,
       itemsRecorded,
+      enrichedCount,
       syncedMerchants,
       dbStats,
     });

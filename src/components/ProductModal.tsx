@@ -41,6 +41,11 @@ import { analyticsCacheKey, analyticsRequestParams } from "@/lib/analytics-reque
 import { DEAL_TIER_VERDICT, dealTierFromScore10 } from "@/lib/deal-score";
 import { formatScore10, offerScore10 } from "@/lib/offer-score";
 import {
+  formatHistoryVerdictBadge,
+  formatHistoryVerdictDetail,
+  projectHistoryForDisplay,
+} from "@/lib/price-history";
+import {
   getAisleEmoji,
   getFoodEmoji,
   resolveStoreProductUrl,
@@ -483,27 +488,50 @@ export function ProductModal({
         ? Math.abs(analytics.percentVsRegular)
         : null));
 
-  // Scope-aware chart & statistics (Market QC vs This Store only)
+  // Scope-aware chart & statistics (Market QC vs This Store only), unit-projected when formats differ!
   const activeHistory =
     chartScope === "store" && analytics?.storeHistory?.length
       ? analytics.storeHistory
       : (analytics?.history ?? []);
-  const activeMinPrice =
+  const rawMinPrice =
     chartScope === "store" && analytics?.storeStats
       ? analytics.storeStats.minPrice
       : (analytics?.minPrice ?? null);
-  const activeMedianPrice =
+  const rawMedianPrice =
     chartScope === "store" && analytics?.storeStats
       ? analytics.storeStats.medianPrice
       : (analytics?.medianPrice ?? null);
-  const activeMaxPrice =
+  const rawMaxPrice =
     chartScope === "store" && analytics?.storeStats
       ? analytics.storeStats.maxPrice
       : (analytics?.maxPrice ?? null);
-  const activeRegularPrice =
+  const rawRegularPrice =
     chartScope === "store" && analytics?.storeStats
       ? analytics.storeStats.regularPrice
       : effectiveRegularPrice;
+
+  const projectedHistory = projectHistoryForDisplay(activeHistory, {
+    weightUnit,
+    targetUnitInfo: effectiveItemUnit,
+    currentPrice: analytics?.currentPrice ?? item.price,
+    regularPrice: rawRegularPrice,
+  });
+
+  const isUnitHistoryMode = projectedHistory.mode === "unit";
+  const chartUnitSuffix = isUnitHistoryMode ? projectedHistory.unitSuffix : priceUnitSuffix;
+  const activeMinPrice = isUnitHistoryMode ? projectedHistory.minValue : rawMinPrice;
+  const activeMedianPrice = isUnitHistoryMode ? projectedHistory.medianValue : rawMedianPrice;
+  const activeMaxPrice = isUnitHistoryMode ? projectedHistory.maxValue : rawMaxPrice;
+  const activeCurrentMetric = isUnitHistoryMode
+    ? (projectedHistory.currentValue ?? analytics?.currentPrice ?? null)
+    : (analytics?.currentPrice ?? null);
+  const activeRegularPrice = isUnitHistoryMode
+    ? projectedHistory.regularValue
+    : rawRegularPrice;
+
+  const modalHistoryVerdict = analytics?.historyVerdict ?? item.historyVerdict ?? null;
+  const modalHistoryBadge = formatHistoryVerdictBadge(modalHistoryVerdict, weightUnit);
+  const modalHistoryDetail = formatHistoryVerdictDetail(modalHistoryVerdict, weightUnit);
 
   // Audit déc. 2026 (§6.1) : la note, le verdict et la couleur viennent du même chiffre que la carte.
   const verdictStyle =
@@ -517,20 +545,21 @@ export function ProductModal({
 
   // Price gauge calculation for "Essentiel" (Glouton-style) view
   const gaugeRange = (() => {
-    if (!analytics || analytics.currentPrice === null || isRebateOnly) return null;
-    const low = Math.min(activeMinPrice ?? analytics.currentPrice, analytics.currentPrice);
+    if (!analytics || activeCurrentMetric === null || isRebateOnly) return null;
+    const low = Math.min(activeMinPrice ?? activeCurrentMetric, activeCurrentMetric);
     const highCandidates = [
-      activeMaxPrice ?? analytics.currentPrice,
+      activeMaxPrice ?? activeCurrentMetric,
       activeRegularPrice ?? 0,
-      analytics.currentPrice,
+      activeCurrentMetric,
     ].filter((v) => v > 0);
-    const high = Math.max(...highCandidates, low + 0.5);
+    const minSpan = isUnitHistoryMode ? 0.1 : 0.5;
+    const high = Math.max(...highCandidates, low + minSpan);
     const pct = (val: number) =>
       Math.max(2, Math.min(98, ((val - low) / (high - low || 1)) * 100));
     return {
       low,
       high,
-      currentPct: pct(analytics.currentPrice),
+      currentPct: pct(activeCurrentMetric),
       medianPct: activeMedianPrice !== null ? pct(activeMedianPrice) : null,
     };
   })();
@@ -1440,7 +1469,7 @@ export function ProductModal({
 
                 {/* 3 Display Styles Switcher */}
                 <div
-                  className="inline-flex rounded-xl bg-[#EFEAE0] p-1 border border-[#E5DFD3]"
+                  className="inline-flex flex-wrap max-w-full rounded-xl bg-[#EFEAE0] p-1 border border-[#E5DFD3]"
                   role="group"
                   aria-label="Style d'affichage des statistiques"
                 >
@@ -1485,9 +1514,33 @@ export function ProductModal({
               </div>
             </div>
 
+            {/* Option C: Historical Verdict Banner (All-time low / Cheaper before / Shelf regular trap) */}
+            {modalHistoryBadge && modalHistoryDetail && !isRebateOnly && (
+              <div
+                data-testid="modal-history-verdict"
+                className={`rounded-xl border px-3.5 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2 ${
+                  modalHistoryBadge.tone === "green"
+                    ? "border-[#B6DDD0] bg-[#E6F2EE] text-[#114B3C]"
+                    : modalHistoryBadge.tone === "red"
+                      ? "border-[#F2C3B5] bg-[#FCECE7] text-[#B83B19]"
+                      : "border-[#ECD5A6] bg-[#FDF4E3] text-[#8F5D0B]"
+                }`}
+              >
+                <div className="flex flex-wrap items-center gap-2 min-w-0">
+                  <span className="font-extrabold">{modalHistoryBadge.label}</span>
+                  <span className="opacity-90">{modalHistoryDetail}</span>
+                </div>
+                {projectedHistory.basisLabel && (
+                  <span className="rounded-full bg-white/90 px-2 py-0.5 text-[10px] font-extrabold text-[#114B3C] shrink-0">
+                    Base {projectedHistory.basisLabel}
+                  </span>
+                )}
+              </div>
+            )}
+
             {/* Store-Specific Clarity Banner */}
             {chartScope === "store" && analytics && !isRebateOnly && (
-              <div className="rounded-xl bg-[#F3FAF7] border border-[#B6DDD0] px-3.5 py-2.5 text-xs text-[#0D3D30] flex flex-wrap items-center justify-between gap-2">
+              <div className="rounded-xl bg-[#F3FAF7] border border-[#B6DDD0] px-3.5 py-2.5 text-xs text-[#114B3C] flex flex-wrap items-center justify-between gap-2">
                 <span>
                   <strong>🏪 Suivi chez {item.merchant} :</strong>{" "}
                   {analytics.storeStats?.regularPrice &&
@@ -1515,8 +1568,8 @@ export function ProductModal({
                   ) : (analytics.storeStats?.realSnapshotCount ?? 0) >= 2 ? (
                     <>
                       {analytics.storeStats?.realSnapshotCount} relevés archivés chez {item.merchant}{" "}
-                      (min {formatCAD(analytics.storeStats?.minPrice)} · médiane{" "}
-                      {formatCAD(analytics.storeStats?.medianPrice)}).
+                      (min {formatCAD(activeMinPrice)}{chartUnitSuffix} · médiane{" "}
+                      {formatCAD(activeMedianPrice)}{chartUnitSuffix}).
                     </>
                   ) : (
                     <>
@@ -1557,7 +1610,7 @@ export function ProductModal({
                             {verdictLabel}
                           </span>
                           {analytics.percentVsRegular !== null && analytics.percentVsRegular < 0 && (
-                            <span className="rounded-full bg-white/80 px-2.5 py-0.5 text-xs font-extrabold">
+                            <span className="rounded-full bg-white/90 px-2.5 py-0.5 text-xs font-extrabold">
                               -{Math.abs(analytics.percentVsRegular)} % vs prix régulier
                             </span>
                           )}
@@ -1576,49 +1629,51 @@ export function ProductModal({
 
                     {/* Visual Price Position Gauge */}
                     {gaugeRange && (
-                      <div className="rounded-2xl bg-[#FAF8F4] border border-[#EFEAE0] p-4 space-y-3">
-                        <div className="flex items-center justify-between text-xs font-bold text-[#535C57]">
+                      <div className="rounded-2xl bg-[#FAF8F4] border border-[#EFEAE0] p-4 space-y-3 overflow-hidden">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-[#535C57]">
                           <span>
                             Position du prix actuel (
-                            {chartScope === "store" ? `chez ${item.merchant}` : "marché QC"})
+                            {chartScope === "store" ? `chez ${item.merchant}` : "marché QC"}
+                            {projectedHistory.basisLabel ? ` · ${projectedHistory.basisLabel}` : ""})
                           </span>
                           <span className="font-mono text-[#114B3C]">
-                            Actuel : {formatCAD(analytics.currentPrice)}
+                            Actuel : {formatCAD(activeCurrentMetric)}{chartUnitSuffix}
                           </span>
                         </div>
-                        <div className="relative pt-5 pb-2">
+                        <div className="relative pt-6 pb-2">
                           <div className="h-3 w-full rounded-full bg-gradient-to-r from-[#114B3C] via-[#EAB308] to-[#D94E28]/80" />
                           {/* Median marker */}
                           {gaugeRange.medianPct !== null && (
                             <div
-                              className="absolute top-4 -translate-x-1/2 flex flex-col items-center"
+                              className="absolute top-5 -translate-x-1/2 flex flex-col items-center"
                               style={{ left: `${gaugeRange.medianPct}%` }}
                             >
                               <div className="h-5 w-0.5 bg-[#181C1A]/50" />
                             </div>
                           )}
-                          {/* Current price pin */}
-                          <div
-                            className="absolute top-0 -translate-x-1/2 flex flex-col items-center"
-                            style={{ left: `${gaugeRange.currentPct}%` }}
+                          {/* Current price pill clamped inside card width so 320px never clips */}
+                          <span
+                            className="absolute top-0 -translate-x-1/2 rounded-md bg-[#181C1A] px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-white shadow whitespace-nowrap"
+                            style={{ left: `${Math.max(16, Math.min(84, gaugeRange.currentPct))}%` }}
                           >
-                            <span className="rounded-md bg-[#181C1A] px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-white shadow">
-                              {formatCAD(analytics.currentPrice)}
-                            </span>
-                            <div className="h-3 w-0.5 bg-[#181C1A]" />
-                          </div>
+                            {formatCAD(activeCurrentMetric)}{chartUnitSuffix}
+                          </span>
+                          <div
+                            className="absolute top-5 -translate-x-1/2 h-3.5 w-0.5 bg-[#181C1A]"
+                            style={{ left: `${gaugeRange.currentPct}%` }}
+                          />
                         </div>
                         <div className="grid grid-cols-3 gap-2 text-xs pt-1">
                           <div>
                             <div className="text-[10px] text-[#7F8782]">Plus bas observé</div>
                             <div className="font-mono font-extrabold text-[#114B3C]">
-                              {formatCAD(activeMinPrice)}{priceUnitSuffix}
+                              {formatCAD(activeMinPrice)}{chartUnitSuffix}
                             </div>
                           </div>
                           <div className="text-center">
                             <div className="text-[10px] text-[#7F8782]">Médiane</div>
                             <div className="font-mono font-extrabold text-[#181C1A]">
-                              {formatCAD(activeMedianPrice)}{priceUnitSuffix}
+                              {formatCAD(activeMedianPrice)}{chartUnitSuffix}
                             </div>
                           </div>
                           <div className="text-right">
@@ -1626,7 +1681,7 @@ export function ProductModal({
                               {activeRegularPrice ? "Prix régulier" : "Plus haut observé"}
                             </div>
                             <div className="font-mono font-extrabold text-[#535C57]">
-                              {formatCAD(activeRegularPrice ?? activeMaxPrice)}
+                              {formatCAD(activeRegularPrice ?? activeMaxPrice)}{chartUnitSuffix}
                             </div>
                           </div>
                         </div>
@@ -1642,7 +1697,7 @@ export function ProductModal({
                       <div
                         className={`md:col-span-6 rounded-xl border p-3.5 flex items-center gap-3.5 ${verdictStyle}`}
                       >
-                        <div className="flex h-12 w-12 shrink-0 flex-col items-center justify-center rounded-xl bg-white/85 font-mono font-extrabold text-lg tabular-nums">
+                        <div className="flex h-12 w-12 shrink-0 flex-col items-center justify-center rounded-xl bg-white/90 font-mono font-extrabold text-lg tabular-nums">
                           {formatScore10(score10)}
                           <span className="text-[9px] font-sans font-semibold uppercase tracking-wide opacity-70">
                             /10
@@ -1659,18 +1714,18 @@ export function ProductModal({
                         </div>
                       </div>
 
-                      <div className="md:col-span-6 grid grid-cols-3 gap-2.5">
-                        <div className="rounded-xl bg-[#F7F5F0] border border-[#E5DFD3] p-3">
+                      <div className="md:col-span-6 grid grid-cols-2 min-[380px]:grid-cols-3 gap-2">
+                        <div className="rounded-xl bg-[#F7F5F0] border border-[#E5DFD3] p-2.5 sm:p-3">
                           <div className="text-[11px] font-medium text-[#535C57]">Plus bas</div>
-                          <div className="mt-0.5 font-mono text-base font-extrabold text-[#114B3C] tabular-nums">
-                            {formatCAD(activeMinPrice)}{priceUnitSuffix}
+                          <div className="mt-0.5 font-mono text-sm sm:text-base font-extrabold text-[#114B3C] tabular-nums">
+                            {formatCAD(activeMinPrice)}{chartUnitSuffix}
                           </div>
                           <div className="text-[10px] text-[#7F8782]">vérifié</div>
                         </div>
-                        <div className="rounded-xl bg-[#F7F5F0] border border-[#E5DFD3] p-3">
+                        <div className="rounded-xl bg-[#F7F5F0] border border-[#E5DFD3] p-2.5 sm:p-3">
                           <div className="text-[11px] font-medium text-[#535C57]">Médiane</div>
-                          <div className="mt-0.5 font-mono text-base font-extrabold text-[#181C1A] tabular-nums">
-                            {formatCAD(activeMedianPrice)}{priceUnitSuffix}
+                          <div className="mt-0.5 font-mono text-sm sm:text-base font-extrabold text-[#181C1A] tabular-nums">
+                            {formatCAD(activeMedianPrice)}{chartUnitSuffix}
                           </div>
                           <div className="text-[10px] text-[#7F8782]">
                             {analytics.estimatedPromoCycleWeeks
@@ -1678,12 +1733,12 @@ export function ProductModal({
                               : "cycle en cours d'observation"}
                           </div>
                         </div>
-                        <div className="rounded-xl bg-[#F7F5F0] border border-[#E5DFD3] p-3">
+                        <div className="col-span-2 min-[380px]:col-span-1 rounded-xl bg-[#F7F5F0] border border-[#E5DFD3] p-2.5 sm:p-3">
                           <div className="text-[11px] font-medium text-[#535C57]">
                             {activeRegularPrice ? "Prix rég." : "Plus haut"}
                           </div>
-                          <div className="mt-0.5 font-mono text-base font-extrabold text-[#535C57] tabular-nums">
-                            {formatCAD(activeRegularPrice ?? activeMaxPrice)}
+                          <div className="mt-0.5 font-mono text-sm sm:text-base font-extrabold text-[#535C57] tabular-nums">
+                            {formatCAD(activeRegularPrice ?? activeMaxPrice)}{chartUnitSuffix}
                           </div>
                           <div className="text-[10px] text-[#7F8782]">
                             {activeRegularPrice ? "tarif normal" : "observé"}
@@ -1694,11 +1749,13 @@ export function ProductModal({
 
                     <div className="rounded-xl bg-[#FAF8F4] border border-[#EFEAE0] p-3.5">
                       <PriceChart
-                        history={activeHistory}
+                        history={projectedHistory.points}
                         medianPrice={activeMedianPrice}
-                        currentPrice={analytics.currentPrice}
+                        currentPrice={activeCurrentMetric}
                         regularPrice={activeRegularPrice}
                         variant="smooth"
+                        unitSuffix={projectedHistory.unitSuffix}
+                        basisLabel={projectedHistory.basisLabel}
                       />
                     </div>
                   </>
@@ -1710,8 +1767,8 @@ export function ProductModal({
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                       <div className="rounded-xl bg-[#F3FAF7] border border-[#B6DDD0] p-3">
                         <div className="text-[11px] font-semibold text-[#114B3C]">Plus bas</div>
-                        <div className="mt-0.5 font-mono text-lg font-extrabold text-[#114B3C] tabular-nums">
-                          {formatCAD(activeMinPrice)}{priceUnitSuffix}
+                        <div className="mt-0.5 font-mono text-base sm:text-lg font-extrabold text-[#114B3C] tabular-nums">
+                          {formatCAD(activeMinPrice)}{chartUnitSuffix}
                         </div>
                         <div className="text-[10px] text-[#535C57]">
                           Note {formatScore10(score10)}/10
@@ -1719,35 +1776,42 @@ export function ProductModal({
                       </div>
                       <div className="rounded-xl bg-[#FAF8F4] border border-[#E5DFD3] p-3">
                         <div className="text-[11px] font-semibold text-[#535C57]">Médiane</div>
-                        <div className="mt-0.5 font-mono text-lg font-extrabold text-[#181C1A] tabular-nums">
-                          {formatCAD(activeMedianPrice)}{priceUnitSuffix}
+                        <div className="mt-0.5 font-mono text-base sm:text-lg font-extrabold text-[#181C1A] tabular-nums">
+                          {formatCAD(activeMedianPrice)}{chartUnitSuffix}
                         </div>
                         <div className="text-[10px] text-[#7F8782]">
-                          {analytics.percentVsMedian !== null && chartScope === "market"
-                            ? `${analytics.percentVsMedian > 0 ? "+" : ""}${analytics.percentVsMedian} % vs actuel`
-                            : analytics.estimatedPromoCycleWeeks
+                          {(() => {
+                            const activePctVsMedian =
+                              activeCurrentMetric !== null && activeMedianPrice && activeMedianPrice > 0
+                                ? Math.round(((activeCurrentMetric - activeMedianPrice) / activeMedianPrice) * 100)
+                                : null;
+                            if (activePctVsMedian !== null && chartScope === "market") {
+                              return `${activePctVsMedian > 0 ? "+" : ""}${activePctVsMedian} % vs actuel`;
+                            }
+                            return analytics.estimatedPromoCycleWeeks
                               ? `cycle ~${analytics.estimatedPromoCycleWeeks} sem.`
-                              : "cycle en cours d'observation"}
+                              : "cycle en cours d'observation";
+                          })()}
                         </div>
                       </div>
                       <div className="rounded-xl bg-[#FAF8F4] border border-[#E5DFD3] p-3">
                         <div className="text-[11px] font-semibold text-[#535C57]">Plus haut</div>
-                        <div className="mt-0.5 font-mono text-lg font-extrabold text-[#535C57] tabular-nums">
-                          {formatCAD(activeMaxPrice)}{priceUnitSuffix}
+                        <div className="mt-0.5 font-mono text-base sm:text-lg font-extrabold text-[#535C57] tabular-nums">
+                          {formatCAD(activeMaxPrice)}{chartUnitSuffix}
                         </div>
                         <div className="text-[10px] text-[#7F8782]">dans la fenêtre</div>
                       </div>
                       <div className="rounded-xl bg-[#FFF6F2] border border-[#F2C3B5] p-3">
                         <div className="text-[11px] font-semibold text-[#B83B19]">Prix régulier</div>
-                        <div className="mt-0.5 font-mono text-lg font-extrabold text-[#D94E28] tabular-nums">
-                          {activeRegularPrice ? formatCAD(activeRegularPrice) : "—"}
+                        <div className="mt-0.5 font-mono text-base sm:text-lg font-extrabold text-[#D94E28] tabular-nums">
+                          {activeRegularPrice ? `${formatCAD(activeRegularPrice)}${chartUnitSuffix}` : "—"}
                         </div>
                         <div className="text-[10px] text-[#7F8782]">
                           {activeRegularPrice &&
-                          analytics.currentPrice !== null &&
-                          activeRegularPrice > analytics.currentPrice
+                          activeCurrentMetric !== null &&
+                          activeRegularPrice > activeCurrentMetric
                             ? `-${Math.round(
-                                ((activeRegularPrice - analytics.currentPrice) /
+                                ((activeRegularPrice - activeCurrentMetric) /
                                   activeRegularPrice) *
                                   100
                               )} % d'économie`
@@ -1759,19 +1823,22 @@ export function ProductModal({
                     {/* Keepa-style Step Chart */}
                     <div className="rounded-xl bg-[#FAF8F4] border border-[#EFEAE0] p-3.5">
                       <PriceChart
-                        history={activeHistory}
+                        history={projectedHistory.points}
                         medianPrice={activeMedianPrice}
-                        currentPrice={analytics.currentPrice}
+                        currentPrice={activeCurrentMetric}
                         regularPrice={activeRegularPrice}
                         variant="step"
+                        unitSuffix={projectedHistory.unitSuffix}
+                        basisLabel={projectedHistory.basisLabel}
                       />
                     </div>
 
                     {/* Detailed Verified Observations Table */}
                     <div className="rounded-xl border border-[#E5DFD3] bg-white overflow-hidden">
-                      <div className="flex items-center justify-between bg-[#F7F5F0] px-3.5 py-2 border-b border-[#E5DFD3]">
+                      <div className="flex flex-wrap items-center justify-between gap-2 bg-[#F7F5F0] px-3.5 py-2 border-b border-[#E5DFD3]">
                         <span className="text-xs font-extrabold text-[#181C1A]">
-                          Journal des relevés vérifiés ({activeHistory.length})
+                          Journal des relevés vérifiés ({projectedHistory.points.length})
+                          {projectedHistory.basisLabel ? ` · ${projectedHistory.basisLabel}` : ""}
                         </span>
                         {analytics.rejectedOutlierCount > 0 && (
                           <span className="inline-flex items-center gap-1 rounded-full bg-[#E6F2EE] px-2 py-0.5 text-[10px] font-bold text-[#114B3C]">
@@ -1787,16 +1854,20 @@ export function ProductModal({
                             <tr>
                               <th className="px-3.5 py-2">Date</th>
                               <th className="px-3.5 py-2">Bannière / Source</th>
-                              <th className="px-3.5 py-2 text-right">Prix</th>
+                              <th className="px-3.5 py-2 text-right">
+                                {projectedHistory.unitSuffix ? `Prix (${projectedHistory.unitSuffix.slice(1)})` : "Prix"}
+                              </th>
                               <th className="px-3.5 py-2 text-right">Écart vs actuel</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-[#EFEAE0]">
-                            {[...activeHistory].reverse().map((pt, idx) => {
+                            {[...projectedHistory.points].reverse().map((pt, idx) => {
                               const diff =
-                                analytics.currentPrice !== null
-                                  ? Math.round((pt.price - analytics.currentPrice) * 100) / 100
+                                activeCurrentMetric !== null
+                                  ? Math.round((pt.displayPrice - activeCurrentMetric) * 100) / 100
                                   : null;
+                              const showPack =
+                                isUnitHistoryMode && Math.abs(pt.rawPrice - pt.displayPrice) > 0.02;
                               return (
                                 <tr key={`${pt.date}-${idx}`} className="hover:bg-[#FAF8F4]">
                                   <td className="px-3.5 py-2 font-medium text-[#535C57]">
@@ -1804,17 +1875,27 @@ export function ProductModal({
                                   </td>
                                   <td className="px-3.5 py-2 font-semibold text-[#181C1A]">
                                     {pt.merchant}
+                                    {pt.sourceType === "shelf_regular" && (
+                                      <span className="ml-1.5 rounded bg-[#FCECE7] px-1.5 py-0.2 text-[9px] font-bold text-[#B83B19]">
+                                        Rayon
+                                      </span>
+                                    )}
                                   </td>
                                   <td className="px-3.5 py-2 text-right font-mono font-bold text-[#114B3C]">
-                                    {formatCAD(pt.price)}
+                                    {formatCAD(pt.displayPrice)}{projectedHistory.unitSuffix}
+                                    {showPack && (
+                                      <span className="ml-1 text-[10px] font-normal text-[#7F8782]">
+                                        ({formatCAD(pt.rawPrice)})
+                                      </span>
+                                    )}
                                   </td>
                                   <td className="px-3.5 py-2 text-right font-mono">
                                     {diff === null || Math.abs(diff) < 0.01 ? (
                                       <span className="text-[#7F8782]">=</span>
                                     ) : diff > 0 ? (
-                                      <span className="text-[#114B3C]">+{formatCAD(diff)}</span>
+                                      <span className="text-[#114B3C]">+{formatCAD(diff)}{projectedHistory.unitSuffix}</span>
                                     ) : (
-                                      <span className="text-[#D94E28]">{formatCAD(diff)}</span>
+                                      <span className="text-[#D94E28]">{formatCAD(diff)}{projectedHistory.unitSuffix}</span>
                                     )}
                                   </td>
                                 </tr>
@@ -1838,7 +1919,7 @@ export function ProductModal({
                         {(analytics.storeStats?.realSnapshotCount ?? 0) > 1 ? "s" : ""} archivé
                         {(analytics.storeStats?.realSnapshotCount ?? 0) > 1 ? "s" : ""} pour cette
                         bannière (notre robot enregistre automatiquement les nouveaux circulaires
-                        chaque jeudi).
+                        chaque semaine).
                       </>
                     ) : analytics.dataSourceMode === "verified" ? (
                       <>
@@ -1873,13 +1954,24 @@ export function ProductModal({
                         actifs et le tarif régulier observé ({analytics.realSnapshotCount} relevé
                         {analytics.realSnapshotCount > 1 ? "s" : ""} archivé
                         {analytics.realSnapshotCount > 1 ? "s" : ""} — la courbe s&apos;enrichit
-                        automatiquement chaque jeudi).
+                        automatiquement chaque semaine).
                       </>
                     ) : (
                       <>
                         <strong>Historique en démarrage</strong> : aucune donnée fabriquée — seul le
                         prix vérifié de cette semaine est affiché jusqu&apos;aux prochains relevés
                         hebdomadaires.
+                      </>
+                    )}
+                    {(analytics.shelfRegularSnapshotCount ?? 0) > 0 && (
+                      <>
+                        {" "}
+                        ·{" "}
+                        <span className="font-semibold text-[#B83B19]">
+                          {analytics.shelfRegularSnapshotCount} prix régulier
+                          {(analytics.shelfRegularSnapshotCount ?? 0) > 1 ? "s" : ""} rayon vérifié
+                          {(analytics.shelfRegularSnapshotCount ?? 0) > 1 ? "s" : ""}
+                        </span>
                       </>
                     )}
                     {analytics.rejectedOutlierCount > 0 && (

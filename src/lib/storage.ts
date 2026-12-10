@@ -1,8 +1,9 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import * as sqlite from "./db";
 import { reconcileProfileWrite } from "./profile-sync";
-import type { FlyerItem, UserProfileState } from "./types";
+import type { FlyerItem, RegularPriceObservationInput, UserProfileState } from "./types";
 import { mapWithConcurrency } from "./async-tools";
+import { regularObservationsToFlyerItems } from "./regular-prices";
 import { getIsoWeekKey } from "./week-key";
 
 let supabaseClient: SupabaseClient | null = null;
@@ -112,7 +113,8 @@ export async function checkStorageHealth(): Promise<{
 
 export async function recordPriceSnapshotsStore(
   items: FlyerItem[],
-  postalCode: string
+  postalCode: string,
+  options: { allowUpdate?: boolean } = {}
 ): Promise<number> {
   if (!items.length) return 0;
   const sb = getSupabase();
@@ -162,15 +164,79 @@ export async function recordPriceSnapshotsStore(
   }
   const uniqueRows = Array.from(dedup.values());
 
-  const { error } = await sb
+  const { data, error } = await sb
     .from("price_snapshots")
-    .upsert(uniqueRows, { onConflict: "flyer_item_id,observed_week", ignoreDuplicates: true });
+    .upsert(uniqueRows, {
+      onConflict: "flyer_item_id,observed_week",
+      ignoreDuplicates: !options.allowUpdate,
+    })
+    .select("id");
 
   if (error) {
     console.error("[Supabase recordPriceSnapshots]", error.message);
     return sqlite.recordPriceSnapshots(items, postalCode);
   }
-  return uniqueRows.length;
+  return Array.isArray(data) ? data.length : uniqueRows.length;
+}
+
+const REAL_SNAPSHOT_SELECT =
+  "price, merchant_name, product_name, valid_from, observed_at, observed_week, per_100g, per_lb, per_100ml, unit_badge, sale_story, flyer_id";
+
+export async function recordRegularPriceSnapshotsStore(
+  observations: RegularPriceObservationInput[],
+  postalCode: string
+): Promise<number> {
+  if (!observations.length) return 0;
+  const items = regularObservationsToFlyerItems(observations);
+  return recordPriceSnapshotsStore(items, postalCode, { allowUpdate: true });
+}
+
+export async function getRegularPriceStatsStore(): Promise<{
+  totalRegularSnapshots: number;
+  distinctProducts: number;
+  distinctMerchants: number;
+  lastObservedAt: string | null;
+  backend: "supabase" | "sqlite";
+}> {
+  const sb = getSupabase();
+  if (!sb) {
+    return { ...sqlite.getRegularPriceStats(), backend: "sqlite" };
+  }
+
+  const [{ count, error: countError }, { data: sample, error: sampleError }] = await Promise.all([
+    sb
+      .from("price_snapshots")
+      .select("*", { count: "exact", head: true })
+      .eq("flyer_id", 0),
+    sb
+      .from("price_snapshots")
+      .select("normalized_key, merchant_name, observed_at")
+      .eq("flyer_id", 0)
+      .order("observed_at", { ascending: false })
+      .limit(1000),
+  ]);
+
+  if (countError || sampleError) {
+    console.error(
+      "[Supabase getRegularPriceStats]",
+      countError?.message ?? sampleError?.message
+    );
+    return { ...sqlite.getRegularPriceStats(), backend: "sqlite" };
+  }
+
+  const rows = (sample ?? []) as Array<{
+    normalized_key: string;
+    merchant_name: string;
+    observed_at: string;
+  }>;
+
+  return {
+    totalRegularSnapshots: count ?? rows.length,
+    distinctProducts: new Set(rows.map((r) => r.normalized_key)).size,
+    distinctMerchants: new Set(rows.map((r) => r.merchant_name)).size,
+    lastObservedAt: rows[0]?.observed_at ?? null,
+    backend: "supabase",
+  };
 }
 
 export async function getRealSnapshotsForKeyStore(
@@ -184,10 +250,10 @@ export async function getRealSnapshotsForKeyStore(
 
   const { data: exact, error } = await sb
     .from("price_snapshots")
-    .select("price, merchant_name, product_name, valid_from, observed_at, observed_week")
+    .select(REAL_SNAPSHOT_SELECT)
     .eq("normalized_key", normalizedKey)
     .order("observed_at", { ascending: true })
-    .limit(120);
+    .limit(160);
 
   if (error) {
     console.error("[Supabase getRealSnapshotsForKey]", error.message);
@@ -209,11 +275,11 @@ export async function getRealSnapshotsForKeyStore(
 
   const { data: broad } = await sb
     .from("price_snapshots")
-    .select("price, merchant_name, product_name, valid_from, observed_at, observed_week")
+    .select(REAL_SNAPSHOT_SELECT)
     .ilike("product_name", `%${tokens[0]}%`)
     .ilike("product_name", `%${tokens[1]}%`)
     .order("observed_at", { ascending: true })
-    .limit(120);
+    .limit(160);
 
   const broadRows = (broad ?? []) as sqlite.RealSnapshotRow[];
   return broadRows.length > exactRows.length ? broadRows : exactRows;
@@ -232,10 +298,14 @@ export async function getDatabaseSummaryStatsStore(): Promise<{
   }
 
   const [{ count }, { data: sample }] = await Promise.all([
-    sb.from("price_snapshots").select("*", { count: "exact", head: true }),
+    sb
+      .from("price_snapshots")
+      .select("*", { count: "exact", head: true })
+      .gt("flyer_id", 0),
     sb
       .from("price_snapshots")
       .select("merchant_name, observed_week, observed_at")
+      .gt("flyer_id", 0)
       .order("observed_at", { ascending: false })
       .limit(1000),
   ]);
@@ -263,7 +333,8 @@ export async function countSnapshotsForPostalCodeStore(postalCode: string): Prom
   const { count, error } = await sb
     .from("price_snapshots")
     .select("*", { count: "exact", head: true })
-    .eq("postal_code", cleanPostal);
+    .eq("postal_code", cleanPostal)
+    .gt("flyer_id", 0);
 
   if (error) return sqlite.countSnapshotsForPostalCode(postalCode);
   return count ?? 0;
@@ -304,6 +375,7 @@ export async function getTopWeeklyDealsStore(params: {
     .select(
       "flyer_id, flyer_item_id, merchant_id, merchant_name, product_name, normalized_key, brand, aisle, price, original_price, per_100g, per_lb, per_100ml, unit_badge, sale_story, cutout_image_url, valid_from, valid_to"
     )
+    .gt("flyer_id", 0)
     .eq("postal_code", cleanPostal)
     .gte("price", 0.99)
     .lte("price", 25)
@@ -367,6 +439,7 @@ export async function getWeeklyRecordCandidatesStore(params: {
     sb
       .from("price_snapshots")
       .select(selectCols)
+      .gt("flyer_id", 0)
       .eq("postal_code", cleanPostal)
       .gte("price", 0.79)
       .lte("price", 35)
@@ -379,6 +452,7 @@ export async function getWeeklyRecordCandidatesStore(params: {
     sb
       .from("price_snapshots")
       .select(selectCols)
+      .gt("flyer_id", 0)
       .eq("postal_code", cleanPostal)
       .gte("price", 0.79)
       .lte("price", 35)
@@ -455,9 +529,12 @@ export async function getWeeklyRecordCandidatesStore(params: {
   if (uniqueKeys.length > 0) {
     const { data: histData, error: histError } = await sb
       .from("price_snapshots")
-      .select("normalized_key, product_name, merchant_name, price, observed_week")
+      .select(
+        "normalized_key, product_name, merchant_name, price, observed_week, valid_from, observed_at, per_100g, per_lb, per_100ml, unit_badge, sale_story, flyer_id"
+      )
       .in("normalized_key", uniqueKeys)
       .gt("price", 0)
+      .gt("flyer_id", 0)
       .order("observed_week", { ascending: true })
       .order("price", { ascending: true })
       .limit(2500);
@@ -484,7 +561,7 @@ export async function getWeeklyRecordCandidatesStore(params: {
  */
 export async function getPriceHistoryForKeysStore(
   keys: string[],
-  options: { observedBefore?: string } = {}
+  options: { observedBefore?: string; includeShelfRegular?: boolean } = {}
 ): Promise<{ historyByKey: Map<string, sqlite.RecordHistoryPoint[]>; complete: boolean }> {
   const sb = getSupabase();
   if (!sb) {
@@ -506,10 +583,19 @@ export async function getPriceHistoryForKeysStore(
   const loadBatch = async (batch: string[]): Promise<sqlite.RecordHistoryPoint[] | null> => {
     let query = sb
       .from("price_snapshots")
-      .select("normalized_key, product_name, merchant_name, price, observed_week")
+      .select(
+        "normalized_key, product_name, merchant_name, price, observed_week, valid_from, observed_at, per_100g, per_lb, per_100ml, unit_badge, sale_story, flyer_id"
+      )
       .in("normalized_key", batch)
       .gt("price", 0);
-    if (options.observedBefore) query = query.lt("observed_at", options.observedBefore);
+    if (!options.includeShelfRegular) query = query.gt("flyer_id", 0);
+    if (options.observedBefore) {
+      if (options.includeShelfRegular) {
+        query = query.or(`flyer_id.eq.0,observed_at.lt.${options.observedBefore}`);
+      } else {
+        query = query.lt("observed_at", options.observedBefore);
+      }
+    }
     const { data, error } = await query
       .order("normalized_key", { ascending: true })
       .order("observed_week", { ascending: true })

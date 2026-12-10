@@ -245,7 +245,43 @@ export function SettingsModal({
   const [aiSaving, setAiSaving] = useState(false);
   const [aiTesting, setAiTesting] = useState(false);
   const [aiTestResult, setAiTestResult] = useState<{ ok: boolean; text: string } | null>(null);
+  const [regularPriceStats, setRegularPriceStats] = useState<{
+    totalRegularSnapshots: number;
+    distinctProducts: number;
+    distinctMerchants: number;
+    lastObservedAt: string | null;
+  } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!open || section !== "data") return;
+    let cancelled = false;
+    fetch("/api/regular-prices")
+      .then((r) => (r.ok ? r.json() : null))
+      .then(
+        (
+          data: {
+            totalRegularSnapshots?: number;
+            distinctProducts?: number;
+            distinctMerchants?: number;
+            lastObservedAt?: string | null;
+          } | null
+        ) => {
+          if (!cancelled && data && typeof data.totalRegularSnapshots === "number") {
+            setRegularPriceStats({
+              totalRegularSnapshots: data.totalRegularSnapshots,
+              distinctProducts: data.distinctProducts ?? 0,
+              distinctMerchants: data.distinctMerchants ?? 0,
+              lastObservedAt: data.lastObservedAt ?? null,
+            });
+          }
+        }
+      )
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [open, section]);
 
   useEffect(() => {
     if (!open) return;
@@ -2449,6 +2485,70 @@ Commence par appeler \`get_profile\` pour connaître ma région, mes listes et m
                   {syncFeedback && (
                     <p className="text-xs font-semibold text-[#114B3C]">{syncFeedback}</p>
                   )}
+                </div>
+
+                {/* Option D: Off-flyer Regular Shelf Prices (Home Server Agent) */}
+                <div className="qc-card p-4 space-y-3" data-testid="regular-prices-card">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 font-extrabold text-sm text-[#181C1A]">
+                      <Terminal className="h-4 w-4 text-[#114B3C]" />
+                      Prix réguliers hors circulaire (Serveur maison)
+                    </div>
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-[10px] font-extrabold ${
+                        (regularPriceStats?.totalRegularSnapshots ?? 0) > 0
+                          ? "bg-[#E6F2EE] text-[#114B3C]"
+                          : "bg-[#EFEAE0] text-[#535C57]"
+                      }`}
+                    >
+                      {(regularPriceStats?.totalRegularSnapshots ?? 0) > 0
+                        ? "Actif ✓"
+                        : "Prêt à brancher"}
+                    </span>
+                  </div>
+                  <p className="text-xs text-[#535C57] leading-relaxed">
+                    Ton MacBook Air serveur maison peut relever les prix normaux en rayon pour
+                    démasquer les faux spéciaux et compléter les rabais manquants, en utilisant ta
+                    clé API privée.
+                  </p>
+                  <div className="grid grid-cols-3 gap-2 text-center">
+                    <div className="rounded-xl bg-[#FAF8F4] p-2.5 border border-[#EFEAE0]">
+                      <div className="font-mono text-lg font-extrabold text-[#114B3C]">
+                        {regularPriceStats ? regularPriceStats.totalRegularSnapshots : "—"}
+                      </div>
+                      <div className="text-[10px] text-[#535C57]">Prix rayon</div>
+                    </div>
+                    <div className="rounded-xl bg-[#FAF8F4] p-2.5 border border-[#EFEAE0]">
+                      <div className="font-mono text-lg font-extrabold text-[#181C1A]">
+                        {regularPriceStats ? regularPriceStats.distinctProducts : "—"}
+                      </div>
+                      <div className="text-[10px] text-[#535C57]">Produits suivis</div>
+                    </div>
+                    <div className="rounded-xl bg-[#FAF8F4] p-2.5 border border-[#EFEAE0]">
+                      <div className="font-mono text-xs font-extrabold text-[#181C1A] pt-1">
+                        {regularPriceStats?.lastObservedAt
+                          ? new Date(regularPriceStats.lastObservedAt).toLocaleDateString("fr-CA", {
+                              day: "numeric",
+                              month: "short",
+                            })
+                          : "—"}
+                      </div>
+                      <div className="text-[10px] text-[#535C57] mt-0.5">Dernier relevé</div>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] px-3 py-2 text-[11px]">
+                    <code className="font-mono text-[#181C1A] break-all">
+                      ./tools/home-server/install-macos.sh --test
+                    </code>
+                    <button
+                      type="button"
+                      onClick={() => setSection("ai")}
+                      className="inline-flex items-center gap-1 rounded-lg bg-white border border-[#D5CEC0] px-2.5 py-1 text-[11px] font-bold text-[#114B3C] hover:bg-[#E6F2EE] cursor-pointer shrink-0"
+                    >
+                      <KeyRound className="h-3 w-3" />
+                      Ma clé API
+                    </button>
+                  </div>
                 </div>
 
                 {/* Local JSON Backup & Restore */}

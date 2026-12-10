@@ -151,6 +151,63 @@ export interface FlyerItem {
   unitPriceCheck?: "a_verifier" | null;
   /** Audit déc. 2026 (§3.1) : vrai quand le détail Flipp (conditions, format) a bien été lu. */
   detailChecked?: boolean;
+  /** Option C : verdict historique concis calculé d'après les relevés passés vérifiés. */
+  historyVerdict?: ProductHistoryVerdict | null;
+}
+
+export type ProductHistoryVerdictStatus =
+  | "all_time_low"
+  | "near_low"
+  | "cheaper_before"
+  | "below_regular"
+  | "above_regular"
+  | "building";
+
+export interface ProductHistoryVerdict {
+  status: ProductHistoryVerdictStatus;
+  /** Nombre de semaines distinctes observées en circulaire (hors relevés réguliers rayon). */
+  weeksObserved: number;
+  /** Nombre total de relevés vérifiés utilisés. */
+  snapshotCount: number;
+  /** Échelle utilisée pour comparer le passé au présent ("unit" si formats variés / au poids). */
+  basis: "unit" | "price";
+  dimension?: "g" | "ml" | "u" | null;
+  bestPastPrice: number | null;
+  bestPastPer100g?: number | null;
+  bestPastPerLb?: number | null;
+  bestPastPer100ml?: number | null;
+  bestPastMerchant: string | null;
+  bestPastDate: string | null;
+  bestPastWeek: string | null;
+  /** Vrai prix régulier hors-circulaire relevé en rayon (Option D). */
+  shelfRegularPrice?: number | null;
+  shelfRegularPer100g?: number | null;
+  shelfRegularPerLb?: number | null;
+  shelfRegularPer100ml?: number | null;
+  shelfRegularBasis?: "unit" | "price" | null;
+  shelfRegularMerchant?: string | null;
+  shelfRegularDate?: string | null;
+  /** Écart en % vs le meilleur prix passé (négatif = moins cher aujourd'hui). */
+  pctVsBestPast: number | null;
+  /** Écart en % vs le prix régulier rayon (négatif = vrai rabais, >= 0 = faux spécial). */
+  pctVsShelfRegular?: number | null;
+}
+
+export interface RegularPriceObservationInput {
+  merchant: string;
+  productName: string;
+  price: number;
+  formatLabel?: string | null;
+  brand?: string | null;
+  sourceUrl?: string | null;
+  observedAt?: string | null;
+}
+
+export interface RegularPriceSyncTarget {
+  query: string;
+  label: string;
+  source: "favorite" | "staple";
+  halalOnly?: boolean;
 }
 
 export interface FlyerMemberPricing {
@@ -216,7 +273,12 @@ export interface PriceHistoryPoint {
   price: number;
   merchant: string;
   isRealSnapshot: boolean;
-  sourceType?: "snapshot" | "regular_price" | "statcan_qc";
+  sourceType?: "snapshot" | "regular_price" | "shelf_regular" | "statcan_qc";
+  /** Option B : prix unitaire normalisé attaché à chaque relevé pour éviter de mélanger $/lb et sacs. */
+  per100g?: number | null;
+  perLb?: number | null;
+  per100ml?: number | null;
+  unitBadge?: string | null;
 }
 
 export type DealVerdict =
@@ -310,6 +372,10 @@ export interface ProductAnalyticsResponse {
    * L'écran vérifie qu'elle est dans la liste qu'il affiche ; sinon il réécrit la phrase.
    */
   verdictOffer?: { id: number; flyerId: number } | null;
+  /** Option C : verdict historique synthétique (plus bas historique, déjà vu moins cher, prix rayon). */
+  historyVerdict?: ProductHistoryVerdict | null;
+  /** Option D : nombre de relevés de prix réguliers hors-circulaire (serveur maison). */
+  shelfRegularSnapshotCount?: number;
   shrinkflation?: ShrinkflationAlert | null;
 }
 

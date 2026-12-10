@@ -35,6 +35,10 @@ import {
   formatSecondaryUnitBadge,
   formatUnitBadge,
 } from "@/lib/pricing";
+import {
+  formatHistoryVerdictBadge,
+  formatHistoryVerdictDetail,
+} from "@/lib/price-history";
 import { analyzeProductAnatomy } from "@/lib/product-anatomy";
 import {
   buildRefinementSteps,
@@ -1507,6 +1511,26 @@ export function CompareView({
                           Net : {formatCAD(it.loyaltyInfo.netPrice)}
                         </span>
                       )}
+                      {(() => {
+                        const histBadge = formatHistoryVerdictBadge(it.historyVerdict, weightUnit);
+                        if (!histBadge) return null;
+                        const histDetail = formatHistoryVerdictDetail(it.historyVerdict, weightUnit);
+                        return (
+                          <span
+                            data-testid="compare-history-badge"
+                            title={histDetail ?? undefined}
+                            className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-extrabold ${
+                              histBadge.tone === "green"
+                                ? "border-[#B6DDD0] bg-[#E6F2EE] text-[#114B3C]"
+                                : histBadge.tone === "red"
+                                  ? "border-[#F2C3B5] bg-[#FCECE7] text-[#B83B19]"
+                                  : "border-[#ECD5A6] bg-[#FDF4E3] text-[#8F5D0B]"
+                            }`}
+                          >
+                            {histBadge.label}
+                          </span>
+                        );
+                      })()}
                     </div>
 
                     <div className="text-right ml-auto shrink-0 max-w-full">
@@ -1774,6 +1798,26 @@ export function CompareView({
                             {secondaryBadge && secondaryBadge !== primaryBadge ? ` · ${secondaryBadge}` : ""}
                           </span>
                         ) : null;
+                      })()}
+                      {(() => {
+                        const histBadge = formatHistoryVerdictBadge(it.historyVerdict, weightUnit);
+                        if (!histBadge) return null;
+                        const histDetail = formatHistoryVerdictDetail(it.historyVerdict, weightUnit);
+                        return (
+                          <span
+                            data-testid="compare-history-badge"
+                            title={histDetail ?? undefined}
+                            className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-extrabold ${
+                              histBadge.tone === "green"
+                                ? "border-[#B6DDD0] bg-[#E6F2EE] text-[#114B3C]"
+                                : histBadge.tone === "red"
+                                  ? "border-[#F2C3B5] bg-[#FCECE7] text-[#B83B19]"
+                                  : "border-[#ECD5A6] bg-[#FDF4E3] text-[#8F5D0B]"
+                            }`}
+                          >
+                            {histBadge.label}
+                          </span>
+                        );
                       })()}
                     </div>
                   </div>
