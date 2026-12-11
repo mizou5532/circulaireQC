@@ -671,7 +671,7 @@ export function FlyerGrid({
                       onError={() => markLogoFailed(group.merchantLogo)}
                       alt={`Logo ${group.merchant}`}
                       loading="lazy"
-                      className="max-h-full max-w-full object-contain"
+                      className="h-full w-full object-contain"
                     />
                   ) : (
                     <span className="text-sm font-black text-[#114B3C]">
@@ -769,7 +769,7 @@ export function FlyerGrid({
                 {/* Clean HD Logo Showcase Stage (protected white bg for crisp logos in dark mode) */}
                 <div
                   className={`qc-keep-light relative flex w-full items-center justify-center bg-gradient-to-b from-white to-[#FAF8F4] border-b border-[#EFEAE0] ${
-                    isCompactCard ? "h-24 px-4 py-3" : "h-32 px-6 py-5"
+                    isCompactCard ? "h-28 px-4 pt-8 pb-2" : "h-36 px-6 pt-9 pb-3"
                   }`}
                 >
                   {group.merchantLogo && !failedLogos.has(group.merchantLogo) ? (
@@ -779,8 +779,8 @@ export function FlyerGrid({
                       onError={() => markLogoFailed(group.merchantLogo)}
                       alt={`Logo ${group.merchant}`}
                       loading="lazy"
-                      className={`${
-                        isCompactCard ? "max-h-14 max-w-[110px]" : "max-h-20 max-w-[140px]"
+                      className={`h-full w-full ${
+                        isCompactCard ? "max-h-14 max-w-[120px]" : "max-h-20 max-w-[150px]"
                       } object-contain transition duration-200 group-hover:scale-105`}
                     />
                   ) : (
@@ -887,7 +887,7 @@ export function FlyerGrid({
                       src={pickingGroup.merchantLogo}
                       onError={() => markLogoFailed(pickingGroup.merchantLogo)}
                       alt={pickingGroup.merchant}
-                      className="max-h-full max-w-full object-contain"
+                      className="h-full w-full object-contain"
                     />
                   </div>
                 )}
