@@ -227,7 +227,7 @@ const loadLoyaltyWallet = () => import("./LoyaltyWalletModal").then((m) => m.Loy
 const loadFlyerViewer = () => import("./FlyerViewer").then((m) => m.FlyerViewer);
 const loadSplitFlyerView = () => import("./SplitFlyerView").then((m) => m.SplitFlyerView);
 const BarcodeScannerModal = dynamic(loadBarcodeScanner, { ssr: false });
-const SettingsModal = dynamic(loadSettingsModal, { ssr: false });
+const SettingsModal = dynamic(loadSettingsModal, { ssr: false, loading: () => <SettingsLoading /> });
 const ProductModal = dynamic(loadProductModal, { ssr: false });
 const LoyaltyWalletModal = dynamic(loadLoyaltyWallet, { ssr: false });
 const FlyerViewer = dynamic(loadFlyerViewer, { ssr: false, loading: () => <LazyViewLoading /> });
@@ -240,6 +240,28 @@ const LAZY_PRELOADS = [
   loadLoyaltyWallet,
   loadBarcodeScanner,
 ];
+
+// Audit 11 déc. 2026 (C4) : Réglages répond tout de suite (préchargé au survol/toucher, sinon un
+// petit message s'affiche pendant le chargement au lieu d'un écran qui ne bouge pas).
+let settingsPreload: Promise<unknown> | null = null;
+function preloadSettingsModal() {
+  if (!settingsPreload) settingsPreload = loadSettingsModal().catch(() => (settingsPreload = null));
+}
+const settingsPreloadProps = {
+  onPointerEnter: preloadSettingsModal,
+  onPointerDown: preloadSettingsModal,
+  onFocus: preloadSettingsModal,
+};
+
+function SettingsLoading() {
+  return (
+    <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/30 p-4">
+      <div role="status" className="rounded-xl bg-white px-4 py-3 text-sm font-bold text-[#114B3C] shadow-lg">
+        Ouverture des réglages…
+      </div>
+    </div>
+  );
+}
 
 function LazyViewLoading() {
   return (
@@ -2207,6 +2229,7 @@ export function AppShell() {
 
             <button
               type="button"
+              {...settingsPreloadProps}
               onClick={() => openSettings("sync")}
               className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] px-2.5 py-1.5 text-xs font-bold text-[#181C1A] hover:border-[#114B3C] transition cursor-pointer"
               title="Code postal, synchro QR téléphone, famille temps réel et Supabase"
@@ -2268,6 +2291,7 @@ export function AppShell() {
             {/* Compact Settings Icon Button */}
             <button
               type="button"
+              {...settingsPreloadProps}
               onClick={() => openSettings("theme")}
               className="inline-flex h-8.5 w-8.5 items-center justify-center rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] text-[#535C57] hover:border-[#114B3C] hover:text-[#114B3C] hover:bg-[#E6F2EE] transition cursor-pointer shrink-0"
               aria-label="Ouvrir les réglages"
@@ -2323,7 +2347,8 @@ export function AppShell() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => openSettings("sync")}
+                  {...settingsPreloadProps}
+              onClick={() => openSettings("sync")}
                   title="Code postal & synchro"
                   aria-label="Code postal et synchronisation"
                   className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#FAF8F4] text-[#535C57] hover:text-[#114B3C] transition cursor-pointer shrink-0"
@@ -2413,7 +2438,8 @@ export function AppShell() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => openSettings("theme")}
+                  {...settingsPreloadProps}
+              onClick={() => openSettings("theme")}
                   className="w-full flex items-center gap-2.5 rounded-full px-3 py-2 text-xs font-semibold text-[#535C57] hover:bg-[#FAF8F4] hover:text-[#181C1A] transition cursor-pointer"
                 >
                   <Settings className="h-4 w-4 text-[#114B3C]" />
@@ -3307,7 +3333,8 @@ export function AppShell() {
               </button>
               <button
                 type="button"
-                onClick={() => openSettings("theme")}
+                {...settingsPreloadProps}
+              onClick={() => openSettings("theme")}
                 className="flex items-center gap-2.5 rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] p-3 text-left"
               >
                 <Settings className="h-4 w-4 text-[#114B3C]" />
