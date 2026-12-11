@@ -1300,10 +1300,12 @@ export function detectDietaryTags(
   name: string,
   merchant?: string | null,
   description?: string | null,
-  saleStory?: string | null
+  saleStory?: string | null,
+  // Audit 11 déc. 2026 (M5) : la marque (ex. « Zabiha Halal ») compte aussi.
+  brand?: string | null
 ): Array<"halal" | "quebec" | "bio" | "sans_gluten"> {
   const tags: Array<"halal" | "quebec" | "bio" | "sans_gluten"> = [];
-  const combined = `${name} ${description ?? ""} ${saleStory ?? ""}`
+  const combined = `${name} ${brand ?? ""} ${description ?? ""} ${saleStory ?? ""}`
     .toLowerCase()
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "");

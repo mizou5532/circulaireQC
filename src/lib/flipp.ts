@@ -480,7 +480,7 @@ export async function fetchFlyerDetail(
         unitInfo,
         unitPriceCheck: unitPriceCheckOf(unitInfo),
         discountPercent,
-        dietaryTags: detectDietaryTags(name, flyer.merchant, it.description, it.sale_story),
+        dietaryTags: detectDietaryTags(name, flyer.merchant, it.description, it.sale_story, cleanFlyerBrand(it.brand)),
         loyaltyInfo: detectLoyaltyReward(
           price,
           flyer.merchant,
@@ -890,7 +890,7 @@ export async function fetchItemDetail(
     validFrom: it.valid_from ?? null,
     validTo: it.valid_to ?? null,
     unitInfo,
-    dietaryTags: detectDietaryTags(it.name, merchantName, it.description, it.sale_story),
+    dietaryTags: detectDietaryTags(it.name, merchantName, it.description, it.sale_story, cleanFlyerBrand(it.brand)),
     loyaltyInfo: detectLoyaltyReward(
       price,
       merchantName,

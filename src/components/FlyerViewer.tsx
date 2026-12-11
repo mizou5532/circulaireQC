@@ -949,7 +949,7 @@ export function FlyerViewer({
               <button
                 type="button"
                 onClick={() => setVisualFilter((v) => (v === "halal" ? "all" : "halal"))}
-                title="Surligner les produits Halal"
+                title="Surligner les produits Halal (selon le texte ou la marque; un logo seulement dans l’image n’est pas lu)"
                 className={`w-full flex items-center ${
                   railCollapsed ? "justify-center" : "justify-between"
                 } gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-bold transition cursor-pointer ${
