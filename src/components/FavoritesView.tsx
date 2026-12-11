@@ -60,7 +60,7 @@ import {
 } from "@/lib/pricing";
 import { listedComparableRange, summaryForShownOffers } from "@/lib/listed-offers";
 import { analyticsCacheKey, analyticsRequestParams } from "@/lib/analytics-request";
-import { formatScore10, offerScore10 } from "@/lib/offer-score";
+import { offerScore10, offerScoreText } from "@/lib/offer-score";
 import { favoriteSignal, type RadarSignal } from "@/lib/favorite-signal";
 import {
   formatHistoryVerdictBadge,
@@ -1868,7 +1868,7 @@ export function FavoritesView({
                           {offer.item.priceDisplay}
                         </div>
                         <div className="font-mono text-[10px] font-bold text-[#535C57]">
-                          {formatScore10(offer.score10)}/10
+                          {offerScoreText(offer.item) === "—" ? "Note —" : `${offerScoreText(offer.item)}/10`}
                         </div>
                       </div>
 

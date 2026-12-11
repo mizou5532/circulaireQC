@@ -26,3 +26,25 @@ export function offerScore10(item: ScorableOffer): number {
 export function formatScore10(score10: number): string {
   return score10.toFixed(1).replace(".", ",");
 }
+
+/** Note de départ quand rien ne permet de juger l'offre (voir estimateQuickDealScore10). */
+const NO_EVIDENCE_SCORES = new Set([5.4, 5.0]);
+
+/**
+ * Audit 11 déc. 2026 (M4) : beaucoup d'offres affichaient exactement 5,4/10, la note de départ
+ * quand on ne sait rien (ni rabais, ni prix de référence, ni points). On ne montre une note que si
+ * elle repose sur quelque chose.
+ */
+export function hasOfferScoreEvidence(item: ScorableOffer): boolean {
+  const price = item.price;
+  if (price !== null && Number.isFinite(price) && price > 0) {
+    if ((item.discountPercent ?? 0) > 0) return true;
+    if (item.originalPrice !== null && item.originalPrice > price) return true;
+  }
+  return !NO_EVIDENCE_SCORES.has(offerScore10(item));
+}
+
+/** Texte de la note : « 7,9 », ou « — » quand l'offre ne donne rien pour la noter. */
+export function offerScoreText(item: ScorableOffer): string {
+  return hasOfferScoreEvidence(item) ? formatScore10(offerScore10(item)) : "—";
+}
