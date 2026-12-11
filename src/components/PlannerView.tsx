@@ -206,7 +206,7 @@ export function PlannerView({
                   }`}
                 >
                   <div>
-                    <div className="text-xs font-extrabold text-[#181C1A]">{opt.label}</div>
+                    <div className="whitespace-nowrap text-xs font-extrabold text-[#181C1A]">{opt.label}</div>
                     <div className="text-[10px] text-[#535C57]">{opt.stores}</div>
                   </div>
                   <span
@@ -479,11 +479,14 @@ export function PlannerView({
                             : "bg-[#EFEAE0] text-[#535C57]"
                         }`}
                       >
-                        {sim.mode === "price_match_one_stop"
-                          ? "Meilleur choix · 1 arrêt"
-                          : sim.mode === "two_stores"
-                            ? "Option 2 arrêts"
-                            : "Sans Imbattable"}
+                        {/* Audit 11 déc. (I1) : « Meilleur choix » suit le total le plus bas. */}
+                        {`${isWinner ? "Meilleur choix · " : ""}${
+                          sim.mode === "price_match_one_stop"
+                            ? "1 arrêt + Imbattables"
+                            : sim.mode === "two_stores"
+                              ? "2 arrêts"
+                              : "1 arrêt sans Imbattable"
+                        }`}
                       </span>
                       {sim.savingsVsWorst > 0 && (
                         <span
@@ -629,7 +632,7 @@ export function PlannerView({
                           <ArrowRight className="h-3 w-3" />
                         </button>
                         {best.loyaltyInfo && loyaltyCards.includes(best.loyaltyInfo.program) && (
-                          <span className="rounded bg-[#E6F2EE] px-2 py-0.5 font-mono text-[10px] font-bold text-[#114B3C]">
+                          <span className="whitespace-nowrap rounded bg-[#E6F2EE] px-2 py-0.5 font-mono text-[10px] font-bold text-[#114B3C]">
                             Net {best.loyaltyInfo.programLabel} :{" "}
                             {formatCAD(best.loyaltyInfo.netPrice)} (-
                             {formatCAD(best.loyaltyInfo.dollarValue)} pts)

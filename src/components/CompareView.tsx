@@ -1507,7 +1507,7 @@ export function CompareView({
                         ) : null;
                       })()}
                       {hasActiveLoyalty && it.loyaltyInfo && (
-                        <span className="rounded-md bg-[#F3FAF7] border border-[#B6DDD0] px-2 py-0.5 font-mono text-[10px] font-bold text-[#114B3C]">
+                        <span className="whitespace-nowrap rounded-md bg-[#F3FAF7] border border-[#B6DDD0] px-2 py-0.5 font-mono text-[10px] font-bold text-[#114B3C]">
                           Net : {formatCAD(it.loyaltyInfo.netPrice)}
                         </span>
                       )}

@@ -23,6 +23,23 @@ import type {
 
 export const dynamic = "force-dynamic";
 
+function cheapestLineOffer(
+  r: PlannerStapleResult,
+  activeLoyalty: Set<LoyaltyProgram>
+): PlannerStapleResult["alternativeOffers"][number] | null {
+  const pool = r.alternativeOffers.length ? r.alternativeOffers : r.bestActive ? [r.bestActive] : [];
+  let best: PlannerStapleResult["alternativeOffers"][number] | null = null;
+  let bestCost = Infinity;
+  for (const o of pool) {
+    const cost = plannerLineCost(o, r.staple.quantity, activeLoyalty);
+    if (cost < bestCost) {
+      bestCost = cost;
+      best = o;
+    }
+  }
+  return best;
+}
+
 export async function POST(request: NextRequest) {
   try {
     const body = (await request.json()) as {
@@ -198,7 +215,8 @@ export async function POST(request: NextRequest) {
       );
       if (exact) return plannerLineCost(exact, r.staple.quantity, activeLoyalty);
       // Fallback estimate if store doesn't have it on flyer this week (~18% above cheapest flyer)
-      const cheapest = plannerLineCost(r.alternativeOffers[0], r.staple.quantity, activeLoyalty);
+      const cheapestOffer = cheapestLineOffer(r, activeLoyalty) ?? r.alternativeOffers[0];
+      const cheapest = plannerLineCost(cheapestOffer, r.staple.quantity, activeLoyalty);
       return Math.round(cheapest * 1.18 * 100) / 100;
     };
 
@@ -247,7 +265,9 @@ export async function POST(request: NextRequest) {
     let priceMatchCount = 0;
     let loyaltySavingsApplied = 0;
     for (const r of pricedStaples) {
-      const best = r.bestActive ?? r.alternativeOffers[0];
+      // Audit 11 déc. (I1) : on prend l'offre la moins chère pour la quantité voulue (même calcul
+      // que les autres options), pas celle au meilleur prix unitaire, sinon 1 arrêt coûtait plus.
+      const best = cheapestLineOffer(r, activeLoyalty);
       if (!best) continue;
       optimalTotal += plannerLineCost(best, r.staple.quantity, activeLoyalty);
       loyaltySavingsApplied +=
@@ -299,6 +319,9 @@ export async function POST(request: NextRequest) {
         });
       }
     }
+
+    // Audit 11 déc. (I1) : « Meilleur choix » = vraiment le total le plus bas.
+    simulations.sort((a, b) => a.estimatedTotal - b.estimatedTotal);
 
     const response: PlannerResponse = {
       postalCode,

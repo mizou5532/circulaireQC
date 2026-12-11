@@ -949,7 +949,7 @@ export function FlyerViewer({
               <button
                 type="button"
                 onClick={() => setVisualFilter((v) => (v === "halal" ? "all" : "halal"))}
-                title="Surligner les produits Halal"
+                title="Surligner les produits Halal (selon le texte ou la marque; un logo seulement dans l’image n’est pas lu)"
                 className={`w-full flex items-center ${
                   railCollapsed ? "justify-center" : "justify-between"
                 } gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-bold transition cursor-pointer ${
@@ -1599,7 +1599,8 @@ export function FlyerViewer({
                     type="text"
                     value={searchTerm}
                     onChange={(e) => setSearchTerm(e.target.value)}
-                    placeholder={`Chercher dans ${flyer.merchant} (ex. Red Bull, poulet, beurre)…`}
+                    placeholder={`Chercher dans ${flyer.merchant}…`}
+                    title="Ex. Red Bull, poulet, beurre"
                     className="w-full rounded-xl border border-[#E5DFD3] bg-white py-2 pl-9 pr-3 text-sm focus:border-[#114B3C] focus:outline-none"
                   />
                 </div>
@@ -1791,8 +1792,14 @@ export function FlyerViewer({
                               ) : null;
                             })()}
                           </div>
-                          <div className="flex items-center gap-2 ml-auto shrink-0">
-                            <span className="font-mono text-lg font-black text-[#D94E28] tabular-nums whitespace-nowrap">
+                          {/* Audit 11 déc. 2026 (C1) : un long prix « 14,88 $ (membre) / 18,88 $ » passe
+                              à la ligne au lieu d'être coupé sous le bouton Liste. */}
+                          <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1 ml-auto min-w-0 max-w-full">
+                            <span
+                              className={`font-mono font-black text-[#D94E28] tabular-nums text-right leading-tight break-words min-w-0 ${
+                                it.priceDisplay.length > 12 ? "text-base" : "text-lg whitespace-nowrap"
+                              }`}
+                            >
                               {it.priceDisplay}
                             </span>
                             <button

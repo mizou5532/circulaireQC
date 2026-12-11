@@ -28,7 +28,7 @@ import {
   type FlyerZoomSensitivity,
   type WheelDetectedDevice,
 } from "@/lib/flyer-gestures";
-import { resolveOfferTiming } from "@/lib/offer-timing";
+import { compactTimingBadge, resolveOfferTiming } from "@/lib/offer-timing";
 import { formatCAD } from "@/lib/pricing";
 import { getFoodEmoji } from "@/lib/search-taxonomy";
 import type { FlyerDetailResponse, FlyerItem, FlyerPage } from "@/lib/types";
@@ -1311,7 +1311,7 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
                 >
                   {/* V4 Expired limited-day offer badge right on the flyer */}
                   {isExpiredOffer && (
-                    <span className="absolute top-1.5 left-1.5 inline-flex items-center gap-0.5 rounded-full bg-black/85 px-2 py-0.5 text-[10px] font-extrabold text-[#FCA5A5] shadow-md">
+                    <span className="absolute top-0 left-1.5 -translate-y-1/2 inline-flex items-center gap-0.5 whitespace-nowrap rounded-full bg-black/85 px-2 py-0.5 text-[10px] font-extrabold text-[#FCA5A5] shadow-md">
                       {timing?.shortBadge ?? "⛔ Terminé"}
                     </span>
                   )}
@@ -1320,8 +1320,10 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
                   {!isExpiredOffer &&
                     !hovered &&
                     (isFocusedMatch || matchesDealFilter || matchesHalalFilter || isLimitedDays) && (
+                      // Audit 11 déc. 2026 (C2) : le badge se pose sur le bord du produit (moitié dehors)
+                      // au lieu de cacher le coin de la photo.
                       <span
-                        className={`absolute top-1.5 left-1.5 inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-[10px] font-extrabold shadow-md ${
+                        className={`absolute top-0 left-1.5 -translate-y-1/2 inline-flex items-center gap-0.5 whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-extrabold shadow-md ${
                           isFocusedMatch
                             ? "bg-[#F59E0B] text-[#181C1A]"
                             : matchesDealFilter
@@ -1337,7 +1339,7 @@ export const FlyerPageCanvas = forwardRef<FlyerPageCanvasHandle, FlyerPageCanvas
                             ? `🔥 ${score10.toFixed(1).replace(".", ",")}/10`
                             : matchesHalalFilter
                               ? "🌙 Halal"
-                              : timing?.shortBadge ?? "⚡ Offre courte"}
+                              : compactTimingBadge(timing?.shortBadge) ?? "⚡ Offre courte"}
                       </span>
                     )}
 

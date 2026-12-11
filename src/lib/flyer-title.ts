@@ -111,3 +111,33 @@ export function fixRetailerTypos(text: string | null): string | null {
   }
   return out;
 }
+
+const FORMAT_WORDS = new Set([
+  "sac", "sacs", "bag", "of", "de", "du", "des", "d", "le", "la", "les", "paquet", "pqt", "caisse",
+  "boite", "boites", "format", "formats", "g", "kg", "lb", "lbs", "oz", "ml", "l", "un", "unites",
+  "unite", "u", "ch", "mc", "md", "tm", "ou", "or", "et", "and", "certaines", "varietes",
+]);
+
+function titleWords(text: string): string[] {
+  return text
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .split(" ")
+    .filter(Boolean);
+}
+
+/**
+ * Audit 11 déc. 2026 (M3) : Maxi publie « DÉLICES DU MARCHÉ, sac de 3 lb » (des oranges, mais le mot
+ * n'est que sur la photo). Un titre qui n'a que la marque et le format reçoit une mention claire au
+ * lieu de passer pour un nom de produit.
+ */
+export function labelNamelessFlyerItem(name: string, brand: string | null | undefined): string {
+  const brandWords = new Set(titleWords(brand ?? ""));
+  if (brandWords.size === 0) return name;
+  const rest = titleWords(name).filter(
+    (w) => !brandWords.has(w) && !FORMAT_WORDS.has(w) && !/^\d+$/.test(w) && !/^\d+(g|kg|lb|ml|l|oz)$/.test(w)
+  );
+  return rest.length === 0 ? `Produit non nommé (voir la photo) · ${name}` : name;
+}

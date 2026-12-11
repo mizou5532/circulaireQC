@@ -1,6 +1,6 @@
-import { collapsePriceVariants, dedupeFlyerItems, sortFlyerItemsStable } from "./dedupe";
+import { collapsePriceVariants, dedupeFlyerItems, mergeSplitHotspots, sortFlyerItemsStable } from "./dedupe";
 import { pageForItemCenter } from "./flyer-pages";
-import { cleanFlyerBrand, fixRetailerTypos, formatQuebecFlyerTitle } from "./flyer-title";
+import { cleanFlyerBrand, fixRetailerTypos, formatQuebecFlyerTitle, labelNamelessFlyerItem } from "./flyer-title";
 import { canonicalizeQuebecMerchant } from "./product-matcher";
 import {
   fetchCostcoFlyerDetail,
@@ -455,7 +455,7 @@ export async function fetchFlyerDetail(
         merchant: flyer.merchant,
         merchantId: flyer.merchantId,
         merchantLogo: flyer.merchantLogo,
-        name,
+        name: labelNamelessFlyerItem(name, cleanFlyerBrand(it.brand)),
         brand: cleanFlyerBrand(it.brand),
         description: fixRetailerTypos(it.description ?? null),
         saleStory: fixRetailerTypos(it.sale_story ?? null),
@@ -480,7 +480,7 @@ export async function fetchFlyerDetail(
         unitInfo,
         unitPriceCheck: unitPriceCheckOf(unitInfo),
         discountPercent,
-        dietaryTags: detectDietaryTags(name, flyer.merchant, it.description, it.sale_story),
+        dietaryTags: detectDietaryTags(name, flyer.merchant, it.description, it.sale_story, cleanFlyerBrand(it.brand)),
         loyaltyInfo: detectLoyaltyReward(
           price,
           flyer.merchant,
@@ -504,7 +504,8 @@ export async function fetchFlyerDetail(
       };
     });
 
-  const payload = { flyer, pages, items };
+  // Audit 11 déc. 2026 (M3) : une offre découpée en deux zones = une seule carte.
+  const payload = { flyer, pages, items: mergeSplitHotspots(items) };
   setCached(cacheKey, payload);
   return payload;
 }
@@ -725,14 +726,14 @@ export async function searchFlyerItemsWithStatus(
   // Audit déc. 2026 (§3.1) : Flipp renvoie le même lot dans un ordre différent à chaque appel ;
   // un ordre stable garantit les mêmes cartes à chaque chargement.
   const items: FlyerItem[] = collapsePriceVariants(
-    dedupeFlyerItems(
+    mergeSplitHotspots(dedupeFlyerItems(
       sortFlyerItemsStable(
         [...flippItems, ...costcoMatches].map((it) => {
           const canonical = canonicalizeQuebecMerchant(it.merchant);
           return canonical === it.merchant ? it : { ...it, merchant: canonical };
         })
       )
-    )
+    ))
   );
   const result: SearchFlyerItemsResult = {
     items,
@@ -889,7 +890,7 @@ export async function fetchItemDetail(
     validFrom: it.valid_from ?? null,
     validTo: it.valid_to ?? null,
     unitInfo,
-    dietaryTags: detectDietaryTags(it.name, merchantName, it.description, it.sale_story),
+    dietaryTags: detectDietaryTags(it.name, merchantName, it.description, it.sale_story, cleanFlyerBrand(it.brand)),
     loyaltyInfo: detectLoyaltyReward(
       price,
       merchantName,
@@ -954,6 +955,8 @@ export function mergeItemWithDetail(it: FlyerItem, detail: EnrichedItemDetail): 
 
   return {
     ...it,
+    // Audit 11 déc. 2026 (M3) : titre sans nom de produit (marque + format seulement) signalé.
+    name: labelNamelessFlyerItem(it.name, mergedBrand),
     brand: mergedBrand,
     description: mergedDescription,
     saleStory,

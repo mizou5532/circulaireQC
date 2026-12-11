@@ -151,8 +151,12 @@ describe("Option A — sync-flyers selection, enrichment, auth, and workflow", (
     assert.ok(!picked.some((p) => p.id === 4), "already has unitInfo and originalPrice");
   });
 
-  it("verifies optional SYNC_FLYERS_SECRET using timing-safe Bearer comparison", () => {
-    assert.equal(verifySyncFlyersSecret(null, undefined), true);
+  it("verifies SYNC_FLYERS_SECRET using timing-safe Bearer comparison", () => {
+    // Sur l'ordinateur (pas Vercel), on peut encore lancer sans mot de passe.
+    assert.equal(verifySyncFlyersSecret(null, undefined, false), true);
+    // Audit 11 déc. (B1) : en ligne, sans mot de passe configuré, personne ne passe.
+    assert.equal(verifySyncFlyersSecret(null, undefined, true), false);
+    assert.equal(verifySyncFlyersSecret("Bearer quelquechose", "", true), false);
     assert.equal(verifySyncFlyersSecret(null, "super-secret-123"), false);
     assert.equal(verifySyncFlyersSecret("Basic super-secret-123", "super-secret-123"), false);
     assert.equal(verifySyncFlyersSecret("Bearer wrong", "super-secret-123"), false);

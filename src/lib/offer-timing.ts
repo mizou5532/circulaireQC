@@ -752,3 +752,14 @@ export function classifyFlyerSchedule(
     isExpired: timing.isExpired,
   };
 }
+
+/**
+ * Audit 11 déc. 2026 (C2) : version courte du badge posé sur la photo du circulaire
+ * (« ⚡ Sam.–dim. seulement » → « ⚡ Sam.–dim. ») pour cacher moins l'image.
+ * Le texte complet reste dans la fiche du produit.
+ */
+export function compactTimingBadge(badge: string | null | undefined): string | null {
+  if (!badge) return null;
+  const short = badge.replace(/\s*seulement\s*!?$/i, "").trim();
+  return short || badge;
+}

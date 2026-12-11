@@ -23,7 +23,7 @@ import {
 import { getClientCache, setClientCache } from "@/lib/client-cache";
 import { formatInstantRebateLabel } from "@/lib/offer-pricing";
 import { formatCAD } from "@/lib/pricing";
-import { offerScore10 } from "@/lib/offer-score";
+import { hasOfferScoreEvidence, offerScore10 } from "@/lib/offer-score";
 import { resolveOfferTiming } from "@/lib/offer-timing";
 import {
   compareOfferToReference,
@@ -246,10 +246,13 @@ export function OfferQuickLook({
   const fmt = describeOfferFormat(offer, weightUnit);
   const timing = resolveOfferTiming(offer);
   // Audit déc. 2026 (§6.1) : la note de la carte de l'offre (calculée sur l'offre complète).
-  const score10 = offerScore10({
+  const scorable = {
     ...offerPeekToFlyerItem(offer),
     quickScore10: offer.source ? null : (offer.score10 ?? null),
-  });
+  };
+  const score10 = offerScore10(scorable);
+  // Audit 11 déc. 2026 (M4) : pas de 5,4/10 par défaut quand rien ne permet de noter l'offre.
+  const scoreKnown = hasOfferScoreEvidence(scorable);
   const comparison = compareOfferToReference(offer, reference, weightUnit);
   const match = explainOfferMatch(reference, offer);
   const inList = isInList(offer.id);
@@ -417,7 +420,7 @@ export function OfferQuickLook({
                   title="Note d'aubaine /10"
                 >
                   {score10 >= 8 ? "🔥 " : ""}
-                  {score10.toFixed(1).replace(".", ",")}/10
+                  {scoreKnown ? `${score10.toFixed(1).replace(".", ",")}/10` : "Note —"}
                 </span>
                 {imgOk && !zoomed && (
                   <span className="pointer-events-none absolute bottom-3 right-3 inline-flex items-center gap-1 rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-bold text-white">

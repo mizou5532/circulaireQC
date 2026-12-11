@@ -329,10 +329,11 @@ describe("Audit §4.5 — « 1,52/2 L » = deux formats, jamais 52 × 2 L", () =
     assert.equal(u.secondaryBadge, "format variable 510–515 ml");
   });
 
-  it("lot « CHOCOLAT 400 G OU MERCI 210/250 G » : le premier format écrit reste celui calculé (comme avant)", () => {
+  it("lot « CHOCOLAT 400 G OU MERCI 210/250 G » : fourchette des deux produits (audit 11 déc. M2)", () => {
     const u = parseNormalizedUnit(7.98, "BARRES DE CHOCOLAT SUISSE PC™ 400 G OU CHOCOLAT MERCI 210/250 G | CHOCOLATE");
     assert.ok(u);
-    assert.equal(u.displayBadge, money("2,00 $/100g"));
+    assert.equal(u.displayBadge, money("2,00–3,80 $/100g"));
+    assert.equal(u.secondaryBadge, "format variable 210–400 g");
   });
 
   it("un entier avant « / » reste un nombre de bouteilles : « 6/1,5 L » = 6 × 1,5 L", () => {

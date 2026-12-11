@@ -21,7 +21,7 @@ import { listedComparableRange, listedOfferStats, summaryForShownOffers } from "
 import { convertWeightBadgeText, formatCAD, formatUnitBadge } from "@/lib/pricing";
 import { analyticsCacheKey, analyticsRequestParams } from "@/lib/analytics-request";
 import { DEAL_TIER_VERDICT, dealTierFromScore10 } from "@/lib/deal-score";
-import { formatScore10, offerScore10 } from "@/lib/offer-score";
+import { offerScore10, offerScoreText } from "@/lib/offer-score";
 import { analyzeProductAnatomy } from "@/lib/product-anatomy";
 import {
   compareOfferToReference,
@@ -248,7 +248,8 @@ export function FlyerInspectorPanel({
               }`}
             >
               {displayScore >= 8 ? "🔥 " : ""}
-              {formatScore10(displayScore)}/10
+              {/* Audit 11 déc. 2026 (M4) : « — » quand rien ne permet de noter l'offre. */}
+              {offerScoreText(item) === "—" ? "Note —" : `${offerScoreText(item)}/10`}
             </span>
 
             <div className="flex items-center gap-1">

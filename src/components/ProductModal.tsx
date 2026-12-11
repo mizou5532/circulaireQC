@@ -39,7 +39,7 @@ import {
 } from "@/lib/pricing";
 import { analyticsCacheKey, analyticsRequestParams } from "@/lib/analytics-request";
 import { DEAL_TIER_VERDICT, dealTierFromScore10 } from "@/lib/deal-score";
-import { formatScore10, offerScore10 } from "@/lib/offer-score";
+import { offerScore10, offerScoreText } from "@/lib/offer-score";
 import {
   formatHistoryVerdictBadge,
   formatHistoryVerdictDetail,
@@ -413,6 +413,8 @@ export function ProductModal({
 
   // Audit déc. 2026 (§6.1) : UNE note par offre, celle de sa carte. La fiche l'affiche telle quelle.
   const score10 = offerScore10(item);
+  // Audit 11 déc. 2026 (M4) : « — » quand rien ne permet de noter l'offre (plus de 5,4 par défaut).
+  const scoreText = offerScoreText(item);
   const scoreTier = dealTierFromScore10(score10);
   const verdictLabel = DEAL_TIER_VERDICT[scoreTier];
 
@@ -843,8 +845,9 @@ export function ProductModal({
                 )}
 
                 {(enriched?.loyaltyInfo ?? item.loyaltyInfo) && (
-                  <div className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-[#F3FAF7] border border-[#B6DDD0] px-2.5 py-1 text-xs font-bold text-[#114B3C]">
-                    {(enriched?.loyaltyInfo ?? item.loyaltyInfo)?.programLabel} :{" "}
+                  <div className="mt-2 inline-flex flex-wrap items-center gap-x-1.5 rounded-lg bg-[#F3FAF7] border border-[#B6DDD0] px-2.5 py-1 text-xs font-bold text-[#114B3C]">
+                    {/* Audit 11 déc. 2026 (C1) : « Scène+ » ne se coupe plus en deux lignes. */}
+                    <span className="whitespace-nowrap">{(enriched?.loyaltyInfo ?? item.loyaltyInfo)?.programLabel} :</span>{" "}
                     {(enriched?.loyaltyInfo ?? item.loyaltyInfo)?.points.toLocaleString("fr-CA")} pts
                     (-{formatCAD((enriched?.loyaltyInfo ?? item.loyaltyInfo)?.dollarValue)}) → Prix net{" "}
                     <span className="font-mono">
@@ -1597,11 +1600,13 @@ export function ProductModal({
                     >
                       <div className="flex h-16 w-20 shrink-0 flex-col items-center justify-center rounded-2xl bg-white/90 shadow-xs font-mono">
                         <span className="text-2xl font-extrabold leading-none tabular-nums">
-                          {formatScore10(score10)}
+                          {scoreText}
                         </span>
-                        <span className="text-[10px] font-sans font-bold opacity-70 mt-0.5">
-                          sur 10
-                        </span>
+                        {scoreText !== "—" && (
+                          <span className="text-[10px] font-sans font-bold opacity-70 mt-0.5">
+                            sur 10
+                          </span>
+                        )}
                       </div>
                       <div className="flex-1 min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
@@ -1698,10 +1703,12 @@ export function ProductModal({
                         className={`md:col-span-6 rounded-xl border p-3.5 flex items-center gap-3.5 ${verdictStyle}`}
                       >
                         <div className="flex h-12 w-12 shrink-0 flex-col items-center justify-center rounded-xl bg-white/90 font-mono font-extrabold text-lg tabular-nums">
-                          {formatScore10(score10)}
-                          <span className="text-[9px] font-sans font-semibold uppercase tracking-wide opacity-70">
-                            /10
-                          </span>
+                          {scoreText}
+                          {scoreText !== "—" && (
+                            <span className="text-[9px] font-sans font-semibold uppercase tracking-wide opacity-70">
+                              /10
+                            </span>
+                          )}
                         </div>
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5 font-extrabold text-sm">
@@ -1771,7 +1778,7 @@ export function ProductModal({
                           {formatCAD(activeMinPrice)}{chartUnitSuffix}
                         </div>
                         <div className="text-[10px] text-[#535C57]">
-                          Note {formatScore10(score10)}/10
+                          Note {scoreText === "—" ? "—" : `${scoreText}/10`}
                         </div>
                       </div>
                       <div className="rounded-xl bg-[#FAF8F4] border border-[#E5DFD3] p-3">

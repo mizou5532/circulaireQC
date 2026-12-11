@@ -43,6 +43,7 @@ import {
   saveDeviceFlyerNavPrefs,
   type FlyerDeviceNavPrefs,
 } from "@/lib/flyer-gestures";
+import { removeWithUndo, restoreRemoved } from "@/lib/undo-remove";
 import { resolveFavoriteComparisonPlan } from "@/lib/favorite-filters";
 import { describePriceCondition } from "@/lib/offer-pricing";
 import { classifyAisle, formatCAD, formatUnitBadge } from "@/lib/pricing";
@@ -52,6 +53,7 @@ import {
   suggestFavoriteCategory,
 } from "@/lib/product-anatomy";
 import { familySyncIntervalMs, mergeHydratedProfiles } from "@/lib/profile-sync";
+import { generateSecureSyncCode, preserveLocalAiKey } from "@/lib/ai-key";
 import { computeListMetrics, listCounterTitle } from "@/lib/shopping-helpers";
 import type {
   AiAccessConfig,
@@ -74,6 +76,8 @@ import {
   buildNavUrlSearch,
   parseNavUrlParams,
   type NavTab,
+  headerListButtonAction,
+  tabHasListDrawer,
 } from "@/lib/url-nav";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { prefetchPromos, shouldPrefetchPromos } from "@/lib/promos-prefetch";
@@ -106,10 +110,7 @@ import { TopDealsStrip } from "./TopDealsStrip";
 const STORAGE_KEY = "circulaireqc_profile_v1";
 
 function createLocalSyncCode(): string {
-  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-  const part = (n: number) =>
-    Array.from({ length: n }, () => chars[Math.floor(Math.random() * chars.length)]).join("");
-  return `QC-${part(4)}-${part(4)}`;
+  return generateSecureSyncCode();
 }
 
 function createDefaultList(initialItems: ShoppingListItem[] = []): ShoppingListCollection {
@@ -226,7 +227,7 @@ const loadLoyaltyWallet = () => import("./LoyaltyWalletModal").then((m) => m.Loy
 const loadFlyerViewer = () => import("./FlyerViewer").then((m) => m.FlyerViewer);
 const loadSplitFlyerView = () => import("./SplitFlyerView").then((m) => m.SplitFlyerView);
 const BarcodeScannerModal = dynamic(loadBarcodeScanner, { ssr: false });
-const SettingsModal = dynamic(loadSettingsModal, { ssr: false });
+const SettingsModal = dynamic(loadSettingsModal, { ssr: false, loading: () => <SettingsLoading /> });
 const ProductModal = dynamic(loadProductModal, { ssr: false });
 const LoyaltyWalletModal = dynamic(loadLoyaltyWallet, { ssr: false });
 const FlyerViewer = dynamic(loadFlyerViewer, { ssr: false, loading: () => <LazyViewLoading /> });
@@ -239,6 +240,28 @@ const LAZY_PRELOADS = [
   loadLoyaltyWallet,
   loadBarcodeScanner,
 ];
+
+// Audit 11 déc. 2026 (C4) : Réglages répond tout de suite (préchargé au survol/toucher, sinon un
+// petit message s'affiche pendant le chargement au lieu d'un écran qui ne bouge pas).
+let settingsPreload: Promise<unknown> | null = null;
+function preloadSettingsModal() {
+  if (!settingsPreload) settingsPreload = loadSettingsModal().catch(() => (settingsPreload = null));
+}
+const settingsPreloadProps = {
+  onPointerEnter: preloadSettingsModal,
+  onPointerDown: preloadSettingsModal,
+  onFocus: preloadSettingsModal,
+};
+
+function SettingsLoading() {
+  return (
+    <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/30 p-4">
+      <div role="status" className="rounded-xl bg-white px-4 py-3 text-sm font-bold text-[#114B3C] shadow-lg">
+        Ouverture des réglages…
+      </div>
+    </div>
+  );
+}
 
 function LazyViewLoading() {
   return (
@@ -338,6 +361,8 @@ export function AppShell() {
     };
   }, []);
   const [toast, setToast] = useState<string | null>(null);
+  // Audit 11 déc. 2026 (M7) : bouton « Annuler » dans le message après une suppression.
+  const [toastAction, setToastAction] = useState<{ label: string; run: () => void } | null>(null);
   // V4 : préférences de navigation/zoom du circulaire propres à CET appareil (jamais synchronisées au Cloud)
   const [deviceNavPrefs, setDeviceNavPrefs] = useState<FlyerDeviceNavPrefs>(
     DEFAULT_FLYER_DEVICE_NAV_PREFS
@@ -561,12 +586,33 @@ export function AppShell() {
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
 
+  const undoToastToken = useRef(0);
   const showToast = useCallback((msg: string) => {
+    undoToastToken.current += 1;
     setToast(msg);
+    setToastAction(null);
     // Un message long reste le temps d'être lu (≈ 15 caractères par seconde, 7 s au plus).
     setTimeout(() => {
       setToast((curr) => (curr === msg ? null : curr));
     }, Math.min(7000, Math.max(2600, msg.length * 65)));
+  }, []);
+
+  const showUndoToast = useCallback((msg: string, undo: () => void) => {
+    setToast(msg);
+    setToastAction({
+      label: "Annuler",
+      run: () => {
+        undo();
+        setToast(null);
+        setToastAction(null);
+      },
+    });
+    const token = ++undoToastToken.current;
+    setTimeout(() => {
+      if (undoToastToken.current !== token) return;
+      setToast((curr) => (curr === msg ? null : curr));
+      setToastAction(null);
+    }, 7000);
   }, []);
 
   // ==================== V4.3 — NAVIGATION UNIVERSELLE DES OFFRES ====================
@@ -791,7 +837,9 @@ export function AppShell() {
             profileRef.current.updatedAt === targetProfile.updatedAt &&
             profileContentFingerprint(data.profile) !== profileContentFingerprint(targetProfile)
           ) {
-            const reconciled = mergeProfileDefaults(data.profile);
+            const reconciled = mergeProfileDefaults(
+              preserveLocalAiKey(data.profile, profileRef.current)
+            );
             profileRef.current = reconciled;
             lastFlushedUpdatedAtRef.current = reconciled.updatedAt;
             setProfile(reconciled);
@@ -1709,10 +1757,7 @@ export function AppShell() {
     showDesktopDrawer &&
     !splitViewActive &&
     !isFlyerViewerOpen &&
-    (activeTab === "circulaires" ||
-      activeTab === "promos" ||
-      activeTab === "comparer" ||
-      activeTab === "planificateur");
+    tabHasListDrawer(activeTab);
 
   const listHandlers = {
     lists: shoppingLists,
@@ -2184,6 +2229,7 @@ export function AppShell() {
 
             <button
               type="button"
+              {...settingsPreloadProps}
               onClick={() => openSettings("sync")}
               className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] px-2.5 py-1.5 text-xs font-bold text-[#181C1A] hover:border-[#114B3C] transition cursor-pointer"
               title="Code postal, synchro QR téléphone, famille temps réel et Supabase"
@@ -2200,18 +2246,25 @@ export function AppShell() {
               )}
             </button>
 
-            {!isFlyerViewerOpen &&
-              (activeTab === "circulaires" ||
-                activeTab === "promos" ||
-                activeTab === "comparer" ||
-                activeTab === "planificateur") && (
+            {!isFlyerViewerOpen && (
               <button
                 type="button"
-                onClick={() => setShowDesktopDrawer((v) => !v)}
+                onClick={() =>
+                  headerListButtonAction(activeTab) === "toggle-drawer"
+                    ? setShowDesktopDrawer((v) => !v)
+                    : navigateToTab("liste")
+                }
+                aria-current={activeTab === "liste" ? "page" : undefined}
                 className="hidden xl:inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl border border-[#E5DFD3] bg-white px-2.5 py-1.5 text-xs font-bold text-[#114B3C] hover:bg-[#F3FAF7] cursor-pointer"
-                title="Afficher/masquer le panneau Mes Listes"
+                title={
+                  headerListButtonAction(activeTab) === "toggle-drawer"
+                    ? "Afficher/masquer le panneau Mes Listes"
+                    : "Ouvrir Ma liste"
+                }
               >
-                {showDesktopDrawer ? (
+                {headerListButtonAction(activeTab) === "go-to-list" ? (
+                  <PanelRightOpen className="h-4 w-4 shrink-0" />
+                ) : showDesktopDrawer ? (
                   <PanelRightClose className="h-4 w-4 shrink-0" />
                 ) : (
                   <PanelRightOpen className="h-4 w-4 shrink-0" />
@@ -2238,6 +2291,7 @@ export function AppShell() {
             {/* Compact Settings Icon Button */}
             <button
               type="button"
+              {...settingsPreloadProps}
               onClick={() => openSettings("theme")}
               className="inline-flex h-8.5 w-8.5 items-center justify-center rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] text-[#535C57] hover:border-[#114B3C] hover:text-[#114B3C] hover:bg-[#E6F2EE] transition cursor-pointer shrink-0"
               aria-label="Ouvrir les réglages"
@@ -2293,7 +2347,8 @@ export function AppShell() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => openSettings("sync")}
+                  {...settingsPreloadProps}
+              onClick={() => openSettings("sync")}
                   title="Code postal & synchro"
                   aria-label="Code postal et synchronisation"
                   className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#FAF8F4] text-[#535C57] hover:text-[#114B3C] transition cursor-pointer shrink-0"
@@ -2383,7 +2438,8 @@ export function AppShell() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => openSettings("theme")}
+                  {...settingsPreloadProps}
+              onClick={() => openSettings("theme")}
                   className="w-full flex items-center gap-2.5 rounded-full px-3 py-2 text-xs font-semibold text-[#535C57] hover:bg-[#FAF8F4] hover:text-[#181C1A] transition cursor-pointer"
                 >
                   <Settings className="h-4 w-4 text-[#114B3C]" />
@@ -2809,14 +2865,30 @@ export function AppShell() {
                   setActiveTab("circulaires");
                 }}
                 onToggleFavoriteMerchant={handleToggleFavoriteMerchant}
-                onRemoveFavoriteMerchant={(merchantId) =>
+                onRemoveFavoriteMerchant={(merchantId) => {
+                  const { removed } = removeWithUndo(
+                    profile.favoriteMerchants,
+                    (m) => m.merchantId === merchantId
+                  );
                   updateProfile((prev) => ({
                     ...prev,
                     favoriteMerchants: prev.favoriteMerchants.filter(
                       (m) => m.merchantId !== merchantId
                     ),
-                  }))
-                }
+                  }));
+                  if (removed) {
+                    showUndoToast(`${removed.item.merchantName} retiré des favoris.`, () =>
+                      updateProfile((prev) => ({
+                        ...prev,
+                        favoriteMerchants: restoreRemoved(
+                          prev.favoriteMerchants,
+                          removed,
+                          (a, b) => a.merchantId === b.merchantId
+                        ),
+                      }))
+                    );
+                  }
+                }}
                 onAddFavoriteProduct={(query, targetPrice, label, extra) =>
                   commitProfileImmediately((prev) => {
                     const nowIso = new Date().toISOString();
@@ -2843,12 +2915,25 @@ export function AppShell() {
                   })
                 }
                 onUpdateFavoriteProduct={handleUpdateFavoriteProduct}
-                onRemoveFavoriteProduct={(id) =>
+                onRemoveFavoriteProduct={(id) => {
+                  const { removed } = removeWithUndo(profile.favoriteProducts, (p) => p.id === id);
                   commitProfileImmediately((prev) => ({
                     ...prev,
                     favoriteProducts: prev.favoriteProducts.filter((p) => p.id !== id),
-                  }))
-                }
+                  }));
+                  if (removed) {
+                    showUndoToast(`${removed.item.label} retiré des favoris.`, () =>
+                      commitProfileImmediately((prev) => ({
+                        ...prev,
+                        favoriteProducts: restoreRemoved(
+                          prev.favoriteProducts,
+                          removed,
+                          (a, b) => a.id === b.id
+                        ),
+                      }))
+                    );
+                  }
+                }}
                 onAddStarterStores={() => {
                   const targets = [
                     "maxi",
@@ -3020,12 +3105,14 @@ export function AppShell() {
         }
       >
         {appearance.uiMode === "epure" ? (
-          <div className={`grid grid-cols-5 px-1 ${isLiquidGlass ? "py-0.5" : "pt-1.5"}`}>
+          <div className={`grid grid-cols-6 px-0.5 ${isLiquidGlass ? "py-0.5" : "pt-1.5"}`}>
+            {/* Audit 11 déc. 2026 (M9) : Aubaines n'est plus caché sous « Plus » sur téléphone. */}
             {(
               [
                 { id: "liste", label: "Ma liste", icon: ShoppingBasket },
                 { id: "circulaires", label: "Circulaires", icon: BookOpen },
                 { id: "favoris", label: "Favoris", icon: Star },
+                { id: "promos", label: "Aubaines", icon: Flame },
                 { id: "comparer", label: "Comparer", icon: Scale },
               ] as Array<{ id: NavTab; label: string; icon: typeof BookOpen }>
             ).map((tab) => {
@@ -3085,7 +3172,6 @@ export function AppShell() {
                 isLiquidGlass ? "rounded-full" : ""
               } ${
                 mobileMoreOpen ||
-                activeTab === "promos" ||
                 activeTab === "planificateur" ||
                 activeTab === "budget"
                   ? isLiquidGlass
@@ -3159,7 +3245,7 @@ export function AppShell() {
             <button
               type="button"
               onClick={() => setMobileMoreOpen((v) => !v)}
-              aria-label="Plus d'outils : Tournée, Budget, Cartes, Scanner"
+              aria-label="Plus d'outils : Planificateur, Budget, Cartes, Scanner"
               className={`relative flex flex-col items-center justify-center gap-0.5 py-1.5 text-[10px] font-bold transition cursor-pointer ${
                 isLiquidGlass ? "rounded-full" : ""
               } ${
@@ -3213,7 +3299,7 @@ export function AppShell() {
                 className="flex items-center gap-2.5 rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] p-3 text-left"
               >
                 <Sparkles className="h-4 w-4 text-[#114B3C]" />
-                <span className="text-xs font-bold text-[#181C1A]">Tournée</span>
+                <span className="text-xs font-bold text-[#181C1A]">Planificateur</span>
               </button>
               <button
                 type="button"
@@ -3247,7 +3333,8 @@ export function AppShell() {
               </button>
               <button
                 type="button"
-                onClick={() => openSettings("theme")}
+                {...settingsPreloadProps}
+              onClick={() => openSettings("theme")}
                 className="flex items-center gap-2.5 rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] p-3 text-left"
               >
                 <Settings className="h-4 w-4 text-[#114B3C]" />
@@ -3539,6 +3626,15 @@ export function AppShell() {
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ postalCode: profile.postalCode, limit: 10 }),
             });
+            // Audit 11 déc. (B1) : la collecte est protégée par un mot de passe que seule la mise à
+            // jour automatique connaît ; l'appli ne le garde jamais.
+            if (res.status === 401) {
+              return {
+                ok: false,
+                message:
+                  "La collecte se fait maintenant toute seule, plusieurs fois par semaine (protégée par mot de passe).",
+              };
+            }
             const data = (await res.json()) as {
               ok?: boolean;
               flyersSynced?: number;
@@ -3622,8 +3718,20 @@ export function AppShell() {
 
       {/* Subtle Toast */}
       {toast && (
-        <div className="fixed bottom-20 lg:bottom-6 left-1/2 -translate-x-1/2 z-50 rounded-full bg-[#181C1A] px-4 py-2 text-xs font-bold text-white shadow-xl">
-          {toast}
+        <div
+          role="status"
+          className="fixed bottom-20 lg:bottom-6 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 rounded-full bg-[#181C1A] px-4 py-2 text-xs font-bold text-white shadow-xl"
+        >
+          <span>{toast}</span>
+          {toastAction && (
+            <button
+              type="button"
+              onClick={toastAction.run}
+              className="rounded-full bg-white/15 px-2.5 py-1 font-extrabold underline-offset-2 hover:bg-white/25 cursor-pointer"
+            >
+              {toastAction.label}
+            </button>
+          )}
         </div>
       )}
     </div>

@@ -78,3 +78,15 @@ export function favoriteSignal(input: FavoriteSignalInput): FavoriteSignal {
     hitTarget,
   };
 }
+
+/**
+ * Audit 11 déc. 2026 (M6) : la mini-jauge d'une ligne de Favoris est juste à côté du statut.
+ * Elle suit donc le même verdict (vert = Achète, jaune = correct, rouge = Attends) au lieu de la
+ * position parmi les offres listées, qui met toujours la moins chère dans le vert.
+ */
+export function signalGaugePct(signal: RadarSignal, fallbackPct: number): number {
+  if (signal === "buy") return 14;
+  if (signal === "ok") return 46;
+  if (signal === "wait") return 82;
+  return fallbackPct;
+}

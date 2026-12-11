@@ -379,7 +379,38 @@ export function parseNormalizedUnit(
 ): NormalizedUnitInfo | null {
   const info = parseNormalizedUnitRaw(price, ...textParts);
   if (!info || price === null) return info;
-  return assessUnitPlausibility(info, price, textParts.filter(Boolean).join(" "));
+  return markMixedLotPricing(assessUnitPlausibility(info, price, textParts.filter(Boolean).join(" ")), price, textParts);
+}
+
+/**
+ * Audit 11 déc. 2026 (M1) : « PRUNES NOIRES OU MÛRES, 170 G » — « 1,99 $/lb » pour les prunes,
+ * « 170 g *1,99 $ ch. » pour les mûres. Deux produits vendus de deux façons : aucun prix au 100 g
+ * inventé (ni « 1,99 $/lb » pour 170 g de mûres), on affiche les deux prix tels quels.
+ */
+function markMixedLotPricing(
+  info: NormalizedUnitInfo | null,
+  price: number,
+  textParts: Array<string | null | undefined>
+): NormalizedUnitInfo | null {
+  if (!info || info.needsCheck) return info;
+  const text = normalizeSearchText(textParts.filter(Boolean).join(" ").replace(/\u00a0/g, " "));
+  const isLot = /\bou\b/.test(text);
+  const byWeight = info.pricedPer === "lb" || info.pricedPer === "kg" || /\$\s*\/\s*(?:lb|kg)\b/.test(text);
+  const each = /\$\s*(?:ch\.?|chacun|chacune|l'unite|each|ea\.?)(?=\s|$|[.,;)])/.test(text);
+  const packedSize = /\b\d+(?:[.,]\d+)?\s*(?:g|ml)\b/.test(text);
+  if (!isLot || !byWeight || !each || !packedSize) return info;
+  return {
+    ...info,
+    per100g: null,
+    perLb: null,
+    per100ml: null,
+    perUnit: null,
+    pricedPer: null,
+    isEstimated: false,
+    displayBadge: `${formatCAD(price)}/lb ou ${formatCAD(price)} ch.`,
+    secondaryBadge: "2 produits, 2 façons de vendre",
+    formatSummary: null,
+  };
 }
 
 /**
@@ -644,6 +675,37 @@ function parseNormalizedUnitRaw(
     };
   }
 
+  // Audit 11 déc. 2026 (I3) : « 12 × 341/355 ml » (bière) = 12 contenants de 341 ou 355 ml, pas
+  // un seul format de 341 ml (prix au 100 ml 12 fois trop cher).
+  const multiRange = formatText.match(
+    /(?<![\d.,])\b(\d{1,3})\s*(?:x|×)\s*(\d+(?:[.,]\d+)?)\s*(?:kg|g|ml|l)?\s*(?:\/|\bou\b|-|à)\s*(\d+(?:[.,]\d+)?)\s*(kg|g|ml|l)\b/
+  );
+  if (multiRange) {
+    const mult = Number.parseInt(multiRange[1], 10);
+    const v1 = Number.parseFloat(multiRange[2].replace(",", "."));
+    const v2 = Number.parseFloat(multiRange[3].replace(",", "."));
+    const unit = multiRange[4];
+    if (mult >= 2 && mult <= 120 && v1 > 0 && v2 > 0 && isAlternativeFormats(v1, v2, unit)) {
+      const range = buildRangeInfo(price, mult * v1, mult * v2, unit);
+      if (range) {
+        const perContainerPrice = Math.round((price / mult) * 100) / 100;
+        const isCan = /\b(?:canettes?|cannettes?|cans?|biere|bieres|beer|seltzer)\b/.test(normalizeSearchText(text));
+        const fmt = (n: number) => String(n).replace(".", ",");
+        const unitStr = unit === "l" ? "L" : unit;
+        const summary = `${mult} × ${fmt(Math.min(v1, v2))}–${fmt(Math.max(v1, v2))} ${unitStr}`;
+        return {
+          ...range,
+          packCount: mult,
+          containerType: isCan ? "canette" : "unité",
+          perContainerPrice,
+          perContainerBadge: `${formatCAD(perContainerPrice)}/${isCan ? "can." : "u."}`,
+          secondaryBadge: `format variable ${summary}`,
+          formatSummary: summary,
+        };
+      }
+    }
+  }
+
   // Multipack weight/volume: "6 x 100 g", "12 x 355 ml", "4x125g", "24/355 ml", "24 canettes de 355 ml",
   // "12 bout. 341 ml", "caisse de 24 (355 ml)" — V3.5 (P1-9) + V4 (packCount & $/can. préservés!)
   const multiMass =
@@ -734,6 +796,20 @@ function parseNormalizedUnitRaw(
     const v1 = Number.parseFloat(altMass[1].replace(",", "."));
     const v2 = Number.parseFloat(altMass[3].replace(",", "."));
     if (isAlternativeFormats(v1, v2, altMass[4])) return buildRangeInfo(price, v1, v2, altMass[4]);
+  }
+
+  // Audit 11 déc. 2026 (M2) : lot de produits différents « PÂTE DE TOMATES 156 ML OU FÈVES 398 ML » :
+  // le prix au 100 ml n'est plus celui du seul premier format, c'est la fourchette des deux.
+  const lotMass = formatText.match(
+    /\b(\d+(?:[.,]\d+)?)\s*(kg|g|ml|l)\b(?:(?!\d)[^|]){0,60}?\bou\b(?:(?!\d)[^|]){0,60}?(\d+(?:[.,]\d+)?)\s*(?:(?:kg|g|ml|l)\s*)?(?:\/\s*\d+(?:[.,]\d+)?\s*)?(kg|g|ml|l)\b/
+  );
+  if (lotMass && lotMass[2] === lotMass[4]) {
+    const v1 = Number.parseFloat(lotMass[1].replace(",", "."));
+    const v2 = Number.parseFloat(lotMass[3].replace(",", "."));
+    if (v1 !== v2 && isAlternativeFormats(v1, v2, lotMass[2])) {
+      const range = buildRangeInfo(price, v1, v2, lotMass[2]);
+      if (range) return range;
+    }
   }
 
   // Standard weight/volume: e.g. "454 g", "1,5 kg", "2 l", "750 ml", "2 lb"
@@ -1121,7 +1197,8 @@ const AISLE_FROZEN =
   /\b(surgelee?s?|congelee?s?|frozen|ice cream|creme glacee|creme glacees|sorbets?|cornets? glaces?|batonnets? glaces?|frites|pizza|pizzas|pepites|nuggets|legumes surgeles|gaufres surgelees|pogos?|repas surgeles)\b/;
 const AISLE_ICED_DRINK = /\b(cafe glace|the glace|boissons? glacees?|cafe froid|latte glace)\b/;
 const AISLE_PANTRY =
-  /\b(laits? de coco|cremes? de coco|laits? concentre|ketchup|moutarde|mayonnaise|relish|vinaigrettes?|vinaigre|sauces?|soupes?|bouillons?|pates alimentaires|pates|spaghettis?|macaronis?|riz|farine|sucre|huiles?|cereales?|gruau|avoine|confitures?|beurre d'?arachides?|tartinades?|nutella|miel|sirops?|croustilles?|chips|craquelins?|biscuits?|barres? (?:granola|tendres|de cereales|proteinees?)|granola|chocolats?|bonbons?|noix|amandes|arachides|haricots?|conserves?|en conserve|epices?|assaisonnements?|ramen|nouilles|salsa|olives|cornichons|thon en conserve|mais souffle|popcorn|pouding|jell-?o|melange a gateau)\b/;
+  // Audit 11 déc. 2026 (M2) : pâte de tomates et fèves en boîte sont au garde-manger, pas aux fruits et légumes.
+  /\b(pates? de tomates?|tomates? (?:en des|broyees|etuvees|en conserve)|passata|feves(?: au lard)?|pois chiches|lentilles|laits? de coco|cremes? de coco|laits? concentre|ketchup|moutarde|mayonnaise|relish|vinaigrettes?|vinaigre|sauces?|soupes?|bouillons?|pates alimentaires|pates|spaghettis?|macaronis?|riz|farine|sucre|huiles?|cereales?|gruau|avoine|confitures?|beurre d'?arachides?|tartinades?|nutella|miel|sirops?|croustilles?|chips|craquelins?|biscuits?|barres? (?:granola|tendres|de cereales|proteinees?)|granola|chocolats?|bonbons?|noix|amandes|arachides|haricots?|conserves?|en conserve|epices?|assaisonnements?|ramen|nouilles|salsa|olives|cornichons|thon en conserve|mais souffle|popcorn|pouding|jell-?o|melange a gateau)\b/;
 const AISLE_DRINKS =
   /\b(jus|eau|eaux|cola|pepsi|coca|boissons?|cafe|cafes|the (?:vert|noir|glace|chai|earl grey|orange pekoe|en sachets)|thes|tisanes?|red rose|lipton|salada|tetley|bieres?|vins?|limonade|kombucha|soda|gatorade|energisante?s?|lait d'amande|lait d'avoine|boisson vegetale|oasis|tropicana|red bull|capsules? de cafe|k-cup)\b/;
 const AISLE_DAIRY =
@@ -1131,7 +1208,7 @@ const AISLE_BAKERY =
 const AISLE_MEAT =
   /\b(poulets?|boeuf|porc|steaks?|biftecks?|hachee?s?|bacon|saucisses?|jambons?|dindes?|dindons?|agneaux?|veau|saumons?|truites?|crevettes?|poissons?|thon|morue|tilapia|aiglefin|viandes?|cotelettes?|rotis?|filets?|escalopes?|charcuteries?|pepperoni|salami|pilons?|cuisses?|ailes?|poitrines?|bavettes?|surlonge|contre-filet|cubes? a ragout|merguez|homard|petoncles)\b/;
 const AISLE_PRODUCE =
-  /\b(pommes?|bananes?|fraises?|bleuets?|framboises?|mures?|raisins?|oranges?|clementines?|mandarines?|citrons?|limes?|avocats?|tomates?|laitues?|salades?|carottes?|brocolis?|choux?|chou-fleur|concombres?|mini-concombres?|poivrons?|oignons?|ail|patates?|pommes? de terre|champignons?|celeris?|epinards?|melons?|cantaloups?|ananas|mangues?|poires?|peches?|nectarines?|courges?|courgettes?|zucchinis?|legumes?|fruits?|kiwis?|cerises?|asperges|haricots verts|raspberries|blackberries|strawberries|blueberries)\b/;
+  /\b(pommes?|bananes?|fraises?|bleuets?|framboises?|mures?|prunes?|plums?|raisins?|oranges?|clementines?|mandarines?|citrons?|limes?|avocats?|tomates?|laitues?|salades?|carottes?|brocolis?|choux?|chou-fleur|concombres?|mini-concombres?|poivrons?|oignons?|ail|patates?|pommes? de terre|champignons?|celeris?|epinards?|melons?|cantaloups?|ananas|mangues?|poires?|peches?|nectarines?|courges?|courgettes?|zucchinis?|legumes?|fruits?|kiwis?|cerises?|asperges|haricots verts|raspberries|blackberries|strawberries|blueberries)\b/;
 
 export function classifyAisle(name: string, description?: string | null): GroceryAisle {
   // Audit déc. 2026 (§5.4) : « veau de lait » n'est pas du lait ; « melon d'eau » n'est pas de l'eau.
@@ -1165,7 +1242,8 @@ export function classifyAisle(name: string, description?: string | null): Grocer
   if (/\bcremes? (?:a cafe|sure|a fouetter|champetre|a cuisson|\d+ ?%)/.test(t)) return "Produits laitiers & œufs";
   if (AISLE_PANTRY.test(t)) return "Garde-manger";
   if (AISLE_DRINKS.test(t) && !/\bau jus\b/.test(t)) return "Boissons";
-  if (AISLE_DAIRY.test(t)) return "Produits laitiers & œufs";
+  // Audit 11 déc. 2026 : « poitrines de poulet panées babeurre » restent de la viande.
+  if (AISLE_DAIRY.test(AISLE_MEAT.test(t) ? t.replace(/\b(babeurre|buttermilk)\b/g, " ") : t)) return "Produits laitiers & œufs";
   if (AISLE_BAKERY.test(t)) return "Boulangerie";
   if (AISLE_MEAT.test(t)) return "Viandes & poissons";
   if (AISLE_PRODUCE.test(t)) return "Fruits & légumes";
@@ -1222,10 +1300,12 @@ export function detectDietaryTags(
   name: string,
   merchant?: string | null,
   description?: string | null,
-  saleStory?: string | null
+  saleStory?: string | null,
+  // Audit 11 déc. 2026 (M5) : la marque (ex. « Zabiha Halal ») compte aussi.
+  brand?: string | null
 ): Array<"halal" | "quebec" | "bio" | "sans_gluten"> {
   const tags: Array<"halal" | "quebec" | "bio" | "sans_gluten"> = [];
-  const combined = `${name} ${description ?? ""} ${saleStory ?? ""}`
+  const combined = `${name} ${brand ?? ""} ${description ?? ""} ${saleStory ?? ""}`
     .toLowerCase()
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "");

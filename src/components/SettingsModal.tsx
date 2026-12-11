@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { keepScrollTop } from "@/lib/keep-scroll";
 import { createPortal } from "react-dom";
 import QRCode from "qrcode";
 import {
@@ -39,7 +40,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { createDefaultAiAccess, generateAiApiKey, maskAiApiKey } from "@/lib/ai-key";
+import { createDefaultAiAccess, generateAiApiKey, isMaskedAiApiKey, maskAiApiKey } from "@/lib/ai-key";
 import {
   ACCENT_OPTIONS,
   DEFAULT_APPEARANCE,
@@ -253,6 +254,20 @@ export function SettingsModal({
     lastObservedAt: string | null;
   } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  // Audit 11 déc. 2026 (C4) : changer le mode (ex. Nuit) ne fait plus sauter la fenêtre.
+  const contentRef = useRef<HTMLDivElement | null>(null);
+  const pendingScrollTop = useRef<number | null>(null);
+  const updateAppearanceKeepingScroll = (patch: Parameters<typeof onUpdateAppearance>[0]) => {
+    pendingScrollTop.current = contentRef.current?.scrollTop ?? null;
+    onUpdateAppearance(patch);
+  };
+  useLayoutEffect(() => {
+    const el = contentRef.current;
+    const top = pendingScrollTop.current;
+    pendingScrollTop.current = null;
+    if (!el || top === null) return;
+    return keepScrollTop(el, top);
+  }, [appearance]);
 
   useEffect(() => {
     if (!open || section !== "data") return;
@@ -460,7 +475,7 @@ export function SettingsModal({
           </aside>
 
           {/* Scrollable Settings Content */}
-          <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
+          <div ref={contentRef} className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 [overflow-anchor:none]">
             {/* =====================================================
                 SECTION 1: THEME & COULEURS
                ===================================================== */}
@@ -549,7 +564,7 @@ export function SettingsModal({
                           type="button"
                           data-testid={`design-option-${opt.id}`}
                           aria-pressed={active}
-                          onClick={() => onUpdateAppearance({ designStyle: opt.id })}
+                          onClick={() => updateAppearanceKeepingScroll({ designStyle: opt.id })}
                           className={`group rounded-2xl border p-3 text-left transition cursor-pointer flex flex-col justify-between gap-2.5 ${
                             active
                               ? "border-[#114B3C] bg-[#F3FAF7] ring-1 ring-[#114B3C]/25"
@@ -713,7 +728,7 @@ export function SettingsModal({
                           type="button"
                           data-testid={`surface-option-${opt.id}`}
                           aria-pressed={active}
-                          onClick={() => onUpdateAppearance({ surface: opt.id })}
+                          onClick={() => updateAppearanceKeepingScroll({ surface: opt.id })}
                           className={`group rounded-xl border p-2.5 text-left transition cursor-pointer ${
                             active
                               ? "border-[#114B3C] bg-[#F3FAF7] ring-1 ring-[#114B3C]/25"
@@ -801,7 +816,7 @@ export function SettingsModal({
                         <button
                           key={pal.id}
                           type="button"
-                          onClick={() => onUpdateAppearance({ accent: pal.id })}
+                          onClick={() => updateAppearanceKeepingScroll({ accent: pal.id })}
                           className={`flex items-center justify-between gap-3 rounded-xl border px-3 py-2.5 text-left transition cursor-pointer ${
                             active
                               ? "border-[#114B3C] bg-[#F3FAF7] ring-1 ring-[#114B3C]/25"
@@ -861,7 +876,7 @@ export function SettingsModal({
                           <button
                             key={opt.id}
                             type="button"
-                            onClick={() => onUpdateAppearance({ cornerStyle: opt.id })}
+                            onClick={() => updateAppearanceKeepingScroll({ cornerStyle: opt.id })}
                             className={`flex flex-col items-center gap-1.5 border py-2 px-2 text-[11px] font-bold transition cursor-pointer ${opt.previewClass} ${
                               appearance.cornerStyle === opt.id
                                 ? "border-[#114B3C] bg-[#E6F2EE] text-[#114B3C]"
@@ -897,7 +912,7 @@ export function SettingsModal({
                           <button
                             key={opt.id}
                             type="button"
-                            onClick={() => onUpdateAppearance({ fontScale: opt.id })}
+                            onClick={() => updateAppearanceKeepingScroll({ fontScale: opt.id })}
                             className={`flex flex-col items-center justify-center gap-0.5 rounded-xl border py-2 px-2 transition cursor-pointer ${
                               appearance.fontScale === opt.id
                                 ? "border-[#114B3C] bg-[#E6F2EE] text-[#114B3C]"
@@ -920,7 +935,7 @@ export function SettingsModal({
                       description="Désactive les transitions et effets de mouvement pour une navigation instantanée."
                       checked={appearance.reduceMotion}
                       onToggle={() =>
-                        onUpdateAppearance({ reduceMotion: !appearance.reduceMotion })
+                        updateAppearanceKeepingScroll({ reduceMotion: !appearance.reduceMotion })
                       }
                     />
                   </div>
@@ -964,7 +979,7 @@ export function SettingsModal({
                         <button
                           key={opt.id}
                           type="button"
-                          onClick={() => onUpdateAppearance({ uiMode: opt.id })}
+                          onClick={() => updateAppearanceKeepingScroll({ uiMode: opt.id })}
                           className={`rounded-xl border p-3.5 text-left transition cursor-pointer ${
                             active
                               ? "border-[#114B3C] bg-[#F3FAF7] ring-1 ring-[#114B3C]/20"
@@ -1023,7 +1038,7 @@ export function SettingsModal({
                         <button
                           key={opt.id}
                           type="button"
-                          onClick={() => onUpdateAppearance({ flyerGridStyle: opt.id })}
+                          onClick={() => updateAppearanceKeepingScroll({ flyerGridStyle: opt.id })}
                           className={`rounded-xl border p-3 text-left transition cursor-pointer ${
                             active
                               ? "border-[#114B3C] bg-[#F3FAF7] ring-1 ring-[#114B3C]/20"
@@ -1096,7 +1111,7 @@ export function SettingsModal({
                         <button
                           key={opt.id}
                           type="button"
-                          onClick={() => onUpdateAppearance({ containerWidth: opt.id })}
+                          onClick={() => updateAppearanceKeepingScroll({ containerWidth: opt.id })}
                           className={`rounded-xl border py-2.5 px-3 text-center transition cursor-pointer ${
                             appearance.containerWidth === opt.id
                               ? "border-[#114B3C] bg-[#E6F2EE] text-[#114B3C]"
@@ -1125,7 +1140,7 @@ export function SettingsModal({
                         <button
                           key={opt.id}
                           type="button"
-                          onClick={() => onUpdateAppearance({ sidebarPosition: opt.id })}
+                          onClick={() => updateAppearanceKeepingScroll({ sidebarPosition: opt.id })}
                           className={`rounded-xl border py-2.5 px-3 text-center transition cursor-pointer ${
                             appearance.sidebarPosition === opt.id
                               ? "border-[#114B3C] bg-[#E6F2EE] text-[#114B3C]"
@@ -1154,7 +1169,7 @@ export function SettingsModal({
                         <button
                           key={opt.id}
                           type="button"
-                          onClick={() => onUpdateAppearance({ density: opt.id })}
+                          onClick={() => updateAppearanceKeepingScroll({ density: opt.id })}
                           className={`rounded-xl border py-2 text-xs font-bold transition cursor-pointer ${
                             appearance.density === opt.id
                               ? "border-[#114B3C] bg-[#E6F2EE] text-[#114B3C]"
@@ -1179,7 +1194,7 @@ export function SettingsModal({
                       description="Bande des plus bas prix historiques et rabais rares (35 %+)."
                       checked={appearance.showRecordsStrip}
                       onToggle={() =>
-                        onUpdateAppearance({ showRecordsStrip: !appearance.showRecordsStrip })
+                        updateAppearanceKeepingScroll({ showRecordsStrip: !appearance.showRecordsStrip })
                       }
                     />
                     <ToggleRow
@@ -1187,7 +1202,7 @@ export function SettingsModal({
                       description="Vitrine des meilleurs rabais du moment classés par rayon."
                       checked={appearance.showTopDealsStrip}
                       onToggle={() =>
-                        onUpdateAppearance({ showTopDealsStrip: !appearance.showTopDealsStrip })
+                        updateAppearanceKeepingScroll({ showTopDealsStrip: !appearance.showTopDealsStrip })
                       }
                     />
                   </div>
@@ -1210,7 +1225,7 @@ export function SettingsModal({
                         <button
                           key={opt.id}
                           type="button"
-                          onClick={() => onUpdateAppearance({ defaultStartTab: opt.id })}
+                          onClick={() => updateAppearanceKeepingScroll({ defaultStartTab: opt.id })}
                           className={`rounded-xl border py-2 text-xs font-bold transition cursor-pointer ${
                             appearance.defaultStartTab === opt.id
                               ? "border-[#114B3C] bg-[#114B3C] text-white"
@@ -1285,7 +1300,7 @@ export function SettingsModal({
                             }`}
                           >
                             <div className="flex items-center justify-between gap-1">
-                              <span className="text-xs font-extrabold text-[#181C1A]">
+                              <span className="whitespace-nowrap text-xs font-extrabold text-[#181C1A]">
                                 {card.label}
                               </span>
                               {active && <Check className="h-3.5 w-3.5 text-[#114B3C]" />}
@@ -1572,7 +1587,7 @@ export function SettingsModal({
                           <button
                             key={opt.id}
                             type="button"
-                            onClick={() => onUpdateAppearance({ defaultFlyerView: opt.id })}
+                            onClick={() => updateAppearanceKeepingScroll({ defaultFlyerView: opt.id })}
                             className={`rounded-xl border py-2 text-xs font-bold transition cursor-pointer ${
                               appearance.defaultFlyerView === opt.id
                                 ? "border-[#114B3C] bg-[#E6F2EE] text-[#114B3C]"
@@ -1601,7 +1616,7 @@ export function SettingsModal({
                             key={opt.id}
                             type="button"
                             onClick={() =>
-                              onUpdateAppearance({ defaultFullscreenBackdrop: opt.id })
+                              updateAppearanceKeepingScroll({ defaultFullscreenBackdrop: opt.id })
                             }
                             className={`rounded-xl border py-2 text-xs font-bold transition cursor-pointer ${
                               appearance.defaultFullscreenBackdrop === opt.id
@@ -1622,7 +1637,7 @@ export function SettingsModal({
                       description="Affiche les détails et prix concurrents dans la barre de droite sans fenêtre pop-up (désactive pour ouvrir directement la fiche complète)."
                       checked={appearance.autoOpenInspector}
                       onToggle={() =>
-                        onUpdateAppearance({ autoOpenInspector: !appearance.autoOpenInspector })
+                        updateAppearanceKeepingScroll({ autoOpenInspector: !appearance.autoOpenInspector })
                       }
                     />
                     <ToggleRow
@@ -1630,7 +1645,7 @@ export function SettingsModal({
                       description="Donne plus d'espace horizontal à la page du circulaire dès l'ouverture."
                       checked={appearance.defaultRailCollapsed}
                       onToggle={() =>
-                        onUpdateAppearance({
+                        updateAppearanceKeepingScroll({
                           defaultRailCollapsed: !appearance.defaultRailCollapsed,
                         })
                       }
@@ -1640,7 +1655,7 @@ export function SettingsModal({
                       description="Garde ta liste d'achats visible à droite pendant que tu consultes le circulaire."
                       checked={appearance.defaultRightDockOpen}
                       onToggle={() =>
-                        onUpdateAppearance({
+                        updateAppearanceKeepingScroll({
                           defaultRightDockOpen: !appearance.defaultRightDockOpen,
                         })
                       }
@@ -1650,7 +1665,7 @@ export function SettingsModal({
                       description="1 clic sur un produit dans le circulaire l'encercle et l'ajoute directement à ta liste."
                       checked={appearance.defaultQuickCircle}
                       onToggle={() =>
-                        onUpdateAppearance({ defaultQuickCircle: !appearance.defaultQuickCircle })
+                        updateAppearanceKeepingScroll({ defaultQuickCircle: !appearance.defaultQuickCircle })
                       }
                     />
                     <ToggleRow
@@ -1658,7 +1673,7 @@ export function SettingsModal({
                       description="Montre les contours subtils autour des produits interactifs sur la page."
                       checked={appearance.defaultShowHotspots}
                       onToggle={() =>
-                        onUpdateAppearance({
+                        updateAppearanceKeepingScroll({
                           defaultShowHotspots: !appearance.defaultShowHotspots,
                         })
                       }
@@ -1668,7 +1683,7 @@ export function SettingsModal({
                       description="Indique visuellement les spéciaux de fin de semaine déjà terminés (désactive pour les masquer complètement)."
                       checked={appearance.showExpiredOnFlyer}
                       onToggle={() =>
-                        onUpdateAppearance({
+                        updateAppearanceKeepingScroll({
                           showExpiredOnFlyer: !appearance.showExpiredOnFlyer,
                         })
                       }
@@ -1706,7 +1721,7 @@ export function SettingsModal({
                           key={opt.id}
                           type="button"
                           aria-pressed={appearance.weightUnit === opt.id}
-                          onClick={() => onUpdateAppearance({ weightUnit: opt.id })}
+                          onClick={() => updateAppearanceKeepingScroll({ weightUnit: opt.id })}
                           className={`rounded-xl border px-3 py-2 text-left transition cursor-pointer ${
                             appearance.weightUnit === opt.id
                               ? "border-[#114B3C] bg-[#E6F2EE] text-[#114B3C]"
@@ -1737,7 +1752,7 @@ export function SettingsModal({
                         <button
                           key={opt.id}
                           type="button"
-                          onClick={() => onUpdateAppearance({ defaultTimingFilter: opt.id })}
+                          onClick={() => updateAppearanceKeepingScroll({ defaultTimingFilter: opt.id })}
                           className={`rounded-xl border py-2 text-xs font-bold transition cursor-pointer ${
                             appearance.defaultTimingFilter === opt.id
                               ? "border-[#114B3C] bg-[#E6F2EE] text-[#114B3C]"
@@ -1770,7 +1785,7 @@ export function SettingsModal({
                         <button
                           key={opt.id}
                           type="button"
-                          onClick={() => onUpdateAppearance({ defaultFavOfferSort: opt.id })}
+                          onClick={() => updateAppearanceKeepingScroll({ defaultFavOfferSort: opt.id })}
                           className={`rounded-xl border py-2 px-2 text-xs font-bold transition cursor-pointer ${
                             appearance.defaultFavOfferSort === opt.id
                               ? "border-[#114B3C] bg-[#E6F2EE] text-[#114B3C]"
@@ -1803,7 +1818,7 @@ export function SettingsModal({
                           <button
                             key={opt.id}
                             type="button"
-                            onClick={() => onUpdateAppearance({ defaultPromosSort: opt.id })}
+                            onClick={() => updateAppearanceKeepingScroll({ defaultPromosSort: opt.id })}
                             className={`rounded-xl border py-1.5 text-xs font-bold transition cursor-pointer ${
                               appearance.defaultPromosSort === opt.id
                                 ? "border-[#114B3C] bg-[#E6F2EE] text-[#114B3C]"
@@ -1835,7 +1850,7 @@ export function SettingsModal({
                           <button
                             key={opt.id}
                             type="button"
-                            onClick={() => onUpdateAppearance({ defaultCompareSort: opt.id })}
+                            onClick={() => updateAppearanceKeepingScroll({ defaultCompareSort: opt.id })}
                             className={`rounded-xl border py-1.5 text-xs font-bold transition cursor-pointer ${
                               appearance.defaultCompareSort === opt.id
                                 ? "border-[#114B3C] bg-[#E6F2EE] text-[#114B3C]"
@@ -2092,7 +2107,9 @@ export function SettingsModal({
                 const restUrl = `${origin}/api/ai/execute`;
                 const llmsUrl = `${origin}/llms.txt`;
                 const ai = profile.aiAccess;
-                const activeKey = ai?.apiKey ?? "";
+                // Audit 11 déc. (B2) : sur un appareil lié, le serveur ne renvoie que la clé masquée.
+                const keyIsMasked = isMaskedAiApiKey(ai?.apiKey);
+                const activeKey = keyIsMasked ? "" : ai?.apiKey ?? "";
 
                 const copySnippet = (id: string, value: string) => {
                   navigator.clipboard?.writeText(value);
@@ -2143,7 +2160,7 @@ Commence par appeler \`get_profile\` pour connaître ma région, mes listes et m
                 };
 
                 const handleTestAiConnection = async () => {
-                  if (!ai?.apiKey) return;
+                  if (!ai?.apiKey || isMaskedAiApiKey(ai.apiKey)) return;
                   setAiTesting(true);
                   setAiTestResult(null);
                   try {
@@ -2334,12 +2351,13 @@ Commence par appeler \`get_profile\` pour connaître ma région, mes listes et m
                             </div>
                             <div className="flex flex-wrap items-center gap-2">
                               <code className="flex-1 min-w-[200px] rounded-lg border border-[#D5CEC0] bg-white px-3 py-2 font-mono text-[11px] font-bold text-[#181C1A] break-all select-all">
-                                {aiRevealKey ? ai.apiKey : maskAiApiKey(ai.apiKey)}
+                                {aiRevealKey || keyIsMasked ? ai.apiKey : maskAiApiKey(ai.apiKey)}
                               </code>
                               <button
                                 type="button"
+                                disabled={keyIsMasked}
                                 onClick={() => copySnippet("apikey", ai.apiKey)}
-                                className="inline-flex items-center gap-1.5 rounded-xl bg-[#114B3C] px-3 py-2 text-xs font-bold text-white hover:bg-[#0C392D] cursor-pointer"
+                                className="inline-flex items-center gap-1.5 rounded-xl bg-[#114B3C] px-3 py-2 text-xs font-bold text-white hover:bg-[#0C392D] cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
                               >
                                 {aiCopiedId === "apikey" ? (
                                   <Check className="h-3.5 w-3.5" />
@@ -2365,6 +2383,13 @@ Commence par appeler \`get_profile\` pour connaître ma région, mes listes et m
                                 Régénérer
                               </button>
                             </div>
+
+                            {keyIsMasked && (
+                              <div className="text-[11px] text-[#535C57]">
+                                Pour ta sécurité, la clé complète reste seulement sur l&apos;appareil
+                                qui l&apos;a créée. Touche « Régénérer » pour en avoir une nouvelle ici.
+                              </div>
+                            )}
 
                             {ai.lastUsedAt && (
                               <div className="text-[10px] text-[#535C57]">

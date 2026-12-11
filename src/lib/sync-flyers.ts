@@ -14,15 +14,21 @@ const PRIORITY_ENRICH_AISLES = new Set([
 ]);
 
 /**
- * Vérifie l'en-tête Bearer optionnel quand `SYNC_FLYERS_SECRET` est configuré
- * dans l'environnement (comparaison à temps constant).
+ * Vérifie l'en-tête Bearer avec `SYNC_FLYERS_SECRET` (comparaison à temps constant).
+ * Audit 11 déc. (B1) : sur Vercel, un mot de passe absent bloque tout le monde au lieu de
+ * laisser passer tout le monde. Sur l'ordinateur (développement), on peut encore s'en passer.
  */
+export function isHostedDeployment(env: Record<string, string | undefined> = process.env): boolean {
+  return env.VERCEL === "1" || Boolean(env.VERCEL_ENV);
+}
+
 export function verifySyncFlyersSecret(
   authHeader: string | null | undefined,
-  configuredSecret: string | undefined = process.env.SYNC_FLYERS_SECRET
+  configuredSecret: string | undefined = process.env.SYNC_FLYERS_SECRET,
+  hosted: boolean = isHostedDeployment()
 ): boolean {
   const expected = configuredSecret?.trim();
-  if (!expected) return true;
+  if (!expected) return !hosted;
   if (!authHeader) return false;
   const match = authHeader.match(/^Bearer\s+(.+)$/i);
   if (!match) return false;

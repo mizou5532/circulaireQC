@@ -60,8 +60,8 @@ import {
 } from "@/lib/pricing";
 import { listedComparableRange, summaryForShownOffers } from "@/lib/listed-offers";
 import { analyticsCacheKey, analyticsRequestParams } from "@/lib/analytics-request";
-import { formatScore10, offerScore10 } from "@/lib/offer-score";
-import { favoriteSignal, type RadarSignal } from "@/lib/favorite-signal";
+import { offerScore10, offerScoreText } from "@/lib/offer-score";
+import { favoriteSignal, signalGaugePct, type RadarSignal } from "@/lib/favorite-signal";
 import {
   formatHistoryVerdictBadge,
   formatHistoryVerdictDetail,
@@ -1382,7 +1382,7 @@ export function FavoritesView({
           <div className="rounded-xl border border-[#EFEAE0] bg-[#FAF8F4] p-3 space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs">
               <span className="font-extrabold text-[#181C1A] inline-flex items-center gap-1.5">
-                Position du prix
+                Position parmi les offres de la semaine
                 {selectedRadar.mode === "unit" && selectedRadar.unitSuffix && (
                   <span className="rounded-md bg-[#E6F2EE] border border-[#B6DDD0] px-1.5 py-0.2 font-mono text-[10px] font-extrabold text-[#114B3C]">
                     ${selectedRadar.unitSuffix}
@@ -1868,7 +1868,7 @@ export function FavoritesView({
                           {offer.item.priceDisplay}
                         </div>
                         <div className="font-mono text-[10px] font-bold text-[#535C57]">
-                          {formatScore10(offer.score10)}/10
+                          {offerScoreText(offer.item) === "—" ? "Note —" : `${offerScoreText(offer.item)}/10`}
                         </div>
                       </div>
 
@@ -2580,7 +2580,7 @@ export function FavoritesView({
                           >
                             <div
                               className="qc-keep-light absolute top-1/2 -translate-y-1/2 -translate-x-1/2 h-2.5 w-2.5 rounded-full bg-white border border-[#181C1A]"
-                              style={{ left: `${row.gaugePct}%` }}
+                              style={{ left: `${signalGaugePct(row.signal, row.gaugePct)}%` }}
                             />
                           </div>
                         </div>

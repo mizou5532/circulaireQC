@@ -7,6 +7,8 @@ import {
 } from "@/lib/storage";
 import type { UserProfileState } from "@/lib/types";
 import { profileChangedSince } from "@/lib/profile-sync";
+import { redactProfileForClient } from "@/lib/ai-key";
+import { clientKeyFromRequest, isRateLimited, recordFailure } from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
 
@@ -20,8 +22,18 @@ export async function GET(request: NextRequest) {
     }, { headers: { "Cache-Control": "no-store" } });
   }
 
+  // Audit 11 déc. (B2) : on freine quiconque essaie des codes au hasard.
+  const who = clientKeyFromRequest(request);
+  if (isRateLimited("profile-miss", who)) {
+    return NextResponse.json(
+      { error: "Trop d'essais. Réessaie dans quelques minutes.", exists: false },
+      { status: 429, headers: { "Cache-Control": "no-store", "Retry-After": "900" } }
+    );
+  }
+
   const profile = await getUserProfileStore(code);
   if (!profile) {
+    recordFailure("profile-miss", who);
     return NextResponse.json(
       {
         error: "Aucun profil trouvé pour ce code de synchro.",
@@ -43,7 +55,7 @@ export async function GET(request: NextRequest) {
   }
 
   return NextResponse.json(
-    { exists: true, profile, backend: getStorageBackend() },
+    { exists: true, profile: redactProfileForClient(profile), backend: getStorageBackend() },
     { headers: { "Cache-Control": "no-store" } }
   );
 }
@@ -92,7 +104,11 @@ export async function PUT(request: NextRequest) {
       { clientUpdatedAt, forceOverwrite }
     );
 
-    return NextResponse.json({ ok: true, profile: saved, backend: getStorageBackend() });
+    return NextResponse.json({
+      ok: true,
+      profile: redactProfileForClient(saved),
+      backend: getStorageBackend(),
+    });
   } catch (error) {
     console.error("[API /profile PUT]", error);
     return NextResponse.json(

@@ -107,3 +107,17 @@ export function buildNavUrlSearch(params: {
   const str = sp.toString();
   return str ? `?${str}` : "";
 }
+
+/** Onglets qui ont le panneau « Mes Listes » à droite (ordinateur). */
+export function tabHasListDrawer(tab: NavTab): boolean {
+  return tab === "circulaires" || tab === "promos" || tab === "comparer" || tab === "planificateur";
+}
+
+/**
+ * Audit 11 déc. 2026 (M8) : le bouton « Liste x/y » de l'en-tête restait absent sur Favoris,
+ * Ma liste et Budget. Il est maintenant partout : il ouvre le panneau là où il existe, sinon
+ * il mène à l'onglet Ma liste.
+ */
+export function headerListButtonAction(tab: NavTab): "toggle-drawer" | "go-to-list" {
+  return tabHasListDrawer(tab) ? "toggle-drawer" : "go-to-list";
+}

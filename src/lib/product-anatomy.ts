@@ -232,10 +232,19 @@ export function analyzeProductAnatomy(input: {
     const pkMatch = norm.match(
       /\b(\d{1,3})\s*(?:x|×|canettes?|cannettes?|cans?|bouteilles?|bout\.?|pk|pack|paquets?|roul\.?|rouleaux|capsules?|dosettes?|un\.?|unites?)\b/
     );
-    if (pkMatch) {
+    // Audit 11 déc. 2026 (M3) : dans un lot « Festin, 2 L OU Drumsticks, 4 un. », le « 4 un. » est
+    // l'autre produit : jamais « 4 × 500 ml ». Le compte ne vaut que s'il est dans la même partie que
+    // le format mesuré.
+    const lotParts = norm.split(/\bou\b/);
+    const countPart = pkMatch ? lotParts.find((part) => part.includes(pkMatch[0])) ?? "" : "";
+    const countIsOtherProduct =
+      lotParts.length > 1 &&
+      (unitInfo?.rawUnit === "g" || unitInfo?.rawUnit === "ml") &&
+      !/\d\s*(?:kg|g|ml|l)\b/.test(countPart);
+    if (pkMatch && !countIsOtherProduct) {
       const n = Number.parseInt(pkMatch[1], 10);
       if (n >= 2 && n <= 120) packCount = n;
-    } else {
+    } else if (!pkMatch) {
       const caisseMatch = norm.match(/\b(?:caisse|paquet|emballage|boite)\s+de\s+(\d{1,3})\b/);
       if (caisseMatch) {
         const n = Number.parseInt(caisseMatch[1], 10);

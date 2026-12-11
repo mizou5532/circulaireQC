@@ -298,3 +298,84 @@ export function buildSelectableBanners(
     return a.name.localeCompare(b.name, "fr-CA");
   });
 }
+
+type HotspotItem = Pick<
+  FlyerItem,
+  "name" | "price" | "priceDisplay" | "unitInfo" | "left" | "right" | "top" | "bottom"
+> & { flyerId?: number };
+
+function nameTokens(name: string): string[] {
+  return variantNameKey(name).split(" ").filter(Boolean);
+}
+
+/** Deux zones qui se touchent sur la page (côte à côte ou l'une sous l'autre). */
+function hotspotsTouch(a: HotspotItem, b: HotspotItem): boolean {
+  const boxes = [a, b].map((x) => ({
+    x0: Math.min(x.left, x.right),
+    x1: Math.max(x.left, x.right),
+    y0: Math.min(x.top, x.bottom),
+    y1: Math.max(x.top, x.bottom),
+  }));
+  const [p, q] = boxes;
+  if (p.x1 - p.x0 <= 0 || q.x1 - q.x0 <= 0 || p.y1 - p.y0 <= 0 || q.y1 - q.y0 <= 0) return false;
+  const overlapX = Math.min(p.x1, q.x1) - Math.max(p.x0, q.x0);
+  const overlapY = Math.min(p.y1, q.y1) - Math.max(p.y0, q.y0);
+  const minW = Math.min(p.x1 - p.x0, q.x1 - q.x0);
+  const minH = Math.min(p.y1 - p.y0, q.y1 - q.y0);
+  const tolX = Math.max(8, minW * 0.05);
+  const tolY = Math.max(8, minH * 0.05);
+  const sideBySide = overlapY >= minH * 0.5 && overlapX >= -tolX;
+  const stacked = overlapX >= minW * 0.5 && overlapY >= -tolY;
+  return sideBySide || stacked;
+}
+
+/**
+ * Audit 11 déc. 2026 (M3) : une même offre découpée en deux zones dans le circulaire donnait deux
+ * cartes (IGA « MÛRES (170 g) » + « MÛRES (170 g) OU CANNEBERGES… » ; Walmart « Pommes de oignons
+ * jaunes » + « Pommes de terre tout usage ou oignons jaunes »). Même circulaire, même prix affiché,
+ * zones qui se touchent et nom de l'une compris dans l'autre : on garde la carte au nom complet.
+ */
+export function mergeSplitHotspots<T extends HotspotItem>(items: T[]): T[] {
+  const dropped = new Set<number>();
+  const out = items.slice();
+  const groups = new Map<string, number[]>();
+  items.forEach((it, i) => {
+    if (it.flyerId == null || it.price == null || !it.priceDisplay) return;
+    const key = `${it.flyerId}|${it.price}|${it.priceDisplay}`;
+    const list = groups.get(key);
+    if (list) list.push(i);
+    else groups.set(key, [i]);
+  });
+  for (const idxs of groups.values()) {
+    if (idxs.length < 2) continue;
+    for (const i of idxs) {
+      if (dropped.has(i)) continue;
+      const short = nameTokens(items[i].name);
+      if (!short.some((t) => t.length >= 4)) continue;
+      for (const j of idxs) {
+        if (i === j || dropped.has(j)) continue;
+        const long = nameTokens(items[j].name);
+        if (long.length <= short.length) continue;
+        const longSet = new Set(long);
+        if (!short.every((t) => longSet.has(t))) continue;
+        if (!hotspotsTouch(items[i], items[j])) continue;
+        dropped.add(i);
+        // La zone gardée couvre les deux : le circulaire reste cliquable partout.
+        const k = out[j];
+        const a = items[i];
+        const topHigh = k.top >= k.bottom;
+        const leftLow = k.left <= k.right;
+        out[j] = {
+          ...k,
+          left: leftLow ? Math.min(k.left, a.left, a.right) : Math.max(k.left, a.left, a.right),
+          right: leftLow ? Math.max(k.right, a.left, a.right) : Math.min(k.right, a.left, a.right),
+          top: topHigh ? Math.max(k.top, a.top, a.bottom) : Math.min(k.top, a.top, a.bottom),
+          bottom: topHigh ? Math.min(k.bottom, a.top, a.bottom) : Math.max(k.bottom, a.top, a.bottom),
+          unitInfo: k.unitInfo ?? a.unitInfo,
+        };
+        break;
+      }
+    }
+  }
+  return out.filter((_, i) => !dropped.has(i));
+}
