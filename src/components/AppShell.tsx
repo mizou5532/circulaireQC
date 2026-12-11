@@ -3219,7 +3219,7 @@ export function AppShell() {
             <button
               type="button"
               onClick={() => setMobileMoreOpen((v) => !v)}
-              aria-label="Plus d'outils : Tournée, Budget, Cartes, Scanner"
+              aria-label="Plus d'outils : Planificateur, Budget, Cartes, Scanner"
               className={`relative flex flex-col items-center justify-center gap-0.5 py-1.5 text-[10px] font-bold transition cursor-pointer ${
                 isLiquidGlass ? "rounded-full" : ""
               } ${
@@ -3273,7 +3273,7 @@ export function AppShell() {
                 className="flex items-center gap-2.5 rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] p-3 text-left"
               >
                 <Sparkles className="h-4 w-4 text-[#114B3C]" />
-                <span className="text-xs font-bold text-[#181C1A]">Tournée</span>
+                <span className="text-xs font-bold text-[#181C1A]">Planificateur</span>
               </button>
               <button
                 type="button"
