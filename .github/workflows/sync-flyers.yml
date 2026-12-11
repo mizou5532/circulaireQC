@@ -7,6 +7,9 @@ on:
     - cron: "0 13 * * 3" # Mercredi 08h HNE (13h UTC)
     - cron: "0 13 * * 4" # Jeudi 08h HNE (13h UTC)
     - cron: "0 13 * * 5" # Vendredi 08h HNE (13h UTC — rattrapage Costco / fins de semaine)
+    # Audit 11 déc. (I7) : GitHub saute parfois un horaire; rattrapage samedi et lundi matin.
+    - cron: "17 13 * * 6" # Samedi 08h17 HNE
+    - cron: "17 13 * * 1" # Lundi 08h17 HNE
   workflow_dispatch:
 
 jobs:
@@ -24,12 +27,22 @@ jobs:
             exit 1
           fi
           AUTH_ARGS=(-H "Authorization: Bearer $SYNC_SECRET")
+          # Audit 11 déc. (I7) : une région en échec n'arrête plus les autres; on réessaie 3 fois,
+          # puis l'exécution finit en échec pour que GitHub envoie un courriel d'alerte.
+          FAILED=""
           for POSTAL in H2X1Y4 G1R4P5 J1H1R4 G7H5A9; do
             echo "Syncing flyers for $POSTAL..."
-            curl -fsS --max-time 55 --retry 1 --retry-delay 5 \
+            if ! curl -fsS --max-time 55 --retry 3 --retry-delay 20 --retry-all-errors \
               -X POST "${{ vars.CIRCULAIREQC_URL }}/api/sync-flyers" \
               -H "Content-Type: application/json" \
               "${AUTH_ARGS[@]}" \
-              -d "{\"postalCode\":\"$POSTAL\",\"limit\":24,\"enrichLimit\":80}"
+              -d "{\"postalCode\":\"$POSTAL\",\"limit\":24,\"enrichLimit\":80}"; then
+              echo "::warning::Mise à jour ratée pour $POSTAL"
+              FAILED="$FAILED $POSTAL"
+            fi
             echo ""
           done
+          if [ -n "$FAILED" ]; then
+            echo "::error::Mise à jour des circulaires ratée pour :$FAILED"
+            exit 1
+          fi
