@@ -43,6 +43,7 @@ import {
   saveDeviceFlyerNavPrefs,
   type FlyerDeviceNavPrefs,
 } from "@/lib/flyer-gestures";
+import { removeWithUndo, restoreRemoved } from "@/lib/undo-remove";
 import { resolveFavoriteComparisonPlan } from "@/lib/favorite-filters";
 import { describePriceCondition } from "@/lib/offer-pricing";
 import { classifyAisle, formatCAD, formatUnitBadge } from "@/lib/pricing";
@@ -336,6 +337,8 @@ export function AppShell() {
     };
   }, []);
   const [toast, setToast] = useState<string | null>(null);
+  // Audit 11 déc. 2026 (M7) : bouton « Annuler » dans le message après une suppression.
+  const [toastAction, setToastAction] = useState<{ label: string; run: () => void } | null>(null);
   // V4 : préférences de navigation/zoom du circulaire propres à CET appareil (jamais synchronisées au Cloud)
   const [deviceNavPrefs, setDeviceNavPrefs] = useState<FlyerDeviceNavPrefs>(
     DEFAULT_FLYER_DEVICE_NAV_PREFS
@@ -559,12 +562,33 @@ export function AppShell() {
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
 
+  const undoToastToken = useRef(0);
   const showToast = useCallback((msg: string) => {
+    undoToastToken.current += 1;
     setToast(msg);
+    setToastAction(null);
     // Un message long reste le temps d'être lu (≈ 15 caractères par seconde, 7 s au plus).
     setTimeout(() => {
       setToast((curr) => (curr === msg ? null : curr));
     }, Math.min(7000, Math.max(2600, msg.length * 65)));
+  }, []);
+
+  const showUndoToast = useCallback((msg: string, undo: () => void) => {
+    setToast(msg);
+    setToastAction({
+      label: "Annuler",
+      run: () => {
+        undo();
+        setToast(null);
+        setToastAction(null);
+      },
+    });
+    const token = ++undoToastToken.current;
+    setTimeout(() => {
+      if (undoToastToken.current !== token) return;
+      setToast((curr) => (curr === msg ? null : curr));
+      setToastAction(null);
+    }, 7000);
   }, []);
 
   // ==================== V4.3 — NAVIGATION UNIVERSELLE DES OFFRES ====================
@@ -2809,14 +2833,30 @@ export function AppShell() {
                   setActiveTab("circulaires");
                 }}
                 onToggleFavoriteMerchant={handleToggleFavoriteMerchant}
-                onRemoveFavoriteMerchant={(merchantId) =>
+                onRemoveFavoriteMerchant={(merchantId) => {
+                  const { removed } = removeWithUndo(
+                    profile.favoriteMerchants,
+                    (m) => m.merchantId === merchantId
+                  );
                   updateProfile((prev) => ({
                     ...prev,
                     favoriteMerchants: prev.favoriteMerchants.filter(
                       (m) => m.merchantId !== merchantId
                     ),
-                  }))
-                }
+                  }));
+                  if (removed) {
+                    showUndoToast(`${removed.item.merchantName} retiré des favoris.`, () =>
+                      updateProfile((prev) => ({
+                        ...prev,
+                        favoriteMerchants: restoreRemoved(
+                          prev.favoriteMerchants,
+                          removed,
+                          (a, b) => a.merchantId === b.merchantId
+                        ),
+                      }))
+                    );
+                  }
+                }}
                 onAddFavoriteProduct={(query, targetPrice, label, extra) =>
                   commitProfileImmediately((prev) => {
                     const nowIso = new Date().toISOString();
@@ -2843,12 +2883,25 @@ export function AppShell() {
                   })
                 }
                 onUpdateFavoriteProduct={handleUpdateFavoriteProduct}
-                onRemoveFavoriteProduct={(id) =>
+                onRemoveFavoriteProduct={(id) => {
+                  const { removed } = removeWithUndo(profile.favoriteProducts, (p) => p.id === id);
                   commitProfileImmediately((prev) => ({
                     ...prev,
                     favoriteProducts: prev.favoriteProducts.filter((p) => p.id !== id),
-                  }))
-                }
+                  }));
+                  if (removed) {
+                    showUndoToast(`${removed.item.label} retiré des favoris.`, () =>
+                      commitProfileImmediately((prev) => ({
+                        ...prev,
+                        favoriteProducts: restoreRemoved(
+                          prev.favoriteProducts,
+                          removed,
+                          (a, b) => a.id === b.id
+                        ),
+                      }))
+                    );
+                  }
+                }}
                 onAddStarterStores={() => {
                   const targets = [
                     "maxi",
@@ -3631,8 +3684,20 @@ export function AppShell() {
 
       {/* Subtle Toast */}
       {toast && (
-        <div className="fixed bottom-20 lg:bottom-6 left-1/2 -translate-x-1/2 z-50 rounded-full bg-[#181C1A] px-4 py-2 text-xs font-bold text-white shadow-xl">
-          {toast}
+        <div
+          role="status"
+          className="fixed bottom-20 lg:bottom-6 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 rounded-full bg-[#181C1A] px-4 py-2 text-xs font-bold text-white shadow-xl"
+        >
+          <span>{toast}</span>
+          {toastAction && (
+            <button
+              type="button"
+              onClick={toastAction.run}
+              className="rounded-full bg-white/15 px-2.5 py-1 font-extrabold underline-offset-2 hover:bg-white/25 cursor-pointer"
+            >
+              {toastAction.label}
+            </button>
+          )}
         </div>
       )}
     </div>
