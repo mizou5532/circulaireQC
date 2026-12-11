@@ -64,7 +64,8 @@ const QUERY_INTENTS: QueryIntent[] = [
     id: "milk",
     test: /^lait(?: (?:2 ?%?|1 ?%?|3[.,]25 ?%?|ecreme|entier|partiellement ecreme))?$/,
     families: ["milk_dairy"],
-    excludes: /\b(lait de beurre|babeurre|buttermilk|lait's go)\b/,
+    // Audit 11 déc. 2026 (I9) : le lait glacé est un dessert, pas du lait.
+    excludes: /\b(lait de beurre|babeurre|buttermilk|lait's go|lait glace|laits glaces|creme glacee|ice milk)\b/,
     extraSearches: ["milk", "lait finement filtre", "lait purfiltre"],
   },
   {
@@ -78,6 +79,8 @@ const QUERY_INTENTS: QueryIntent[] = [
     id: "coffee",
     test: /^cafes?(?: moulu| en grains| instantane)?$/,
     families: ["coffee_ground_beans", "coffee_pods", "coffee_instant"],
+    // Audit 11 déc. 2026 (I8) : « café instantané 3 en 1 Nescafé OU gruau » n'est pas du café à comparer.
+    excludes: /\b(gruau|oatmeal|avoine|3 en 1|3-en-1|3 in 1|3-in-1)\b/,
     // Audit déc. 2026 : les boissons au café prêtes à boire ne sont plus du « café moulu » pour les
     // comparaisons, mais restent trouvables avec la recherche « café ».
     allowOther: (t) => /\bcafes?\b/.test(t) && /\b(boissons?|drinks?|frappuccinos?|lattes?|iced coffee)\b/.test(t),

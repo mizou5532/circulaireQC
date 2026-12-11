@@ -436,7 +436,7 @@ export function classifyItemAttributes(item: FlyerItem): ItemClassification {
     ) && !/\b(a trancher|tranche epaisse|steak|bavette)\b/.test(full);
 
   const isCannedOrBroth =
-    /\b(bouillon|soupe|broth|soup|conserve|en boite|flocons|flaked|sauce|ramen|nouilles|chat|chien|cat|dog)\b/.test(
+    /\b(bouillon|soupe|broth|soup|conserves?|en boites?|en canne|canned|tinned|flocons|flaked|sauce|ramen|nouilles|chat|chien|cat|dog)\b/.test(
       full
     );
 

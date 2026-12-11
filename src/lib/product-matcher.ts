@@ -642,7 +642,9 @@ function classifyFamilyCore(input: ProductMatchInput): FamilyCore {
     // Audit déc. 2026 (§5.2) : shao mai, dim sum, simili-poulet (pain de viande) ne sont pas du poulet.
     !/\b(shao mai|siu mai|shu mai|siumai|dim sum|har gow|wontons?|dumplings|gyozas|egg rolls?|simili)\b/.test(title) &&
     // « pépites de chocolat » (brisures) : le mot « pépites » ne suffit pas à faire du poulet.
-    !/\b(pepites? (?:de |au |aux )?(?:chocolat|caramel|beurre|butterscotch)|chocolate chips?)\b/.test(title)
+    !/\b(pepites? (?:de |au |aux )?(?:chocolat|caramel|beurre|butterscotch)|chocolate chips?)\b/.test(title) &&
+    // Audit 11 déc. 2026 (I2) : le poulet en conserve (Kirkland 6 × 354 g) n'est pas de la poitrine fraîche.
+    !/\b(conserves?|en boites?|en canne|canned|tinned)\b/.test(full)
   ) {
     if (attrs.prepForm === "deli_sliced") {
       family = "chicken_deli";
