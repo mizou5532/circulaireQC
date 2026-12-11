@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useMemo, useState } from "react";
+import { isGroceryBanner, isPharmacyBanner } from "@/lib/banner-kind";
 import {
   ArrowRight,
   Calendar,
@@ -160,22 +161,22 @@ export function FlyerGrid({
       const f = sf.flyer;
       const key = merchantCanonicalKey(f.merchant);
       const low = f.merchant.toLowerCase();
-      const isPharmacy =
-        f.categories.some((c) => c.toLowerCase().includes("pharm")) ||
-        ["jean coutu", "pharmaprix", "brunet", "familiprix"].some((b) => low.includes(b));
+      // Audit 11 déc. 2026 (I6) : par le nom (Flipp range Avril et Rachelle-Béry sous « Pharmacy »).
+      const isPharmacy = isPharmacyBanner(f.merchant);
       const isHalalSpecialty = HALAL_OR_SPECIALTY_BANNERS.some((b) => low.includes(b));
       const p = map.get(key);
       if (!p) {
         map.set(key, {
           merchant: f.merchant,
           texts: [low, f.name.toLowerCase()],
-          isMajor: f.isMajorQuebecGrocery,
+          // Audit 11 déc. 2026 (I6) : l'onglet « Épiceries QC » exclut pharmacies, Canadian Tire, dépanneurs et restos.
+          isMajor: isGroceryBanner(f.merchant, f.isMajorQuebecGrocery),
           isPharmacy,
           isHalalSpecialty,
         });
       } else {
         p.texts.push(low, f.name.toLowerCase());
-        p.isMajor ||= f.isMajorQuebecGrocery;
+        p.isMajor ||= isGroceryBanner(f.merchant, f.isMajorQuebecGrocery);
         p.isPharmacy ||= isPharmacy;
         p.isHalalSpecialty ||= isHalalSpecialty;
       }
@@ -225,9 +226,8 @@ export function FlyerGrid({
       const f = sf.flyer;
       const key = `name:${merchantCanonicalKey(f.merchant)}`;
       const low = f.merchant.toLowerCase();
-      const isPharmacy =
-        f.categories.some((c) => c.toLowerCase().includes("pharm")) ||
-        ["jean coutu", "pharmaprix", "brunet", "familiprix"].some((b) => low.includes(b));
+      // Audit 11 déc. 2026 (I6) : par le nom (Flipp range Avril et Rachelle-Béry sous « Pharmacy »).
+      const isPharmacy = isPharmacyBanner(f.merchant);
       const isHalalSpecialty = HALAL_OR_SPECIALTY_BANNERS.some((b) => low.includes(b));
 
       const existing = map.get(key);
