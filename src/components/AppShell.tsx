@@ -52,6 +52,7 @@ import {
   suggestFavoriteCategory,
 } from "@/lib/product-anatomy";
 import { familySyncIntervalMs, mergeHydratedProfiles } from "@/lib/profile-sync";
+import { generateSecureSyncCode, preserveLocalAiKey } from "@/lib/ai-key";
 import { computeListMetrics, listCounterTitle } from "@/lib/shopping-helpers";
 import type {
   AiAccessConfig,
@@ -106,10 +107,7 @@ import { TopDealsStrip } from "./TopDealsStrip";
 const STORAGE_KEY = "circulaireqc_profile_v1";
 
 function createLocalSyncCode(): string {
-  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-  const part = (n: number) =>
-    Array.from({ length: n }, () => chars[Math.floor(Math.random() * chars.length)]).join("");
-  return `QC-${part(4)}-${part(4)}`;
+  return generateSecureSyncCode();
 }
 
 function createDefaultList(initialItems: ShoppingListItem[] = []): ShoppingListCollection {
@@ -791,7 +789,9 @@ export function AppShell() {
             profileRef.current.updatedAt === targetProfile.updatedAt &&
             profileContentFingerprint(data.profile) !== profileContentFingerprint(targetProfile)
           ) {
-            const reconciled = mergeProfileDefaults(data.profile);
+            const reconciled = mergeProfileDefaults(
+              preserveLocalAiKey(data.profile, profileRef.current)
+            );
             profileRef.current = reconciled;
             lastFlushedUpdatedAtRef.current = reconciled.updatedAt;
             setProfile(reconciled);
@@ -3539,6 +3539,15 @@ export function AppShell() {
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ postalCode: profile.postalCode, limit: 10 }),
             });
+            // Audit 11 déc. (B1) : la collecte est protégée par un mot de passe que seule la mise à
+            // jour automatique connaît ; l'appli ne le garde jamais.
+            if (res.status === 401) {
+              return {
+                ok: false,
+                message:
+                  "La collecte se fait maintenant toute seule, plusieurs fois par semaine (protégée par mot de passe).",
+              };
+            }
             const data = (await res.json()) as {
               ok?: boolean;
               flyersSynced?: number;

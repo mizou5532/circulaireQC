@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { generateSecureSyncCode } from "./ai-key";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { reconcileProfileWrite } from "./profile-sync";
@@ -534,10 +535,7 @@ export function countSnapshotsForPostalCode(postalCode: string): number {
 }
 
 export function generateSyncCode(): string {
-  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-  const part = (len: number) =>
-    Array.from({ length: len }, () => chars[Math.floor(Math.random() * chars.length)]).join("");
-  return `QC-${part(4)}-${part(4)}`;
+  return generateSecureSyncCode();
 }
 
 interface ProfileExtras {

@@ -39,7 +39,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { createDefaultAiAccess, generateAiApiKey, maskAiApiKey } from "@/lib/ai-key";
+import { createDefaultAiAccess, generateAiApiKey, isMaskedAiApiKey, maskAiApiKey } from "@/lib/ai-key";
 import {
   ACCENT_OPTIONS,
   DEFAULT_APPEARANCE,
@@ -2092,7 +2092,9 @@ export function SettingsModal({
                 const restUrl = `${origin}/api/ai/execute`;
                 const llmsUrl = `${origin}/llms.txt`;
                 const ai = profile.aiAccess;
-                const activeKey = ai?.apiKey ?? "";
+                // Audit 11 déc. (B2) : sur un appareil lié, le serveur ne renvoie que la clé masquée.
+                const keyIsMasked = isMaskedAiApiKey(ai?.apiKey);
+                const activeKey = keyIsMasked ? "" : ai?.apiKey ?? "";
 
                 const copySnippet = (id: string, value: string) => {
                   navigator.clipboard?.writeText(value);
@@ -2143,7 +2145,7 @@ Commence par appeler \`get_profile\` pour connaître ma région, mes listes et m
                 };
 
                 const handleTestAiConnection = async () => {
-                  if (!ai?.apiKey) return;
+                  if (!ai?.apiKey || isMaskedAiApiKey(ai.apiKey)) return;
                   setAiTesting(true);
                   setAiTestResult(null);
                   try {
@@ -2334,12 +2336,13 @@ Commence par appeler \`get_profile\` pour connaître ma région, mes listes et m
                             </div>
                             <div className="flex flex-wrap items-center gap-2">
                               <code className="flex-1 min-w-[200px] rounded-lg border border-[#D5CEC0] bg-white px-3 py-2 font-mono text-[11px] font-bold text-[#181C1A] break-all select-all">
-                                {aiRevealKey ? ai.apiKey : maskAiApiKey(ai.apiKey)}
+                                {aiRevealKey || keyIsMasked ? ai.apiKey : maskAiApiKey(ai.apiKey)}
                               </code>
                               <button
                                 type="button"
+                                disabled={keyIsMasked}
                                 onClick={() => copySnippet("apikey", ai.apiKey)}
-                                className="inline-flex items-center gap-1.5 rounded-xl bg-[#114B3C] px-3 py-2 text-xs font-bold text-white hover:bg-[#0C392D] cursor-pointer"
+                                className="inline-flex items-center gap-1.5 rounded-xl bg-[#114B3C] px-3 py-2 text-xs font-bold text-white hover:bg-[#0C392D] cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
                               >
                                 {aiCopiedId === "apikey" ? (
                                   <Check className="h-3.5 w-3.5" />
@@ -2365,6 +2368,13 @@ Commence par appeler \`get_profile\` pour connaître ma région, mes listes et m
                                 Régénérer
                               </button>
                             </div>
+
+                            {keyIsMasked && (
+                              <div className="text-[11px] text-[#535C57]">
+                                Pour ta sécurité, la clé complète reste seulement sur l&apos;appareil
+                                qui l&apos;a créée. Touche « Régénérer » pour en avoir une nouvelle ici.
+                              </div>
+                            )}
 
                             {ai.lastUsedAt && (
                               <div className="text-[10px] text-[#535C57]">

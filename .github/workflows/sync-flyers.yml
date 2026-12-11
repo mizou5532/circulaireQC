@@ -18,10 +18,12 @@ jobs:
         env:
           SYNC_SECRET: ${{ secrets.SYNC_FLYERS_SECRET }}
         run: |
-          AUTH_ARGS=()
-          if [ -n "$SYNC_SECRET" ]; then
-            AUTH_ARGS=(-H "Authorization: Bearer $SYNC_SECRET")
+          # Audit 11 déc. (B1) : le site refuse maintenant toute mise à jour sans ce mot de passe.
+          if [ -z "$SYNC_SECRET" ]; then
+            echo "::error::Le secret SYNC_FLYERS_SECRET manque dans GitHub (Settings > Secrets and variables > Actions)."
+            exit 1
           fi
+          AUTH_ARGS=(-H "Authorization: Bearer $SYNC_SECRET")
           for POSTAL in H2X1Y4 G1R4P5 J1H1R4 G7H5A9; do
             echo "Syncing flyers for $POSTAL..."
             curl -fsS --max-time 55 --retry 1 --retry-delay 5 \

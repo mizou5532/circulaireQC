@@ -1,3 +1,4 @@
+import { keepStoredAiAccess, preserveLocalAiKey } from "./ai-key";
 import { normalizeSearchText } from "./pricing";
 import type { FavoriteProduct, UserProfileState } from "./types";
 
@@ -71,7 +72,8 @@ export function reconcileProfileWrite(
   options?: { clientUpdatedAt?: string | null; forceOverwrite?: boolean }
 ): UserProfileState {
   if (!existing || options?.forceOverwrite) {
-    return incoming;
+    // Audit 11 déc. (B2) : une clé IA masquée ne remplace jamais la vraie clé enregistrée.
+    return { ...incoming, aiAccess: keepStoredAiAccess(existing?.aiAccess, incoming.aiAccess) };
   }
 
   const existingTime = Date.parse(existing.updatedAt || "");
@@ -126,6 +128,7 @@ export function reconcileProfileWrite(
 
   return {
     ...incoming,
+    aiAccess: keepStoredAiAccess(existing.aiAccess, incoming.aiAccess),
     favoriteProducts: reconciledFavorites,
   };
 }
@@ -161,8 +164,10 @@ export function mergeHydratedProfiles(
     return mergeFavoriteProductPreservingPhoto(match, wf);
   });
 
+  // Audit 11 déc. (B2) : le serveur renvoie la clé IA masquée ; l'appareil garde sa clé complète.
+  const withKey = preserveLocalAiKey(winner, local);
   return {
-    ...winner,
+    ...withKey,
     syncLinkedAt: winner.syncLinkedAt ?? runnerUp.syncLinkedAt ?? null,
     favoriteProducts: mergedFavorites,
   };
