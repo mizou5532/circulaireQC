@@ -449,7 +449,9 @@ export function buildProductHistoryVerdict(params: {
         )
       : [];
   const useUnitBasis = targetDim !== null && currentMetric !== null && pastWithUnit.length > 0;
-  const evalPool = useUnitBasis ? pastWithUnit : pastPromoRows;
+  // Audit 11 déc. 2026 (I4) : une offre au format connu (lait 4 L) ne se compare jamais au prix brut
+  // d'un autre format (2 L à 4,57 $) : sans relevé passé en $/100 ml, pas de « déjà vu moins cher ».
+  const evalPool = useUnitBasis ? pastWithUnit : targetDim !== null ? [] : pastPromoRows;
 
   // Trouver le meilleur prix passé (plus bas)
   let bestEntry: { row: HistorySnapshotInput; metrics: SnapshotUnitMetrics; metric: number } | null = null;
@@ -598,6 +600,17 @@ function formatShelfPrice(
   return formatCAD(verdict.shelfRegularPrice);
 }
 
+/**
+ * Audit 11 déc. 2026 (I4) : `pctVsBestPast` dit de combien le prix actuel DÉPASSE le meilleur prix passé
+ * (+101 % = le double). « X % moins cher » se calcule sur le prix actuel : 4,57 $ au lieu de 9,19 $
+ * = 50 % moins cher, jamais « 101 % moins cher ». Toujours entre 0 et 99.
+ */
+export function savingsPercentVsBestPast(pctVsBestPast: number | null | undefined): number {
+  const pct = typeof pctVsBestPast === "number" && Number.isFinite(pctVsBestPast) ? pctVsBestPast : 0;
+  if (pct <= 0) return 0;
+  return Math.min(99, Math.round((pct / (100 + pct)) * 100));
+}
+
 /** Pastille courte (Option C) pour cartes Comparer, Favoris et Fiche produit. */
 export function formatHistoryVerdictBadge(
   verdict: ProductHistoryVerdict | null | undefined,
@@ -660,7 +673,7 @@ export function formatHistoryVerdictDetail(
         : `Très proche du plus bas prix observé (${pastPriceText}).`;
     case "cheaper_before":
       return pastWhere
-        ? `Déjà vu ${Math.abs(verdict.pctVsBestPast ?? 0)}\u00A0% moins cher : ${pastPriceText} chez ${pastWhere}.`
+        ? `Déjà vu ${savingsPercentVsBestPast(verdict.pctVsBestPast)}\u00A0% moins cher : ${pastPriceText} chez ${pastWhere}.`
         : `Déjà vu moins cher dans le passé (${pastPriceText}).`;
     case "below_regular":
       return verdict.shelfRegularMerchant

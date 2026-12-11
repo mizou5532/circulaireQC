@@ -386,6 +386,12 @@ export function compareOfferToReference(
     };
   }
 
+  // Audit 11 déc. 2026 (I5) : un prix au 100 g et un prix au 100 ml ne se comparent pas, et le prix
+  // collé non plus (0,49 $/100 g marqué « Plus cher » face à 0,64 $/100 ml).
+  if (om && rm && om.dim !== rm.dim) {
+    return { ...none, label: "Vendu au poids d'un côté, au volume de l'autre : pas comparable" };
+  }
+
   if (offer.price === null || reference.price === null || offer.isRebateOnly || reference.isRebateOnly) {
     return { ...none, label: "Comparaison impossible (prix non affiché ou rabais au paquet)" };
   }

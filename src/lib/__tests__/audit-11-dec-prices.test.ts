@@ -2,8 +2,10 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { classifyAisle, parseNormalizedUnit } from "../pricing";
 import { analyzeProductAnatomy } from "../product-anatomy";
+import { buildProductHistoryVerdict, formatHistoryVerdictDetail, savingsPercentVsBestPast } from "../price-history";
 import { isStrictlyRelevantToQuery } from "../query-relevance";
-import type { GroceryAisle } from "../types";
+import { compareOfferToReference, offerPeekFromFlyerItem } from "../offer-navigation";
+import type { FlyerItem, GroceryAisle } from "../types";
 
 /**
  * Audit du 11 déc. 2026 : prix, formats et recherches. Textes recopiés des vraies offres Flipp
@@ -103,5 +105,58 @@ describe("audit 11 déc. — prix unitaires et formats", () => {
       classifyAisle("PC Poitrines de poulet assaisonnées panées et croustillantes babeurre style maison (4)"),
       "Viandes & poissons"
     );
+  });
+});
+
+describe("audit 11 déc. — « Déjà vu moins cher » (I4)", () => {
+  it("un lait 4 L ne se compare pas au prix brut d'un lait sans format connu", () => {
+    const verdict = buildProductHistoryVerdict({
+      currentPrice: 9.19,
+      currentUnitInfo: parseNormalizedUnit(9.19, "Lait 2 % Natrel", "4 L"),
+      currentWeekKey: "2026-W50",
+      snapshots: [{ price: 4.57, merchant_name: "Walmart", product_name: "Lait Natrel", observed_week: "2026-W48" }],
+    });
+    assert.notEqual(verdict.status, "cheaper_before");
+  });
+
+  it("le pourcentage « moins cher » est calculé sur le prix actuel (jamais 101 %)", () => {
+    assert.equal(savingsPercentVsBestPast(101), 50);
+    assert.equal(savingsPercentVsBestPast(64), 39);
+    assert.equal(savingsPercentVsBestPast(5000), 98);
+    assert.equal(savingsPercentVsBestPast(null), 0);
+    const verdict = buildProductHistoryVerdict({
+      currentPrice: 8.99,
+      currentUnitInfo: parseNormalizedUnit(8.99, "POITRINES DE POULET FRAIS DÉSOSSÉES", null, "/lb"),
+      currentWeekKey: "2026-W50",
+      snapshots: [
+        { price: 5.49, merchant_name: "Marché Richelieu", product_name: "Poitrines de poulet", observed_week: "2026-W48", per_lb: 5.49, per_100g: 1.21 },
+      ],
+    });
+    assert.equal(verdict.status, "cheaper_before");
+    const detail = formatHistoryVerdictDetail(verdict, "lb") ?? "";
+    assert.match(detail, /^Déjà vu 39\u00A0% moins cher/);
+  });
+});
+
+describe("audit 11 déc. — « Ailleurs cette semaine » (I5)", () => {
+  it("un prix au 100 g ne se compare pas à un prix au 100 ml", () => {
+    const peek = (id: number, merchant: string, price: number, name: string, description: string) =>
+      offerPeekFromFlyerItem({
+        id,
+        flyerId: id,
+        merchant,
+        name,
+        description,
+        price,
+        originalPrice: null,
+        priceDisplay: "",
+        aisle: "Produits laitiers & œufs",
+        unitInfo: parseNormalizedUnit(price, name, description),
+      } as unknown as FlyerItem);
+    const reference = peek(1, "Maxi", 3.2, "Yogourt grec", "500 ml");
+    const other = peek(2, "Marché Salaberry", 3.49, "Yogourt grec", "750 g");
+    const cmp = compareOfferToReference({ ...other, formatDiffers: false }, reference);
+    assert.equal(cmp.verdict, "unknown");
+    assert.notEqual(cmp.basis, "price");
   });
 });
