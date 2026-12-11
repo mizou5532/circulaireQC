@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { isGroceryBanner, isPharmacyBanner } from "../banner-kind";
+import { bannerRelevanceRank, isGroceryBanner, isPharmacyBanner } from "../banner-kind";
 
 describe("audit 11 déc. (I6) : onglets Épiceries QC et Pharmacies", () => {
   it("les pharmacies vont dans Pharmacies, pas dans Épiceries", () => {
@@ -25,4 +25,11 @@ describe("audit 11 déc. (I6) : onglets Épiceries QC et Pharmacies", () => {
     }
     assert.equal(isGroceryBanner("Maxi", false), false);
   });
+});
+
+
+it("M9 : à l'accueil, une épicerie passe avant une pharmacie à son dernier jour", () => {
+  assert.ok(bannerRelevanceRank("Maxi", true) < bannerRelevanceRank("Pharmaprix", true));
+  assert.ok(bannerRelevanceRank("IGA", true) < bannerRelevanceRank("Canadian Tire", false));
+  assert.ok(bannerRelevanceRank("Canadian Tire", false) < bannerRelevanceRank("Jean Coutu", false));
 });

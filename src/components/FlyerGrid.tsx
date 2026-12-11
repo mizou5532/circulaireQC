@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useMemo, useState } from "react";
-import { isGroceryBanner, isPharmacyBanner } from "@/lib/banner-kind";
+import { bannerRelevanceRank, isGroceryBanner, isPharmacyBanner } from "@/lib/banner-kind";
 import {
   ArrowRight,
   Calendar,
@@ -289,7 +289,10 @@ export function FlyerGrid({
         const aFav = favKeys.has(merchantCanonicalKey(a.merchant)) ? 0 : 1;
         const bFav = favKeys.has(merchantCanonicalKey(b.merchant)) ? 0 : 1;
         if (aFav !== bFav) return aFav - bFav;
-        return 0;
+        return (
+          bannerRelevanceRank(a.merchant, a.isMajorQuebecGrocery) -
+          bannerRelevanceRank(b.merchant, b.isMajorQuebecGrocery)
+        );
       });
   }, [merchantGroups, bannerInView, favKeys, groupSort]);
 

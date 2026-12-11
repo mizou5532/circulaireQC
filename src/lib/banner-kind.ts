@@ -29,3 +29,13 @@ export function isGroceryBanner(merchant: string | null | undefined, flaggedByFl
   if (PHARMACY_RE.test(m) || NOT_A_GROCERY_RE.test(m)) return false;
   return !isNonFoodMerchant(merchant);
 }
+
+/**
+ * Audit 11 déc. 2026 (M9) : en « Pertinence », l'accueil montrait d'abord une pharmacie à son
+ * dernier jour. Après tes favoris : épiceries, puis les autres, puis les pharmacies.
+ */
+export function bannerRelevanceRank(merchant: string, flaggedByFlipp: boolean): number {
+  if (isPharmacyBanner(merchant)) return 2;
+  if (isGroceryBanner(merchant, flaggedByFlipp)) return 0;
+  return 1;
+}

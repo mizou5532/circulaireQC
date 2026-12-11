@@ -3079,12 +3079,14 @@ export function AppShell() {
         }
       >
         {appearance.uiMode === "epure" ? (
-          <div className={`grid grid-cols-5 px-1 ${isLiquidGlass ? "py-0.5" : "pt-1.5"}`}>
+          <div className={`grid grid-cols-6 px-0.5 ${isLiquidGlass ? "py-0.5" : "pt-1.5"}`}>
+            {/* Audit 11 déc. 2026 (M9) : Aubaines n'est plus caché sous « Plus » sur téléphone. */}
             {(
               [
                 { id: "liste", label: "Ma liste", icon: ShoppingBasket },
                 { id: "circulaires", label: "Circulaires", icon: BookOpen },
                 { id: "favoris", label: "Favoris", icon: Star },
+                { id: "promos", label: "Aubaines", icon: Flame },
                 { id: "comparer", label: "Comparer", icon: Scale },
               ] as Array<{ id: NavTab; label: string; icon: typeof BookOpen }>
             ).map((tab) => {
@@ -3144,7 +3146,6 @@ export function AppShell() {
                 isLiquidGlass ? "rounded-full" : ""
               } ${
                 mobileMoreOpen ||
-                activeTab === "promos" ||
                 activeTab === "planificateur" ||
                 activeTab === "budget"
                   ? isLiquidGlass
