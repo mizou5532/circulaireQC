@@ -1285,7 +1285,7 @@ export function SettingsModal({
                             }`}
                           >
                             <div className="flex items-center justify-between gap-1">
-                              <span className="text-xs font-extrabold text-[#181C1A]">
+                              <span className="whitespace-nowrap text-xs font-extrabold text-[#181C1A]">
                                 {card.label}
                               </span>
                               {active && <Check className="h-3.5 w-3.5 text-[#114B3C]" />}

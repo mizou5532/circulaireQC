@@ -845,8 +845,9 @@ export function ProductModal({
                 )}
 
                 {(enriched?.loyaltyInfo ?? item.loyaltyInfo) && (
-                  <div className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-[#F3FAF7] border border-[#B6DDD0] px-2.5 py-1 text-xs font-bold text-[#114B3C]">
-                    {(enriched?.loyaltyInfo ?? item.loyaltyInfo)?.programLabel} :{" "}
+                  <div className="mt-2 inline-flex flex-wrap items-center gap-x-1.5 rounded-lg bg-[#F3FAF7] border border-[#B6DDD0] px-2.5 py-1 text-xs font-bold text-[#114B3C]">
+                    {/* Audit 11 déc. 2026 (C1) : « Scène+ » ne se coupe plus en deux lignes. */}
+                    <span className="whitespace-nowrap">{(enriched?.loyaltyInfo ?? item.loyaltyInfo)?.programLabel} :</span>{" "}
                     {(enriched?.loyaltyInfo ?? item.loyaltyInfo)?.points.toLocaleString("fr-CA")} pts
                     (-{formatCAD((enriched?.loyaltyInfo ?? item.loyaltyInfo)?.dollarValue)}) → Prix net{" "}
                     <span className="font-mono">
