@@ -479,11 +479,14 @@ export function PlannerView({
                             : "bg-[#EFEAE0] text-[#535C57]"
                         }`}
                       >
-                        {sim.mode === "price_match_one_stop"
-                          ? "Meilleur choix · 1 arrêt"
-                          : sim.mode === "two_stores"
-                            ? "Option 2 arrêts"
-                            : "Sans Imbattable"}
+                        {/* Audit 11 déc. (I1) : « Meilleur choix » suit le total le plus bas. */}
+                        {`${isWinner ? "Meilleur choix · " : ""}${
+                          sim.mode === "price_match_one_stop"
+                            ? "1 arrêt + Imbattables"
+                            : sim.mode === "two_stores"
+                              ? "2 arrêts"
+                              : "1 arrêt sans Imbattable"
+                        }`}
                       </span>
                       {sim.savingsVsWorst > 0 && (
                         <span
