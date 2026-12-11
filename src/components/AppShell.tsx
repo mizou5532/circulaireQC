@@ -76,6 +76,8 @@ import {
   buildNavUrlSearch,
   parseNavUrlParams,
   type NavTab,
+  headerListButtonAction,
+  tabHasListDrawer,
 } from "@/lib/url-nav";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { prefetchPromos, shouldPrefetchPromos } from "@/lib/promos-prefetch";
@@ -1733,10 +1735,7 @@ export function AppShell() {
     showDesktopDrawer &&
     !splitViewActive &&
     !isFlyerViewerOpen &&
-    (activeTab === "circulaires" ||
-      activeTab === "promos" ||
-      activeTab === "comparer" ||
-      activeTab === "planificateur");
+    tabHasListDrawer(activeTab);
 
   const listHandlers = {
     lists: shoppingLists,
@@ -2224,18 +2223,25 @@ export function AppShell() {
               )}
             </button>
 
-            {!isFlyerViewerOpen &&
-              (activeTab === "circulaires" ||
-                activeTab === "promos" ||
-                activeTab === "comparer" ||
-                activeTab === "planificateur") && (
+            {!isFlyerViewerOpen && (
               <button
                 type="button"
-                onClick={() => setShowDesktopDrawer((v) => !v)}
+                onClick={() =>
+                  headerListButtonAction(activeTab) === "toggle-drawer"
+                    ? setShowDesktopDrawer((v) => !v)
+                    : navigateToTab("liste")
+                }
+                aria-current={activeTab === "liste" ? "page" : undefined}
                 className="hidden xl:inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl border border-[#E5DFD3] bg-white px-2.5 py-1.5 text-xs font-bold text-[#114B3C] hover:bg-[#F3FAF7] cursor-pointer"
-                title="Afficher/masquer le panneau Mes Listes"
+                title={
+                  headerListButtonAction(activeTab) === "toggle-drawer"
+                    ? "Afficher/masquer le panneau Mes Listes"
+                    : "Ouvrir Ma liste"
+                }
               >
-                {showDesktopDrawer ? (
+                {headerListButtonAction(activeTab) === "go-to-list" ? (
+                  <PanelRightOpen className="h-4 w-4 shrink-0" />
+                ) : showDesktopDrawer ? (
                   <PanelRightClose className="h-4 w-4 shrink-0" />
                 ) : (
                   <PanelRightOpen className="h-4 w-4 shrink-0" />
