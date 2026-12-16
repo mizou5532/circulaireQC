@@ -9,7 +9,7 @@ import {
   fetchFlyerDetailWithStatus,
   fetchFlyersByPostalCode,
   sanitizePostalCode,
-  searchFlyerItems,
+  searchFlyerItemsWithStatus,
 } from "@/lib/flipp";
 import type { FlyerItem } from "@/lib/types";
 import { singleFlight } from "@/lib/async-tools";
@@ -100,14 +100,24 @@ async function buildDeals(postalCode: string, aisle: string, halalOnly: boolean,
   // Dedicated live Halal specials mode (combines explicit halal search + Adonis/Aurès/Zabiha/Mina)
   if (halalOnly) {
     const [halalItems, zabihaItems] = await Promise.all([
-      searchFlyerItems("halal", postalCode).catch(() => {
-        complete = false;
-        return [] as FlyerItem[];
-      }),
-      searchFlyerItems("zabiha", postalCode).catch(() => {
-        complete = false;
-        return [] as FlyerItem[];
-      }),
+      searchFlyerItemsWithStatus("halal", postalCode)
+        .then((r) => {
+          if (!r.complete) complete = false;
+          return r.items;
+        })
+        .catch(() => {
+          complete = false;
+          return [] as FlyerItem[];
+        }),
+      searchFlyerItemsWithStatus("zabiha", postalCode)
+        .then((r) => {
+          if (!r.complete) complete = false;
+          return r.items;
+        })
+        .catch(() => {
+          complete = false;
+          return [] as FlyerItem[];
+        }),
     ]);
     const merged = new Map<number, FlyerItem>();
     for (const it of [...halalItems, ...zabihaItems]) {

@@ -3,7 +3,7 @@ import {
   fetchFlyerDetailWithStatus,
   fetchFlyersByPostalCode,
   sanitizePostalCode,
-  searchFlyerItems,
+  searchFlyerItemsWithStatus,
 } from "@/lib/flipp";
 import { containsPorkOrAlcohol } from "@/lib/pricing";
 import {
@@ -135,14 +135,24 @@ async function buildRecords(
   // In Halal mode, enrich with live Halal search items (strictly excluding pork/alcohol)
   if (halalOnly) {
     const [halalLive, zabihaLive] = await Promise.all([
-      searchFlyerItems("halal", postalCode).catch(() => {
-        complete = false;
-        return [] as FlyerItem[];
-      }),
-      searchFlyerItems("zabiha", postalCode).catch(() => {
-        complete = false;
-        return [] as FlyerItem[];
-      }),
+      searchFlyerItemsWithStatus("halal", postalCode)
+        .then((r) => {
+          if (!r.complete) complete = false;
+          return r.items;
+        })
+        .catch(() => {
+          complete = false;
+          return [] as FlyerItem[];
+        }),
+      searchFlyerItemsWithStatus("zabiha", postalCode)
+        .then((r) => {
+          if (!r.complete) complete = false;
+          return r.items;
+        })
+        .catch(() => {
+          complete = false;
+          return [] as FlyerItem[];
+        }),
     ]);
     const merchantAllowedSet = merchants?.length
       ? new Set(merchants.map((m) => m.toLowerCase()))
