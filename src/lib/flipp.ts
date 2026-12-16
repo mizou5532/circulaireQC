@@ -1,14 +1,14 @@
-import { collapsePriceVariants, dedupeFlyerItems, mergeSplitHotspots, sortFlyerItemsStable } from "./dedupe";
+import { collapsePriceVariants, dedupeFlyerItems, dedupeFlyerSummaries, mergeSplitHotspots, sortFlyerItemsStable } from "./dedupe";
 import { pageForItemCenter } from "./flyer-pages";
 import { cleanFlyerBrand, fixRetailerTypos, formatQuebecFlyerTitle, labelNamelessFlyerItem } from "./flyer-title";
 import { canonicalizeQuebecMerchant } from "./product-matcher";
 import {
   fetchCostcoFlyerDetail,
   fetchCostcoItemDetail,
-  fetchCostcoQuebecFlyers,
+  fetchCostcoQuebecFlyersWithStatus,
   isCostcoFlyerId,
   isCostcoItemId,
-  searchCostcoQuebecItems,
+  searchCostcoQuebecItemsWithStatus,
 } from "./costco";
 import {
   classifyAisle,
@@ -257,15 +257,19 @@ export async function fetchFlyersByPostalCode(
   }
 
   let costcoFailed = false;
-  const [raw, costcoFlyers] = await Promise.all([
+  const [raw, costcoResult] = await Promise.all([
     fetchJson<{ refreshed_at?: string; flyers?: RawFlippFlyer[] }>(
       `${FLIPP_BASE}/flyers?locale=fr-ca&postal_code=${encodeURIComponent(postalCode)}`
     ),
-    fetchCostcoQuebecFlyers(postalCode).catch(() => {
+    fetchCostcoQuebecFlyersWithStatus(postalCode).catch(() => {
       costcoFailed = true;
-      return [] as FlyerSummary[];
+      return { flyers: [] as FlyerSummary[], stale: false };
     }),
   ]);
+  // Audit 16 déc. 2026 (4.B4) : un paquet Costco périmé resservi pendant une panne compte comme
+  // une source en échec — la liste n'est pas déclarée complète.
+  if (costcoResult.stale) costcoFailed = true;
+  const costcoFlyers = costcoResult.flyers;
 
   const flippFlyers: FlyerSummary[] = (raw.flyers ?? [])
     .filter((f) => Boolean(f.id && f.merchant))
@@ -301,7 +305,7 @@ export async function fetchFlyersByPostalCode(
 
   // Add Costco Quebec circulars whenever Flipp does not include Costco for this postal code
   const hasFlippCostco = flippFlyers.some((f) => f.merchant.toLowerCase().includes("costco"));
-  const flyers: FlyerSummary[] = [
+  const sortedFlyers: FlyerSummary[] = [
     ...flippFlyers,
     ...(hasFlippCostco ? [] : costcoFlyers),
   ].sort((a, b) => {
@@ -311,8 +315,18 @@ export async function fetchFlyersByPostalCode(
     const ra = getBannerRank(a.merchant);
     const rb = getBannerRank(b.merchant);
     if (ra !== rb) return ra - rb;
-    return a.merchant.localeCompare(b.merchant, "fr-CA");
+    const byMerchant = a.merchant.localeCompare(b.merchant, "fr-CA");
+    if (byMerchant !== 0) return byMerchant;
+    // Audit 16 déc. 2026 (4.B1) : ordre TOTAL — Flipp renvoie le même lot dans un ordre différent
+    // à chaque appel ; sans départage final, deux circulaires d'une même bannière au même rang
+    // restaient dans l'ordre brut reçu (et les quotas des Aubaines choisissaient au hasard).
+    const byFrom = a.validFrom.localeCompare(b.validFrom);
+    if (byFrom !== 0) return byFrom;
+    return a.id - b.id;
   });
+  // Audit 16 déc. 2026 (5.B2) : fiches jumelles FR/EN dédupliquées ICI, une seule fois — après le
+  // tri total, pour que la fiche gardée soit toujours la même (plus petite validFrom, plus petit id).
+  const flyers = dedupeFlyerSummaries(sortedFlyers);
 
   const payload: FlyersByPostalCodePayload = {
     postalCode,
@@ -588,8 +602,14 @@ export const FLIPP_SEARCH_CAP = 150;
 export interface SearchTruncation {
   /** Articles renvoyés par Flipp. */
   shown: number;
-  /** Articles de circulaires trouvés par Flipp. */
+  /** Articles de circulaires trouvés par Flipp (égal à `shown` quand le total est inconnu). */
   total: number;
+  /**
+   * Audit 16 déc. 2026 (5.B9) : vrai quand Flipp a renvoyé le plafond de 150 articles sans
+   * facette de comptage exploitable — la coupure n'est pas prouvée, mais elle est POSSIBLE et
+   * l'écran doit le signaler au lieu de laisser croire à un résultat complet et non tronqué.
+   */
+  possible?: boolean;
 }
 
 export function flippSearchTruncation(raw: RawSearchResponse): SearchTruncation | null {
@@ -598,7 +618,10 @@ export function flippSearchTruncation(raw: RawSearchResponse): SearchTruncation 
   const total = raw.facets?.filters
     ?.find((f) => f.key === "type")
     ?.data?.values?.find((v) => v.id === "flyer_items")?.count;
-  return typeof total === "number" && total > shown ? { shown, total } : null;
+  if (typeof total === "number" && total > shown) return { shown, total };
+  if (typeof total === "number" && total === shown) return null;
+  // Plafond atteint et aucun décompte fiable : « possiblement tronqué », jamais silencieux.
+  return { shown, total: shown, possible: true };
 }
 
 export interface SearchFlyerItemsResult {
@@ -632,17 +655,21 @@ export async function searchFlyerItemsWithStatus(
   if (cached) return cached;
 
   let costcoFailed = false;
-  const [raw, costcoMatches] = await Promise.all([
+  const [raw, costcoResult] = await Promise.all([
     fetchJson<RawSearchResponse>(
       `${FLIPP_BASE}/items/search?locale=fr-ca&postal_code=${encodeURIComponent(
         postalCode
       )}&q=${encodeURIComponent(q)}`
     ),
-    searchCostcoQuebecItems(q, postalCode).catch(() => {
+    searchCostcoQuebecItemsWithStatus(q, postalCode).catch(() => {
       costcoFailed = true;
-      return [] as FlyerItem[];
+      return { items: [] as FlyerItem[], stale: false };
     }),
   ]);
+  // Audit 16 déc. 2026 (4.B4) : des offres Costco périmées resservies pendant une panne ne sont
+  // pas un résultat complet.
+  if (costcoResult.stale) costcoFailed = true;
+  const costcoMatches = costcoResult.items;
 
   const flippItems: FlyerItem[] = (raw.items ?? [])
     .filter((it) => Boolean(it.name && it.merchant_name))
@@ -1029,7 +1056,11 @@ export async function enrichItemsWithDetails(
   const loadDetail = async (id: number, timeout: number) => {
     try {
       const detail = await fetchItemDetail(id, postalCode, timeout);
-      if (detail) detailById.set(id, detail);
+      // Audit 16 déc. 2026 (4.B3) : « pas d'exception » n'est pas « détail obtenu » — quand Flipp
+      // répond « rien » (article introuvable / sans nom), fetchItemDetail renvoie null et l'offre
+      // n'est PAS enrichie : c'est un échec, compté comme tel (2e tentative incluse).
+      if (!detail) return false;
+      detailById.set(id, detail);
       return true;
     } catch {
       return false;

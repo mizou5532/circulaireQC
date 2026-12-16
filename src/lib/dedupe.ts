@@ -17,7 +17,9 @@ export function flyerItemDedupKey(
 ): string {
   return [
     merchantCanonicalKey(item.merchant),
-    normalizeSearchText(item.name).replace(/[^a-z0-9 ]/g, "").replace(/\s+/g, " ").trim(),
+    // Audit 16 déc. 2026 (5.B8) : la ponctuation devient une espace, comme `variantNameKey` —
+    // avant, « pain-brun » donnait « painbrun » et échappait à la fusion avec « pain brun ».
+    normalizeSearchText(item.name).replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim(),
     item.price === null ? normalizeSearchText(item.priceDisplay ?? "") : item.price.toFixed(2),
     item.unitInfo?.displayBadge ?? "",
   ].join("|");
@@ -63,6 +65,24 @@ export function dedupeFlyerItems<
   return order.map((key) => kept.get(key)!);
 }
 
+/**
+ * Audit 16 déc. 2026 (5.D6) — vue côte à côte : ne retirer que les VRAIS doublons (même `id`).
+ * `dedupeFlyerSummaries` fusionne deux circulaires de même bannière/titre/dates même quand
+ * leurs `id` (donc leurs contenus) diffèrent : la seconde devenait inaccessible. Ici, chaque
+ * `id` distinct reste offert, et `buildFlyerOptions` différencie les libellés (« circulaire
+ * n° 2 ») — différencier AVANT toute déduplication par libellé.
+ */
+export function dedupeFlyerSummariesById(flyers: FlyerSummary[]): FlyerSummary[] {
+  const seen = new Set<number>();
+  const out: FlyerSummary[] = [];
+  for (const f of flyers) {
+    if (seen.has(f.id)) continue;
+    seen.add(f.id);
+    out.push(f);
+  }
+  return out;
+}
+
 export function dedupeFlyerSummaries(flyers: FlyerSummary[]): FlyerSummary[] {
   const seen = new Set<string>();
   const out: FlyerSummary[] = [];
@@ -96,6 +116,18 @@ export function dedupeFavoriteMerchants(list: FavoriteMerchant[]): FavoriteMerch
 /** Nom normalisé sans ponctuation (clé de regroupement des variantes de prix). */
 function variantNameKey(name: string): string {
   return normalizeSearchText(name).replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
+}
+
+/**
+ * Audit 16 déc. 2026 (5.B4) : format lisible d'un article (« 500 g », « 4 × 250 ml », « 12 œufs »),
+ * pour que chaque variante de prix reste distinguable après le regroupement par nom.
+ */
+function variantFormatLabel(it: Pick<FlyerItem, "unitInfo">): string | null {
+  const u = it.unitInfo;
+  if (!u) return null;
+  if (u.formatSummary) return u.formatSummary;
+  if (u.quantity && u.rawUnit) return `${u.quantity} ${u.rawUnit}`;
+  return null;
 }
 
 /**
@@ -143,12 +175,16 @@ export function collapsePriceVariants<T extends FlyerItem>(items: T[]): T[] {
     });
     const primary = sorted[0];
     const variants: FlyerPriceVariant[] = [];
-    const seenPrices = new Set<string>([primary.price === null ? primary.priceDisplay : primary.price.toFixed(2)]);
+    // Audit 16 déc. 2026 (5.B4) : la déduplication des variantes tient compte du format — deux
+    // formats au même prix (500 g et 750 g à 9,99 $) sont deux variantes distinctes, pas un doublon.
+    const variantKey = (v: T) =>
+      `${v.price === null ? v.priceDisplay : v.price.toFixed(2)}|${variantFormatLabel(v) ?? ""}`;
+    const seenPrices = new Set<string>([variantKey(primary)]);
     for (const v of sorted.slice(1)) {
-      const pk = v.price === null ? v.priceDisplay : v.price.toFixed(2);
+      const pk = variantKey(v);
       if (seenPrices.has(pk)) continue; // doublon strict déjà couvert
       seenPrices.add(pk);
-      variants.push({ id: v.id, price: v.price, priceDisplay: v.priceDisplay });
+      variants.push({ id: v.id, price: v.price, priceDisplay: v.priceDisplay, formatLabel: variantFormatLabel(v) });
     }
     if (variants.length === 0) {
       out.push(primary);
@@ -183,9 +219,20 @@ export function priceVariantsLabel(variants: FlyerPriceVariant[] | undefined): s
   // Audit déc. 2026 (§4.5) : une variante sans prix (montant illisible chez Flipp) n'ajoute rien.
   const priced = (variants ?? []).filter((v) => v.price !== null && v.price > 0);
   if (priced.length === 0) return null;
-  const list = priced.map((v) => v.priceDisplay);
+  // Audit 16 déc. 2026 (5.B4) : le format de chaque variante est affiché quand il est connu —
+  // « Aussi 9,99 $ (1 kg) » distingue ce que « autre format ou offre » laissait deviner.
+  const list = priced.map((v) => (v.formatLabel ? `${v.priceDisplay} (${v.formatLabel})` : v.priceDisplay));
   const joined = list.length === 1 ? list[0] : `${list.slice(0, -1).join(", ")} et ${list[list.length - 1]}`;
   return `Aussi ${joined} dans ce circulaire (autre format ou offre)`;
+}
+
+/**
+ * Audit 16 déc. 2026 (5.B1) : les articles tels que l'écran les affiche — dédupliqués puis
+ * variantes de prix regroupées. C'est LA définition du nombre d'articles d'un circulaire :
+ * la route `/api/flyers/[id]` (`recordedCount`) et `FlyerViewer` comptent la même chose.
+ */
+export function displayedFlyerItems<T extends FlyerItem>(items: T[]): T[] {
+  return collapsePriceVariants(dedupeFlyerItems(items));
 }
 
 /**
@@ -229,7 +276,8 @@ export function formatFlyerOptionLabel(f: FlyerSummary): string {
 /**
  * V3.6 (QA 3) : libellés d'options garantis distincts. Deux circulaires d'une même bannière peuvent
  * avoir le même titre traduit et les mêmes dates (ex. Jean Coutu « Circulaire de la semaine » ×3 :
- * pharmacie, beauté, cahier spécial). On ajoute alors le nombre de pages puis un rang « n° 2 ».
+ * pharmacie, beauté, cahier spécial). On ajoute alors un rang « n° 2 » aux libellés en double
+ * (le nombre de pages n'est pas connu au niveau du sommaire : jamais annoncé).
  * Épiceries alimentaires d'abord, puis le reste ; ordre alphabétique de bannière.
  */
 export function buildFlyerOptions(

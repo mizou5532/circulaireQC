@@ -8,30 +8,18 @@ import {
   sanitizePostalCode,
 } from "@/lib/flipp";
 import { cacheHeadersFor, NO_STORE } from "@/lib/http-cache";
-import { classifyFlyerSchedule } from "@/lib/offer-timing";
 import { buildWeeklyPromosReport, type WeeklyPromosResponse } from "@/lib/promos-engine";
+import { selectTargetFlyers } from "@/lib/promos-targets";
 import { filterPromosReport, promoTiming } from "@/lib/promos-view";
 import {
   getPriceHistoryForKeysStore,
   getStorageBackend,
   recordPriceSnapshotsStore,
 } from "@/lib/storage";
-import type { FlyerItem, FlyerSummary } from "@/lib/types";
+import type { FlyerItem } from "@/lib/types";
 import { startOfMontrealDayIso } from "@/lib/week-key";
 
 export const dynamic = "force-dynamic";
-
-const CORE_QC_BANNERS = [
-  "maxi",
-  "super c",
-  "iga",
-  "metro",
-  "provigo",
-  "walmart",
-  "adonis",
-  "costco",
-  "tigre",
-];
 
 interface CachedPromosEntry {
   expiresAt: number;
@@ -46,52 +34,6 @@ const MAX_ENRICH_ROUNDS = 4;
 /** Circulaires dont les prix ont déjà été enregistrés par cette instance (évite de tout réécrire). */
 const recordedFlyers = new Map<number, number>();
 const RECORDED_TTL_MS = 6 * 3600 * 1000;
-
-/**
- * Circulaires lus : jusqu'à 2 en cours + 2 de la semaine prochaine par grande enseigne (les cahiers
- * secondaires comme le festif de Super C ne bloquent jamais le circulaire principal), 1 par autre
- * épicerie, 24 au plus. Le choix ne dépend que de la liste Flipp : il est le même à chaque chargement.
- */
-function selectTargetFlyers(flyers: FlyerSummary[], allowedMerchants?: string[]): FlyerSummary[] {
-  const allowedSet =
-    allowedMerchants && allowedMerchants.length > 0
-      ? new Set(allowedMerchants.map((m) => m.toLowerCase().trim()))
-      : null;
-
-  const rankedFlyers = [...flyers].sort(
-    (a, b) => classifyFlyerSchedule(a).sortRank - classifyFlyerSchedule(b).sortRank
-  );
-
-  const slotCounts = new Map<string, number>();
-  const targetFlyers: FlyerSummary[] = [];
-
-  for (const f of rankedFlyers) {
-    const low = f.merchant.toLowerCase().trim();
-    if (allowedSet) {
-      const matchAllowed = Array.from(allowedSet).some(
-        (am) => low.includes(am) || am.includes(low)
-      );
-      if (!matchAllowed) continue;
-    } else {
-      const matchedCore = CORE_QC_BANNERS.find((b) => low.includes(b));
-      if (!matchedCore && !f.isMajorQuebecGrocery) continue;
-    }
-
-    const sched = classifyFlyerSchedule(f);
-    // Un circulaire déjà terminé (ex. spécial de fin de semaine d'hier) n'a rien à offrir.
-    if (sched.temporalStatus === "expired") continue;
-    const slotKey = `${low}::${sched.isUpcoming ? "up" : "act"}`;
-    const count = slotCounts.get(slotKey) ?? 0;
-    const isTopCore = CORE_QC_BANNERS.some((b) => low.includes(b));
-    const maxPerSlot = isTopCore ? 2 : 1;
-    if (count >= maxPerSlot) continue;
-
-    slotCounts.set(slotKey, count + 1);
-    targetFlyers.push(f);
-    if (targetFlyers.length >= 24) break;
-  }
-  return targetFlyers;
-}
 
 interface LiveCollection {
   flyerItems: Array<{ flyerId: number; items: FlyerItem[] }>;

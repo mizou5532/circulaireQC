@@ -1,36 +1,206 @@
+import { lookup } from "node:dns/promises";
 import { NextRequest, NextResponse } from "next/server";
+import { clientKeyFromRequest, consumeRateLimit } from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
 
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
+const MAX_REDIRECT_HOPS = 5;
+
+/**
+ * Audit 16 déc. (4.A1) : validation d'une adresse IP LITTÉRALE (IPv4 ou IPv6).
+ * N'accepte que les adresses publiques globales : loopback, privées (RFC 1918 / ULA),
+ * lien-local (dont 169.254.169.254, métadonnées cloud), CGNAT, réservées, documentation,
+ * multicast et IPv4-mapped IPv6 non publiques sont refusées.
+ */
+export function isPublicIpAddress(rawIp: string): boolean {
+  const ip = rawIp.trim().toLowerCase().replace(/^\[|\]$/g, "");
+
+  // IPv4
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(ip);
+  if (v4) {
+    const [a, b] = [Number(v4[1]), Number(v4[2])];
+    if ([v4[1], v4[2], v4[3], v4[4]].some((part) => Number(part) > 255)) return false;
+    if (a === 0 || a === 10 || a === 127) return false; // « ce réseau », privé, loopback
+    if (a === 172 && b >= 16 && b <= 31) return false; // privé 172.16/12
+    if (a === 192 && b === 168) return false; // privé
+    if (a === 169 && b === 254) return false; // lien-local / métadonnées
+    if (a === 100 && b >= 64 && b <= 127) return false; // CGNAT 100.64/10
+    if (a === 192 && b === 0) return false; // 192.0.0/24 + 192.0.2/24 (doc)
+    if (a === 198 && (b === 18 || b === 19)) return false; // benchmarking 198.18/15
+    if (a === 198 && b === 51) return false; // documentation
+    if (a === 203 && b === 0) return false; // documentation 203.0.113/24
+    if (a >= 240) return false; // réservé + broadcast
+    if (a >= 224) return false; // multicast
+    return true;
+  }
+
+  // IPv6
+  if (ip.includes(":")) {
+    if (ip === "::" || ip === "::1") return false; // non spécifiée / loopback
+    // IPv4-mapped / compatible : valider l'IPv4 embarquée.
+    const mapped = /::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/.exec(ip);
+    if (mapped) return isPublicIpAddress(mapped[1]);
+    if (ip.startsWith("::ffff:")) return false;
+    const firstGroup = ip.split(":")[0];
+    const first = parseInt(firstGroup || "0", 16);
+    if (Number.isNaN(first)) return false;
+    if (first >= 0xfe80 && first <= 0xfebf) return false; // lien-local fe80::/10
+    if (first >= 0xfc00 && first <= 0xfdff) return false; // ULA fc00::/7
+    if (first === 0xff00 || (first >= 0xff00 && first <= 0xffff)) return false; // multicast
+    if (first === 0x2001 && /^2001:0?db8:/.test(ip)) return false; // documentation 2001:db8::/32
+    // Seul l'espace global unicast 2000::/3 est public.
+    return first >= 0x2000 && first <= 0x3fff;
+  }
+
+  return false;
+}
+
+function isIpLiteral(host: string): boolean {
+  return /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(":");
+}
 
 /**
  * Blocks private/internal/loopback hosts to prevent SSRF when proxying user-pasted image URLs.
+ * Audit 16 déc. (4.A1) : couvre aussi les IPv6 privées/lien-local et les IP littérales
+ * réservées (voir isPublicIpAddress), pas seulement les préfixes IPv4 courants.
  */
 export function isSafePublicHttpsImageUrl(rawUrl: string): URL | null {
   try {
     const parsed = new URL(rawUrl.trim());
     if (parsed.protocol !== "https:") return null;
+    if (parsed.username || parsed.password) return null;
     const host = parsed.hostname.toLowerCase();
     if (
       !host ||
       host === "localhost" ||
       host.endsWith(".local") ||
       host.endsWith(".internal") ||
-      host.startsWith("127.") ||
-      host.startsWith("10.") ||
-      host.startsWith("192.168.") ||
-      host.startsWith("169.254.") ||
-      host.startsWith("0.") ||
-      host === "[::1]" ||
-      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
+      host.endsWith(".lan") ||
+      host.endsWith(".home")
     ) {
       return null;
     }
+    if (isIpLiteral(host) && !isPublicIpAddress(host)) return null;
     return parsed;
   } catch {
     return null;
   }
+}
+
+/**
+ * Audit 16 déc. (4.A1) : résolution DNS défensive. Si la résolution fonctionne, TOUTES les
+ * adresses résolues doivent être publiques (un nom qui résout vers 127.0.0.1/10.x est refusé).
+ * LIMITE documentée : en environnement serverless, la résolution via node:dns peut être
+ * restreinte ou refléter un résolveur différent de celui de fetch ; si elle échoue, on
+ * retombe sur la validation littérale + la revalidation de chaque saut de redirection
+ * (on ne bloque pas un hôte légitime à cause d'un résolveur indisponible).
+ */
+async function hostResolvesOnlyToPublicIps(host: string): Promise<boolean> {
+  if (isIpLiteral(host)) return isPublicIpAddress(host);
+  try {
+    const records = await lookup(host, { all: true, verbatim: true });
+    if (!records || records.length === 0) return true;
+    return records.every((r) => isPublicIpAddress(r.address));
+  } catch {
+    return true; // résolveur indisponible : voir la limite ci-dessus
+  }
+}
+
+async function validateHop(url: URL): Promise<boolean> {
+  const safe = isSafePublicHttpsImageUrl(url.toString());
+  if (!safe) return false;
+  return hostResolvesOnlyToPublicIps(safe.hostname.toLowerCase());
+}
+
+/**
+ * Audit 16 déc. (4.A1/5.A2) : téléchargement avec redirections MANUELLES — chaque saut est
+ * revalidé (schéma + hôte + IP) avant d'être suivi, nombre de sauts plafonné ; la taille est
+ * vérifiée via Content-Length puis par lecture en flux avec arrêt dès 5 Mo dépassés.
+ */
+async function fetchValidatedImage(
+  initial: URL
+): Promise<{ status: number; contentType: string; body: Uint8Array } | { errorStatus: number; error: string }> {
+  let current: URL = initial;
+
+  for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop++) {
+    if (!(await validateHop(current))) {
+      return { errorStatus: 400, error: "Adresse d'image HTTPS publique invalide." };
+    }
+
+    const upstream = await fetch(current.toString(), {
+      headers: {
+        Accept: "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+        "User-Agent": "Mozilla/5.0 (compatible; CirculaireQC/4.2)",
+      },
+      redirect: "manual",
+      signal: AbortSignal.timeout(6000),
+    });
+
+    if (upstream.status >= 300 && upstream.status < 400) {
+      const location = upstream.headers.get("location");
+      if (!location) return { errorStatus: 502, error: "Redirection distante sans destination." };
+      if (hop === MAX_REDIRECT_HOPS) {
+        return { errorStatus: 502, error: "Trop de redirections pour cette image." };
+      }
+      try {
+        current = new URL(location, current);
+      } catch {
+        return { errorStatus: 502, error: "Redirection distante invalide." };
+      }
+      continue; // le saut suivant revalide la nouvelle cible avant de la contacter
+    }
+
+    if (!upstream.ok) {
+      return {
+        errorStatus: 502,
+        error: `Serveur distant indisponible (HTTP ${upstream.status}).`,
+      };
+    }
+
+    const contentType = (upstream.headers.get("content-type") ?? "").toLowerCase();
+    // Audit 16 déc. (4.A2) : SVG = format scriptable — refusé, jamais resservi depuis notre origine.
+    if (contentType.includes("image/svg")) {
+      return { errorStatus: 415, error: "Les images SVG ne sont pas acceptées par le proxy." };
+    }
+    if (!contentType.startsWith("image/")) {
+      return { errorStatus: 415, error: "Ce lien ne pointe pas directement vers un fichier image." };
+    }
+
+    const declaredLength = Number(upstream.headers.get("content-length") ?? "");
+    if (Number.isFinite(declaredLength) && declaredLength > MAX_IMAGE_BYTES) {
+      return { errorStatus: 413, error: "Image trop volumineuse (max 5 Mo)." };
+    }
+
+    // Lecture en flux avec arrêt immédiat au-delà du plafond (pas de arrayBuffer() complet).
+    const reader = upstream.body?.getReader();
+    if (!reader) return { errorStatus: 502, error: "Réponse distante vide." };
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        total += value.byteLength;
+        if (total > MAX_IMAGE_BYTES) {
+          await reader.cancel().catch(() => {});
+          return { errorStatus: 413, error: "Image trop volumineuse (max 5 Mo)." };
+        }
+        chunks.push(value);
+      }
+    }
+    if (total === 0) return { errorStatus: 502, error: "Réponse distante vide." };
+
+    const body = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      body.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return { status: 200, contentType, body };
+  }
+
+  return { errorStatus: 502, error: "Trop de redirections pour cette image." };
 }
 
 /**
@@ -39,6 +209,14 @@ export function isSafePublicHttpsImageUrl(rawUrl: string): URL | null {
  * WebP/JPEG data URL stored inside the user's FavoriteProduct.
  */
 export async function GET(request: NextRequest) {
+  // Audit 16 déc. (5.A3) : relais gratuit vers l'extérieur — limite par IP.
+  if (!consumeRateLimit("image-proxy", clientKeyFromRequest(request), 60, 60 * 1000)) {
+    return NextResponse.json(
+      { error: "Trop de requêtes d'images. Réessaie dans une minute." },
+      { status: 429, headers: { "Retry-After": "60" } }
+    );
+  }
+
   const rawUrl = request.nextUrl.searchParams.get("url") ?? "";
   const safeUrl = isSafePublicHttpsImageUrl(rawUrl);
   if (!safeUrl) {
@@ -49,43 +227,20 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    const upstream = await fetch(safeUrl.toString(), {
-      headers: {
-        Accept: "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
-        "User-Agent": "Mozilla/5.0 (compatible; CirculaireQC/4.2)",
-      },
-      redirect: "follow",
-      signal: AbortSignal.timeout(6000),
-    });
-
-    if (!upstream.ok) {
-      return NextResponse.json(
-        { error: `Serveur distant indisponible (HTTP ${upstream.status}).` },
-        { status: 502 }
-      );
+    const result = await fetchValidatedImage(safeUrl);
+    if ("errorStatus" in result) {
+      return NextResponse.json({ error: result.error }, { status: result.errorStatus });
     }
 
-    const contentType = (upstream.headers.get("content-type") ?? "").toLowerCase();
-    if (!contentType.startsWith("image/")) {
-      return NextResponse.json(
-        { error: "Ce lien ne pointe pas directement vers un fichier image." },
-        { status: 415 }
-      );
-    }
-
-    const arrayBuf = await upstream.arrayBuffer();
-    if (arrayBuf.byteLength === 0 || arrayBuf.byteLength > MAX_IMAGE_BYTES) {
-      return NextResponse.json(
-        { error: "Image trop volumineuse (max 5 Mo)." },
-        { status: 413 }
-      );
-    }
-
-    return new NextResponse(arrayBuf, {
+    return new NextResponse(result.body as BodyInit, {
       status: 200,
       headers: {
-        "Content-Type": contentType,
+        "Content-Type": result.contentType,
         "Cache-Control": "public, max-age=86400",
+        // Audit 16 déc. (4.A2) : défense en profondeur même pour les formats acceptés.
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "sandbox",
+        "Content-Disposition": "inline",
       },
     });
   } catch {

@@ -162,7 +162,7 @@ describe("Audit §4 partout — bandeau « Vedettes de la semaine »", () => {
     const deals = await selectTopDeals([butterRow, hockRow, raspberryRow].map(topDealFromSnapshot), 24, offlineRefresher());
     const butter = deals.find((d) => d.id === METRO_BUTTER_ID);
     assert.ok(butter);
-    assert.equal(butter.priceDisplay, `4,44${NB}$ (membre) / 4,99${NB}$`);
+    assert.equal(butter.priceDisplay, `4,44${NB}$ (membre) / 4,99${NB}$ sans carte`);
     assert.deepEqual(butter.memberPricing, { programLabel: "membre", nonMemberPrice: 4.99 });
     assert.ok(butter.trapWarnings?.some((w) => w.type === "member_only"));
   });
@@ -221,7 +221,7 @@ describe("Audit §4 partout — bandeau « Records de la semaine »", () => {
     const records = await selectWeeklyRecords(pool, history, offlineRefresher());
     const butter = records.historicalLows.find((r) => r.id === METRO_BUTTER_ID);
     assert.ok(butter, "le beurre reste un plus bas vérifié");
-    assert.equal(butter.priceDisplay, `4,44${NB}$ (membre) / 4,99${NB}$`);
+    assert.equal(butter.priceDisplay, `4,44${NB}$ (membre) / 4,99${NB}$ sans carte`);
     assert.ok(butter.trapWarnings?.some((w) => w.type === "member_only"));
   });
 

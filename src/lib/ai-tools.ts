@@ -250,6 +250,16 @@ export function sanitizeProfileForAiOutput(profile: UserProfileState) {
   };
 }
 
+/**
+ * Audit 16 déc. (4.A5) : version masquée d'une carte de fidélité pour les sorties IA en
+ * lecture — libellé, programme et 4 derniers caractères du numéro au maximum.
+ */
+export function maskLoyaltyCardForAiOutput(card: LoyaltyWalletCard): LoyaltyWalletCard {
+  const num = (card.cardNumber ?? "").replace(/\s+/g, "");
+  const tail = num.slice(-4);
+  return { ...card, cardNumber: tail ? `••••${tail}` : "••••" };
+}
+
 function findTargetList(
   lists: ShoppingListCollection[],
   activeListId: string | undefined,
@@ -2832,7 +2842,9 @@ export async function executeAiTool(
         const cards = profile.loyaltyWallet ?? [];
 
         if (action === "list") {
-          return { ok: true, data: { cards } };
+          // Audit 16 déc. (4.A5) : « list » est une LECTURE (exemptée du droit d'écriture) —
+          // elle ne doit jamais exposer les numéros complets, comme get_profile le fait déjà.
+          return { ok: true, data: { cards: cards.map(maskLoyaltyCardForAiOutput) } };
         }
 
         if (action === "add") {
@@ -3055,7 +3067,7 @@ export function buildLlmsTxt(origin: string): string {
     "",
     "## Authentification",
     "- Génère ta clé personnelle dans **CirculaireQC → Réglages (⚙️) → Connexion IA**.",
-    "- Passe l'en-tête `Authorization: Bearer cqc_...` (ou `X-API-Key: cqc_...`, ou `?apiKey=cqc_...`).",
+    "- Passe l'en-tête `Authorization: Bearer cqc_...` (ou `X-API-Key: cqc_...`). En-têtes uniquement : jamais la clé en paramètre d'URL (?apiKey= est refusé).",
     "- Toutes les modifications (listes, favoris, préférences, budget) sont sauvegardées dans le cloud et apparaissent automatiquement sur l'ordinateur et le téléphone de l'utilisateur en quelques secondes.",
     "",
     `## Les ${AI_TOOLS.length} outils disponibles`,

@@ -468,8 +468,10 @@ export function buildOfferPriceDisplay(
   }
   const base = `${formatCAD(price)}${suffix}`;
   if (member) {
+    // Audit 16 déc. 2026 (5.C2) : le montant après le « / » est le prix SANS carte — il est
+    // libellé comme tel, sinon un montant sur deux n'a aucun rôle lisible sur la carte.
     return member.nonMemberPrice !== null
-      ? `${base} (${member.programLabel}) / ${formatCAD(member.nonMemberPrice)}${suffix}`
+      ? `${base} (${member.programLabel}) / ${formatCAD(member.nonMemberPrice)}${suffix} sans carte`
       : `${base} (${member.programLabel})`;
   }
   return base;

@@ -53,7 +53,7 @@ describe("ai-key & ai-auth (per-profile secure AI access)", () => {
     assert.equal(isValidAiApiKeyFormat(""), false);
   });
 
-  it("extracts tokens from Authorization Bearer, X-API-Key, and query params", () => {
+  it("extracts tokens from Authorization Bearer and X-API-Key headers only (4.A3: query params refused)", () => {
     const key = generateAiApiKey("QC-1111-2222");
 
     const reqBearer = new Request("https://circulaire-qc.vercel.app/api/mcp", {
@@ -67,10 +67,15 @@ describe("ai-key & ai-auth (per-profile secure AI access)", () => {
     });
     assert.equal(extractAiTokenFromRequest(reqHeader), key);
 
+    // Audit 16 déc. (4.A3) : une clé en paramètre d'URL n'est plus acceptée.
     const reqQuery = new Request(
       `https://circulaire-qc.vercel.app/api/mcp?apiKey=${encodeURIComponent(key)}`
     );
-    assert.equal(extractAiTokenFromRequest(reqQuery), key);
+    assert.equal(extractAiTokenFromRequest(reqQuery), null);
+    const reqToken = new Request(
+      `https://circulaire-qc.vercel.app/api/mcp?token=${encodeURIComponent(key)}`
+    );
+    assert.equal(extractAiTokenFromRequest(reqToken), null);
   });
 
   it("enforces enabled flag, constant-time key match, and read-only vs write permissions", () => {

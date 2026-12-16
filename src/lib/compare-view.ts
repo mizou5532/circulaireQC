@@ -1,5 +1,15 @@
 import { matchesOfferTimingFilter, resolveOfferTiming } from "./offer-timing";
-import { isStrictlyRelevantToQuery, passesFoodGuard } from "./query-relevance";
+import { halalAttributeBaseQuery, isStrictlyRelevantToQuery, passesFoodGuard } from "./query-relevance";
+
+/**
+ * Audit 16 déc. 2026 (4.C2, volet client) : une recherche TAPÉE contenant « halal » est filtrée
+ * côté serveur (recherche de base + prédicat 🌙). Remettre le régime à « Tous » ne peut donc pas
+ * restaurer les offres non halal : l'écran doit le dire au lieu de laisser croire que le filtre
+ * est retiré. Vrai quand la requête active force le halal par son texte même.
+ */
+export function queryForcesHalal(query: string): boolean {
+  return halalAttributeBaseQuery(query) !== null;
+}
 import { filterItemsByRefinements, type RefinementSelections } from "./search-taxonomy";
 import type { DietaryTag, FlyerItem, OfferTimingFilter } from "./types";
 
@@ -131,6 +141,9 @@ export const REFINEMENT_LABELS: Record<string, string> = {
   medium: "🥩 Mi-maigre",
   regular: "🥩 Régulier",
   unspecified: "❔ Gras non précisé",
+  // Audit 16 déc. 2026 (5.C1) : seaux « Non précisé » des facettes os / peau / préparation.
+  unknown: "❔ Non précisé",
+  other: "❔ Non précisé",
   beans: "🫘 En grains",
   ground: "☕ Moulu",
   pods: "🧋 Capsules",

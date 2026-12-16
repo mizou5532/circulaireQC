@@ -26,7 +26,7 @@ import {
   X,
 } from "lucide-react";
 import { getClientCache, getStaleClientCache, setClientCache } from "@/lib/client-cache";
-import { filterCompareItems, REFINEMENT_LABELS } from "@/lib/compare-view";
+import { filterCompareItems, queryForcesHalal, REFINEMENT_LABELS } from "@/lib/compare-view";
 import type { SearchTruncation } from "@/lib/flipp";
 import { resolveOfferTiming } from "@/lib/offer-timing";
 import {
@@ -291,9 +291,16 @@ export function CompareView({
     return () => clearTimeout(timer);
   }, [searchIncomplete, autoRetriesLeft, autoRetriesDone, searchKey, searchResult]);
 
+  // Audit 16 déc. 2026 (5.D3) : une recherche vide n'est plus silencieuse — message explicite.
+  const [emptySearchNotice, setEmptySearchNotice] = useState(false);
+
   const handleRunQuery = (q: string) => {
     const trimmed = q.trim();
-    if (!trimmed) return;
+    if (!trimmed) {
+      setEmptySearchNotice(true);
+      return;
+    }
+    setEmptySearchNotice(false);
     setInput(trimmed);
     setActiveQuery(trimmed);
     setRefinements({});
@@ -519,7 +526,10 @@ export function CompareView({
             <input
               type="text"
               value={input}
-              onChange={(e) => setInput(e.target.value)}
+              onChange={(e) => {
+                setInput(e.target.value);
+                if (e.target.value.trim()) setEmptySearchNotice(false);
+              }}
               placeholder="Rechercher un produit (ex. Poitrine de poulet, Beurre, Saumon…)"
               className="w-full rounded-xl border border-[#D5CEC0] bg-[#FAF8F4] py-2.5 pl-10 pr-4 text-sm focus:border-[#114B3C] focus:bg-white focus:outline-none"
             />
@@ -531,6 +541,14 @@ export function CompareView({
             🔍 Rechercher
           </button>
         </form>
+
+        {/* Audit 16 déc. 2026 (5.D3) : retour visuel quand on lance une recherche vide. */}
+        {emptySearchNotice && (
+          <p role="alert" className="text-xs font-bold text-[#9A3412]">
+            Tape un produit à rechercher (ex. poulet, beurre, café) — le champ est vide, les
+            résultats affichés sont ceux de la recherche précédente.
+          </p>
+        )}
 
         {/* Quick staple chips with food emojis */}
         <div className="flex flex-wrap items-center gap-1.5">
@@ -1214,6 +1232,21 @@ export function CompareView({
         </div>
       )}
 
+      {/* Audit 16 déc. 2026 (4.C2) : la recherche tapée contient « halal » — le serveur a déjà
+          filtré. Même avec le régime remis à « Tous », les résultats restent halal : on le dit. */}
+      {!loading && dietaryFilter === "all" && queryForcesHalal(activeQuery) && rawItems.length > 0 && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center gap-2 rounded-xl border border-[#114B3C]/25 bg-[#F3FAF7] px-3 py-2 text-xs text-[#114B3C]"
+        >
+          <span className="font-bold">🌙 Ta recherche contient « halal »</span>
+          <span className="text-[#535C57]">
+            — seuls les produits badgés 🌙 Halal sont affichés, même avec le régime « Tous ».
+            Retire « halal » de ta recherche pour voir toutes les offres.
+          </span>
+        </div>
+      )}
+
       {/* Audit déc. 2026 (§3.1) : un résultat partiel n'est jamais présenté comme final. */}
       {!loading && searchIncomplete && (
         <div
@@ -1256,10 +1289,22 @@ export function CompareView({
       )}
       {!loading && searchResult?.truncated && (
         <div className="rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] px-3 py-2 text-xs text-[#535C57]">
-          ℹ️ Pour « {activeQuery.trim()} », Flipp ne renvoie que les{" "}
-          {searchResult.truncated.shown} offres les plus pertinentes sur{" "}
-          {searchResult.truncated.total} trouvées. Précise ta recherche (coupe, format ou marque) pour
-          voir les autres.
+          {searchResult.truncated.possible ? (
+            <>
+              {/* Audit 16 déc. 2026 (reste Zone B, 5.B9) : coupure seulement POSSIBLE — on
+                  n'affirme pas un total que Flipp n'a pas prouvé. */}
+              ℹ️ Pour « {activeQuery.trim()} », il y a possiblement plus de résultats : Flipp a
+              renvoyé {searchResult.truncated.shown} offres et sa liste est peut-être coupée.
+              Précise ta recherche (coupe, format ou marque) pour être sûr de tout voir.
+            </>
+          ) : (
+            <>
+              ℹ️ Pour « {activeQuery.trim()} », Flipp ne renvoie que les{" "}
+              {searchResult.truncated.shown} offres les plus pertinentes sur{" "}
+              {searchResult.truncated.total} trouvées. Précise ta recherche (coupe, format ou marque)
+              pour voir les autres.
+            </>
+          )}
         </div>
       )}
 

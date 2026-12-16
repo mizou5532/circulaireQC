@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { normalizeHttpsUrl, normalizeSearchText } from "@/lib/pricing";
 import { extractBrand } from "@/lib/product-matcher";
+import { clientKeyFromRequest, consumeRateLimit } from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
 
@@ -21,6 +22,34 @@ interface CachedRefImage {
 
 const refImageCache = new Map<string, CachedRefImage>();
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+
+/** Audit 16 déc. (5.A6) : cache borné à éviction LRU simple (avant : croissance sans plafond). */
+export const REF_IMAGE_CACHE_MAX = 500;
+
+export function getCachedRefImage(key: string): CachedRefImage | undefined {
+  const entry = refImageCache.get(key);
+  if (entry) {
+    // LRU : replacer en fin = plus récemment utilisé.
+    refImageCache.delete(key);
+    setCachedRefImage(key, entry);
+  }
+  return entry;
+}
+
+export function setCachedRefImage(key: string, entry: CachedRefImage): void {
+  refImageCache.delete(key);
+  refImageCache.set(key, entry);
+  while (refImageCache.size > REF_IMAGE_CACHE_MAX) {
+    const oldest = refImageCache.keys().next().value;
+    if (oldest === undefined) break;
+    refImageCache.delete(oldest);
+  }
+}
+
+/** Pour les tests. */
+export function refImageCacheSize(): number {
+  return refImageCache.size;
+}
 
 interface OffSearchProduct {
   product_name?: string;
@@ -102,6 +131,13 @@ async function queryOffHost(
  * (with smart flyer-title cleaning + World fallback when fewer than 6 candidates are returned).
  */
 export async function GET(request: NextRequest) {
+  // Audit 16 déc. (5.A3) : relais vers Open Food Facts (quota partagé) — limite par IP.
+  if (!consumeRateLimit("product-image", clientKeyFromRequest(request), 120, 60 * 1000)) {
+    return NextResponse.json(
+      { imageUrl: null, source: "none", productLabel: null, candidates: [], error: "Trop de requêtes. Réessaie dans une minute." },
+      { status: 429, headers: { "Retry-After": "60" } }
+    );
+  }
   const rawQuery = (request.nextUrl.searchParams.get("q") ?? "").trim();
   const limitParam = Number.parseInt(request.nextUrl.searchParams.get("limit") ?? "12", 10);
   const limit = Number.isFinite(limitParam) ? Math.max(1, Math.min(20, limitParam)) : 12;
@@ -118,7 +154,7 @@ export async function GET(request: NextRequest) {
     });
   }
 
-  const cached = refImageCache.get(key);
+  const cached = getCachedRefImage(key);
   if (cached && cached.expiresAt > Date.now()) {
     return NextResponse.json({
       imageUrl: cached.imageUrl,
@@ -206,7 +242,7 @@ export async function GET(request: NextRequest) {
       candidates,
       expiresAt: Date.now() + (best ? CACHE_TTL_MS : 30 * 60 * 1000),
     };
-    refImageCache.set(key, entry);
+    setCachedRefImage(key, entry);
 
     return NextResponse.json({
       imageUrl: entry.imageUrl,
@@ -222,7 +258,7 @@ export async function GET(request: NextRequest) {
       candidates: [],
       expiresAt: Date.now() + 10 * 60 * 1000,
     };
-    refImageCache.set(key, fallback);
+    setCachedRefImage(key, fallback);
     return NextResponse.json({
       imageUrl: null,
       source: "none",

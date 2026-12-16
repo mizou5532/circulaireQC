@@ -26,7 +26,7 @@ describe("Audit §4.2 — prix membre affichés avec leur condition", () => {
     assert.equal(p.price, 4.44);
     assert.deepEqual(p.member, { programLabel: "membre", nonMemberPrice: 4.99 });
     assert.equal(p.originalPrice, 6.49);
-    assert.equal(p.priceDisplay, `4,44${NB}$ (membre) / 4,99${NB}$`);
+    assert.equal(p.priceDisplay, `4,44${NB}$ (membre) / 4,99${NB}$ sans carte`);
   });
 
   it("IGA porc haché maigre : « 1,97 $/lb (Scène+) / 2,49 $/lb »", () => {
@@ -43,7 +43,7 @@ describe("Audit §4.2 — prix membre affichés avec leur condition", () => {
     assert.equal(p.price, 1.97);
     assert.equal(p.priceUnit, "lb");
     assert.deepEqual(p.member, { programLabel: "Scène+", nonMemberPrice: 2.49 });
-    assert.equal(p.priceDisplay, `1,97${NB}$/lb (Scène+) / 2,49${NB}$/lb`);
+    assert.equal(p.priceDisplay, `1,97${NB}$/lb (Scène+) / 2,49${NB}$/lb sans carte`);
     // Régulier le plus bas (11,19 $/kg) converti à la livre : 5,08 $/lb → -61 %
     assert.equal(p.originalPrice, 5.08);
     assert.equal(p.discountPercent, 61);
@@ -58,7 +58,7 @@ describe("Audit §4.2 — prix membre affichés avec leur condition", () => {
       rawOriginalPrice: 2.49,
     });
     assert.deepEqual(p.member, { programLabel: "Scène+", nonMemberPrice: 2.49 });
-    assert.equal(p.priceDisplay, `1,97${NB}$ (Scène+) / 2,49${NB}$`);
+    assert.equal(p.priceDisplay, `1,97${NB}$ (Scène+) / 2,49${NB}$ sans carte`);
   });
 
   it("des points de fidélité ne sont PAS un prix membre", () => {
@@ -349,7 +349,7 @@ describe("Audit §4.2, §4.5 — l'unité du prix vient du prix lui-même (donn�
       percentOff: 21,
     });
     assert.equal(p.priceUnit, null);
-    assert.equal(p.priceDisplay, `1,97${NB}$ (Scène+) / 2,49${NB}$`);
+    assert.equal(p.priceDisplay, `1,97${NB}$ (Scène+) / 2,49${NB}$ sans carte`);
     assert.doesNotMatch(p.priceDisplay, /\/kg/);
   });
 

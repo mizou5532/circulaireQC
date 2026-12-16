@@ -38,16 +38,9 @@ export function extractAiTokenFromRequest(request: Request): string | null {
     return headerKey.trim();
   }
 
-  try {
-    const url = new URL(request.url);
-    const queryKey = url.searchParams.get("apiKey") ?? url.searchParams.get("token");
-    if (queryKey?.trim()) {
-      return queryKey.trim();
-    }
-  } catch {
-    // ignore malformed URL
-  }
-
+  // Audit 16 déc. (4.A3) : la clé n'est PLUS acceptée en paramètre d'URL (?apiKey= / ?token=).
+  // Une clé dans une URL finit dans les journaux d'accès, l'historique du navigateur, les
+  // en-têtes Referer et les clés de cache du service worker. En-têtes uniquement.
   return null;
 }
 

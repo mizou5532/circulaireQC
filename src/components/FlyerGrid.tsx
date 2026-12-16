@@ -214,6 +214,30 @@ export function FlyerGrid({
     return { active, upcoming, all: active + upcoming };
   }, [allScheduled, bannerInView]);
 
+  // Audit 16 déc. 2026 (4.D2) : le compteur de l'onglet « Toutes » est le total des bannières
+  // du site (circulaires non expirés), INDÉPENDANT de la pastille de validité active — avant,
+  // il diminuait en silence dès qu'on choisissait « En cours » ou « Semaine prochaine ».
+  const totalBannerCount = useMemo(() => {
+    const keys = new Set<string>();
+    for (const sf of allScheduled) {
+      if (sf.schedule.isExpired) continue;
+      keys.add(merchantCanonicalKey(sf.flyer.merchant));
+    }
+    return keys.size;
+  }, [allScheduled]);
+
+  // Libellé de portée des pastilles de validité (4.D2) : leurs chiffres comptent la catégorie active.
+  const categoryScopeLabel =
+    category === "epicerie"
+      ? "Épiceries QC"
+      : category === "halal_special"
+        ? "Halal & Marchés"
+        : category === "favoris"
+          ? "Favoris"
+          : category === "pharmacie"
+            ? "Pharmacies"
+            : "Toutes les bannières";
+
   // Filter flyers by the chosen temporal mode, then group cleanly by canonical banner
   const merchantGroups = useMemo(() => {
     const map = new Map<string, MerchantGroup>();
@@ -464,6 +488,10 @@ export function FlyerGrid({
             <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#7F8782] mr-1">
               Validité :
             </span>
+            {/* Audit 16 déc. 2026 (4.D2) : la portée des chiffres est écrite à côté d'eux. */}
+            <span className="text-[11px] font-semibold text-[#535C57] mr-1">
+              dans {categoryScopeLabel}
+            </span>
             {(
               [
                 {
@@ -522,7 +550,7 @@ export function FlyerGrid({
             {timingFilter === "active"
               ? "Seuls les circulaires valides aujourd'hui sont affichés."
               : timingFilter === "upcoming"
-                ? "Prépare ta liste d'avance avec les circulaires à venir."
+                ? "Prépare ta liste d'avance avec les circulaires à venir (selon les dates des circulaires)."
                 : "Circulaire régulier mis de l'avant + avant-premières clairement identifiées."}
           </span>
         </div>
@@ -538,10 +566,12 @@ export function FlyerGrid({
                 { id: "pharmacie", label: "Pharmacies" },
                 {
                   id: "tous",
+                  // Audit 16 déc. 2026 (4.D2 + 5.D7) : total indépendant de la pastille de
+                  // validité, et « 1 bannière » au singulier quand il n'y en a qu'une.
                   label:
-                    loading && merchantGroups.length === 0
+                    loading && totalBannerCount === 0
                       ? "Toutes (…)"
-                      : `Toutes (${merchantGroups.length} bannières)`,
+                      : `Toutes (${totalBannerCount} bannière${totalBannerCount > 1 ? "s" : ""})`,
                 },
               ] as Array<{ id: CategoryTab; label: string }>
             ).map((tab) => (
@@ -711,6 +741,12 @@ export function FlyerGrid({
                     <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#7F8782] shrink-0">
                       <Calendar className="h-3 w-3" />
                       {sched.dateRangeFr}
+                      {/* Audit 16 déc. 2026 (reste Zone B, 5.B3) : dates estimées (Costco). */}
+                      {group.primary.flyer.datesEstimated && (
+                        <span className="rounded-full bg-[#FDF4E3] border border-[#ECD5A6] px-1.5 py-0.5 text-[9px] font-extrabold text-[#8F5D0B]">
+                          dates estimées
+                        </span>
+                      )}
                     </span>
                   </div>
                 </div>
@@ -855,6 +891,12 @@ export function FlyerGrid({
                     <span className="inline-flex items-center gap-1 truncate">
                       <Calendar className="h-3 w-3 shrink-0" />
                       {sched.dateRangeFr}
+                      {/* Audit 16 déc. 2026 (reste Zone B, 5.B3) : dates estimées (Costco). */}
+                      {group.primary.flyer.datesEstimated && (
+                        <span className="rounded-full bg-[#FDF4E3] border border-[#ECD5A6] px-1.5 py-0.5 text-[9px] font-extrabold text-[#8F5D0B]">
+                          dates estimées
+                        </span>
+                      )}
                     </span>
                     <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[#114B3C] opacity-0 group-hover:opacity-100 transition" />
                   </div>
@@ -966,6 +1008,11 @@ export function FlyerGrid({
                               <span className="inline-flex items-center rounded-full bg-[#FAF8F4] border border-[#E5DFD3] px-2 py-0.5 text-[10px] font-extrabold text-[#535C57]">
                                 {schedule.timingBadge}
                               </span>
+                              {/* Audit 16 déc. 2026 (5.D6) : différenciateur unique — deux
+                                  circulaires même type/titre/dates restent distinguables. */}
+                              <span className="inline-flex items-center rounded-full bg-[#FAF8F4] border border-[#E5DFD3] px-2 py-0.5 text-[10px] font-extrabold text-[#535C57]">
+                                Circulaire nº {f.id}
+                              </span>
                             </div>
 
                             <div className="font-extrabold text-sm sm:text-base text-[#181C1A]">
@@ -977,6 +1024,13 @@ export function FlyerGrid({
                             <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#114B3C]">
                               <Calendar className="h-3.5 w-3.5" />
                               Valide : {schedule.dateRangeFr} ({schedule.durationDays} j)
+                              {/* Audit 16 déc. 2026 (reste Zone B, 5.B3) : période non fournie
+                                  par la source (Costco) — les dates sont estimées. */}
+                              {f.datesEstimated && (
+                                <span className="rounded-full bg-[#FDF4E3] border border-[#ECD5A6] px-1.5 py-0.5 text-[10px] font-extrabold text-[#8F5D0B]">
+                                  dates estimées
+                                </span>
+                              )}
                             </div>
                           </div>
 

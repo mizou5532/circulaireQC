@@ -1,6 +1,6 @@
 "use client";
 
-import { buildFlyerOptions, dedupeFlyerSummaries } from "@/lib/dedupe";
+import { buildFlyerOptions, dedupeFlyerSummariesById } from "@/lib/dedupe";
 import { isNonFoodMerchant } from "@/lib/food-guard";
 import { merchantCanonicalKey } from "@/lib/product-matcher";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -148,7 +148,9 @@ function SplitFlyerPane({
       })
       .then((data: FlyerDetailResponse) => {
         if (!cancelled) {
-          setClientCache(fetchKey, data);
+          // Audit 16 déc. 2026 (4.B2) : un détail incomplet n'est gardé que 60 s côté client,
+          // comme le serveur — jamais 15 min comme un résultat complet.
+          setClientCache(fetchKey, data, data.complete === false ? 60 * 1000 : undefined);
           setCacheTick((t) => t + 1);
         }
       })
@@ -411,8 +413,10 @@ export function SplitFlyerView({
   onAddToList,
   onRemoveFromListByFlyerItemId,
 }: SplitFlyerViewProps) {
-  // V3.5 (P1-7) : circulaires identiques dédupliquées ; défaut = épicerie alimentaire (P1-M3)
-  const uniqueFlyers = useMemo(() => dedupeFlyerSummaries(flyers), [flyers]);
+  // Audit 16 déc. 2026 (5.D6) : on ne retire que les vrais doublons (même id). Dédupliquer par
+  // bannière/titre/dates AVANT de différencier rendait la seconde circulaire jumelle inaccessible ;
+  // `buildFlyerOptions` différencie maintenant les libellés (« circulaire n° 2 ») sur chaque id.
+  const uniqueFlyers = useMemo(() => dedupeFlyerSummariesById(flyers), [flyers]);
   const defaultLeft = initialLeftFlyer ?? pickDefaultLeftFlyer(uniqueFlyers, favoriteMerchants);
   const [leftFlyer, setLeftFlyer] = useState<FlyerSummary | null>(defaultLeft);
   const [rightFlyer, setRightFlyer] = useState<FlyerSummary | null>(() =>

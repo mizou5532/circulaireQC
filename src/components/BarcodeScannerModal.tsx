@@ -1490,7 +1490,11 @@ export function BarcodeScannerModal({
                   <div className="flex items-center justify-between gap-2">
                     <div className="text-xs font-extrabold text-[#114B3C] flex items-center gap-1.5">
                       <CheckCircle2 className="h-4 w-4" />
-                      Promos correspondant à ce produit ({exactOffers.length})
+                      Promos correspondant à ce produit (
+                      {exactOffers.length > 6
+                        ? `6 affichées sur ${exactOffers.length}`
+                        : exactOffers.length}
+                      )
                     </div>
                   </div>
                   <div className="space-y-2">
@@ -1505,7 +1509,10 @@ export function BarcodeScannerModal({
                   <div className="text-xs font-extrabold text-[#8F5D0B] flex items-center gap-1.5">
                     <AlertTriangle className="h-4 w-4 shrink-0" />
                     Autres variétés ou formats de la même marque — à ne pas confondre (
-                    {variantOffers.length})
+                    {variantOffers.length > 5
+                      ? `5 affichées sur ${variantOffers.length}`
+                      : variantOffers.length}
+                    )
                   </div>
                   <div className="space-y-2">
                     {variantOffers.slice(0, 5).map((a) => renderOfferCard(a, "variant"))}
@@ -1522,7 +1529,11 @@ export function BarcodeScannerModal({
                     className="w-full flex items-center justify-between gap-2 text-left text-xs font-extrabold text-[#535C57] hover:text-[#114B3C] cursor-pointer"
                   >
                     <span>
-                      Produits équivalents en promo — autres marques ({equivalentOffers.length})
+                      Produits équivalents en promo — autres marques (
+                      {equivalentOffers.length > 5
+                        ? `5 affichées sur ${equivalentOffers.length}`
+                        : equivalentOffers.length}
+                      )
                     </span>
                     {showEquivalents ? (
                       <ChevronUp className="h-4 w-4 shrink-0" />

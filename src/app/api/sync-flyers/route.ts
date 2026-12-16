@@ -6,11 +6,8 @@ import {
   fetchFlyersByPostalCode,
   sanitizePostalCode,
 } from "@/lib/flipp";
-import {
-  pickItemsForDetailEnrichment,
-  selectFlyersForHistorySync,
-  verifySyncFlyersSecret,
-} from "@/lib/sync-flyers";
+import { pickItemsForDetailEnrichment, selectFlyersForHistorySync, verifySyncFlyersSecret } from "@/lib/sync-flyers";
+import { clientKeyFromRequest, consumeRateLimit } from "@/lib/rate-limit";
 import type { FlyerItem } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -18,6 +15,13 @@ export const maxDuration = 60;
 
 export async function POST(request: NextRequest) {
   try {
+    // Audit 16 déc. (5.A3) : tentatives de secret limitées par IP (avant : illimitées).
+    if (!consumeRateLimit("sync-flyers", clientKeyFromRequest(request), 10, 15 * 60 * 1000)) {
+      return NextResponse.json(
+        { error: "Trop de tentatives de synchronisation. Réessaie plus tard." },
+        { status: 429, headers: { "Retry-After": "900" } }
+      );
+    }
     if (!verifySyncFlyersSecret(request.headers.get("authorization"))) {
       return NextResponse.json(
         { error: "Autorisation invalide pour la synchronisation." },

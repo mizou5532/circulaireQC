@@ -64,6 +64,7 @@ import {
   searchTextMatches,
 } from "@/lib/pricing";
 import { useProgressiveList } from "@/lib/progressive-list";
+import { readPromosSort, writePromosSort } from "@/lib/compare-prefs";
 import type {
   FavoriteMerchant,
   FavoriteProduct,
@@ -610,7 +611,19 @@ export function PromosView({
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [noTrapsOnly, setNoTrapsOnly] = useState(false);
   const [timingFilter, setTimingFilter] = useResettableState<OfferTimingFilter>(defaultTimingFilter);
-  const [sortBy, setSortBy] = useResettableState<DefaultPromosSortId>(defaultSort);
+  const [sortBy, setSortByState] = useResettableState<DefaultPromosSortId>(defaultSort);
+  // Audit 16 déc. 2026 (5.D4) : le tri choisi ici est gardé sur l'appareil et restauré au
+  // rechargement complet (avant : retour silencieux au tri par défaut des Réglages).
+  useEffect(() => {
+    const saved = readPromosSort(defaultSort);
+    if (saved !== defaultSort) setSortByState(saved);
+    // Une seule restauration, au montage.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const setSortBy = (next: DefaultPromosSortId) => {
+    setSortByState(next);
+    writePromosSort(next);
+  };
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedBanner, setSelectedBanner] = useState<string | null>(null);
   const [showHowItWorks, setShowHowItWorks] = useState(false);
@@ -733,6 +746,13 @@ export function PromosView({
     [aspectSource, selectedBanner, searchQuery]
   );
 
+  // Audit 16 déc. 2026 (5.D8) : les pastilles de période comptent le RAYON courant
+  // (`aspectSource`), pas tout le catalogue — leur portée est libellée à côté d'elles.
+  const aspectScopeLabel =
+    aspect === "surprises" || aspect === "duel"
+      ? "tout le catalogue"
+      : (ASPECT_TABS.find((t) => t.id === aspect)?.label ?? "ce rayon");
+
   // Pastilles d'enseignes : TOUTES les enseignes (aucune coupure), dont la somme = le total affiché.
   const bannerPillsWithCounts = useMemo(
     () =>
@@ -748,15 +768,19 @@ export function PromosView({
   );
   const bannerPillsTotal = bannerPillsWithCounts.reduce((sum, b) => sum + b.count, 0);
 
-  // Duel des bannières : même catalogue, mêmes filtres que le filtre par enseigne (période comprise).
+  // Duel des bannières : même catalogue et mêmes filtres que la grille — période, recherche
+  // ET enseigne sélectionnée (audit 16 déc. 2026, 5.D1 : le Duel ignorait `selectedBanner`
+  // alors que l'ancien commentaire prétendait le contraire).
   const duelBoard = useMemo((): BannerPromoRank[] => {
     if (!data) return [];
     return buildBannerDuel(
-      catalogPool.filter((i) => matchesPromoTiming(i, timingFilter) && matchesQuery(i)),
+      catalogPool.filter(
+        (i) => matchesPromoTiming(i, timingFilter) && matchesQuery(i) && matchesBanner(i)
+      ),
       totalsFromLeaderboard(data.bannerLeaderboard)
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, catalogPool, timingFilter, searchQuery]);
+  }, [data, catalogPool, timingFilter, searchQuery, selectedBanner]);
 
   // En-tête de la semaine (En cours + Semaine prochaine), avec les filtres 🌙 / Sans pièges.
   const weekCatalogCount = useMemo(() => countPromosByTiming(catalogPool).all, [catalogPool]);
@@ -958,7 +982,12 @@ export function PromosView({
     sortBy === "score" &&
     searchQuery.trim().length < 2 &&
     surprises.length >= 3;
-  const gridItems = showPodium ? surprises.slice(3) : activeItems;
+  // Audit 16 déc. 2026 (5.D2) : le podium fait partie de la grille pour les COMPTES — la liste
+  // progressive couvre toutes les aubaines (podium compris), donc l'étiquette « affichées ici »
+  // inclut les 3 cartes du podium et le restant « Afficher plus » est le même quel que soit le
+  // tri (avant : −3 en tri « Note /10 », là où le podium existe). L'affichage, lui, retire les
+  // 3 cartes du podium de la grille (voir `gridCards`).
+  const gridItems = activeItems;
   // PERF-8 : le catalogue complet (~460 cartes) s'affiche par tranches de 60 ; le compteur garde le total.
   const {
     visible: visibleGridItems,
@@ -969,6 +998,8 @@ export function PromosView({
     gridItems,
     [aspect, selectedBanner ?? "", showAllGreat, timingFilter, sortBy, searchQuery.trim(), halalOnly, favoritesOnly, noTrapsOnly].join("|")
   );
+  // Les 3 premières cartes visibles sont rendues par le podium : la grille les saute.
+  const gridCards = showPodium ? visibleGridItems.slice(3) : visibleGridItems;
 
   const selectedBannerFlyer = useMemo(() => {
     if (!selectedBanner || !flyers.length) return null;
@@ -1209,7 +1240,10 @@ export function PromosView({
               {(
                 [
                   { id: "active", label: `🟢 En cours${data ? ` (${timingCounts.active})` : ""}` },
-                  { id: "upcoming", label: `🟣 Sem. proc.${data ? ` (${timingCounts.upcoming})` : ""}` },
+                  // Audit 16 déc. 2026 (4.D3) : aux Aubaines, « Sem. proc. » inclut AUSSI les
+                  // spéciaux à jours limités à venir de la semaine en cours — le libellé le dit,
+                  // contrairement aux Circulaires (dates des circulaires seulement).
+                  { id: "upcoming", label: `🟣 Sem. proc. (jours limités inclus)${data ? ` (${timingCounts.upcoming})` : ""}` },
                   { id: "all", label: `📋 Tous${data ? ` (${timingCounts.all})` : ""}` },
                 ] as Array<{ id: OfferTimingFilter; label: string }>
               ).map((pill) => (
@@ -1229,6 +1263,8 @@ export function PromosView({
                 </button>
               ))}
             </div>
+            {/* Audit 16 déc. 2026 (5.D8) : portée des chiffres des pastilles de période. */}
+            <span className="text-[11px] font-semibold text-[#7F8782]">dans {aspectScopeLabel}</span>
 
             <button
               type="button"
@@ -1685,6 +1721,16 @@ export function PromosView({
                 <p className="text-xs text-[#535C57]">
                   Classement selon le nombre de vraies aubaines vérifiées, puis la note moyenne /10.
                   Clique sur une enseigne pour explorer toutes ses offres.
+                  {/* Audit 16 déc. 2026 (5.D1) : la portée du Duel est écrite — enseigne
+                      sélectionnée quand il y en a une, toutes enseignes sinon. */}
+                  {selectedBanner ? (
+                    <>
+                      {" "}
+                      Enseigne sélectionnée : <strong>{selectedBanner}</strong> seulement.
+                    </>
+                  ) : (
+                    <> Toutes enseignes confondues.</>
+                  )}
                 </p>
               </div>
             </div>
@@ -1695,6 +1741,16 @@ export function PromosView({
                 className="inline-flex items-center gap-1 rounded-full border border-[#E5DFD3] bg-[#FAF8F4] px-2.5 py-1 text-[11px] font-bold text-[#535C57] hover:border-[#D94E28] hover:text-[#D94E28] cursor-pointer"
               >
                 Filtré par « {searchQuery.trim()} »
+                <X className="h-3 w-3" />
+              </button>
+            )}
+            {selectedBanner && (
+              <button
+                type="button"
+                onClick={() => setSelectedBanner(null)}
+                className="inline-flex items-center gap-1 rounded-full border border-[#E5DFD3] bg-[#FAF8F4] px-2.5 py-1 text-[11px] font-bold text-[#535C57] hover:border-[#D94E28] hover:text-[#D94E28] cursor-pointer"
+              >
+                Enseigne : {selectedBanner}
                 <X className="h-3 w-3" />
               </button>
             )}
@@ -1860,8 +1916,8 @@ export function PromosView({
             </section>
           )}
 
-          {/* Main Grid */}
-          {gridItems.length > 0 ? (
+          {/* Main Grid — `gridCards` peut être vide quand le podium montre les 3 seules cartes. */}
+          {gridCards.length > 0 ? (
             <section className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
@@ -1903,7 +1959,7 @@ export function PromosView({
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
-                {visibleGridItems.map((item) => (
+                {gridCards.map((item) => (
                   <PromoDealCard
                     key={`${item.merchant}-${item.id}`}
                     item={item}

@@ -7,10 +7,21 @@ import {
 } from "@/lib/storage";
 import type { UserProfileState } from "@/lib/types";
 import { profileChangedSince } from "@/lib/profile-sync";
-import { redactProfileForClient } from "@/lib/ai-key";
+import {
+  evaluateProfilePutAuthorization,
+  isValidSyncCodeFormat,
+  redactProfileForClient,
+} from "@/lib/ai-key";
 import { clientKeyFromRequest, isRateLimited, recordFailure } from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
+
+function tooManyAttempts() {
+  return NextResponse.json(
+    { error: "Trop d'essais. Réessaie dans quelques minutes.", exists: false },
+    { status: 429, headers: { "Cache-Control": "no-store", "Retry-After": "900" } }
+  );
+}
 
 export async function GET(request: NextRequest) {
   const code = (request.nextUrl.searchParams.get("code") ?? "").trim().toUpperCase();
@@ -23,17 +34,17 @@ export async function GET(request: NextRequest) {
   }
 
   // Audit 11 déc. (B2) : on freine quiconque essaie des codes au hasard.
+  // Audit 16 déc. (4.A4) : blocage aussi par CODE ciblé (une attaque distribuée sur un
+  // même code est freinée même si les IP tournent).
   const who = clientKeyFromRequest(request);
-  if (isRateLimited("profile-miss", who)) {
-    return NextResponse.json(
-      { error: "Trop d'essais. Réessaie dans quelques minutes.", exists: false },
-      { status: 429, headers: { "Cache-Control": "no-store", "Retry-After": "900" } }
-    );
+  if (isRateLimited("profile-miss", who) || isRateLimited("profile-target", code)) {
+    return tooManyAttempts();
   }
 
   const profile = await getUserProfileStore(code);
   if (!profile) {
     recordFailure("profile-miss", who);
+    recordFailure("profile-target", code);
     return NextResponse.json(
       {
         error: "Aucun profil trouvé pour ce code de synchro.",
@@ -60,12 +71,71 @@ export async function GET(request: NextRequest) {
   );
 }
 
+/**
+ * Preuve d'écriture (audit 16 déc., 3.1) : la clé IA actuelle complète, reçue par en-tête
+ * (`X-Profile-Proof`, `X-API-Key` ou `Authorization: Bearer`) ou, pour une rotation,
+ * l'ancienne clé dans le corps (`previousAiKey`). Jamais le code de synchro seul.
+ */
+function extractProfileProof(request: NextRequest, body: { previousAiKey?: unknown }): string | null {
+  const headerProof =
+    request.headers.get("x-profile-proof") ??
+    request.headers.get("x-api-key") ??
+    request.headers.get("x-circulaireqc-key");
+  if (headerProof?.trim()) return headerProof.trim();
+  const auth = request.headers.get("authorization");
+  if (auth) {
+    const bearer = /^Bearer\s+(.+)$/i.exec(auth.trim());
+    if (bearer?.[1]?.trim()) return bearer[1].trim();
+  }
+  if (typeof body.previousAiKey === "string" && body.previousAiKey.trim()) {
+    return body.previousAiKey.trim();
+  }
+  return null;
+}
+
 export async function PUT(request: NextRequest) {
   try {
     const body = (await request.json()) as Partial<UserProfileState> & {
       clientUpdatedAt?: string | null;
       forceOverwrite?: boolean;
+      previousAiKey?: string | null;
     };
+
+    // Audit 16 déc. (4.A4) : la limite s'applique aussi à l'écriture, par IP et par code ciblé.
+    const who = clientKeyFromRequest(request);
+    const rawCode = typeof body.syncCode === "string" ? body.syncCode.trim().toUpperCase() : "";
+    if (isRateLimited("profile-miss", who) || (rawCode && isRateLimited("profile-target", rawCode))) {
+      return tooManyAttempts();
+    }
+
+    // Audit 16 déc. (3.1) : le format du code est validé — plus de profils squattés sous des
+    // codes arbitraires/prévisibles. Sans code : création d'un nouveau profil (code généré).
+    if (rawCode && !isValidSyncCodeFormat(rawCode)) {
+      return NextResponse.json(
+        { error: "Format de code de synchro invalide (attendu : QC-XXXX-XXXX)." },
+        { status: 400, headers: { "Cache-Control": "no-store" } }
+      );
+    }
+
+    // Audit 16 déc. (3.1 — CRITIQUE) : écrire sur un profil existant exige une preuve
+    // distincte de l'identifiant (clé IA actuelle ; ancienne clé pour une rotation).
+    if (rawCode) {
+      const existing = await getUserProfileStore(rawCode);
+      const verdict = evaluateProfilePutAuthorization({
+        existing,
+        incomingAiKey: body.aiAccess?.apiKey ?? null,
+        proofKey: extractProfileProof(request, body),
+      });
+      if (!verdict.allowed) {
+        recordFailure("profile-miss", who);
+        recordFailure("profile-target", rawCode);
+        return NextResponse.json(
+          { error: verdict.error },
+          { status: verdict.status, headers: { "Cache-Control": "no-store" } }
+        );
+      }
+    }
+
     const clientUpdatedAt =
       typeof body.clientUpdatedAt === "string"
         ? body.clientUpdatedAt

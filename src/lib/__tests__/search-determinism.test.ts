@@ -101,6 +101,13 @@ describe("Audit §3.1 — Flipp coupe la liste à 150 : l'écran doit le savoir"
     // « lait » : Flipp annonce 143 articles de circulaires mais n'en renvoie que 21 (pas une coupure).
     assert.equal(flippSearchTruncation({ items: items(21), facets: facets(143) }), null);
     assert.equal(flippSearchTruncation({ items: items(150), facets: facets(150) }), null);
-    assert.equal(flippSearchTruncation({ items: items(150) }), null);
+  });
+
+  it("au plafond SANS facette : « possiblement tronqué », pas un silence (audit 16 déc., 5.B9)", () => {
+    assert.deepEqual(flippSearchTruncation({ items: items(150) }), {
+      shown: 150,
+      total: 150,
+      possible: true,
+    });
   });
 });

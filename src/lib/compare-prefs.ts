@@ -33,3 +33,32 @@ export function writeStrictRelevance(on: boolean, storage: PrefStorage | null = 
     // Stockage plein ou bloqué (navigation privée) : le réglage vaut pour la séance.
   }
 }
+
+/**
+ * Audit 16 déc. 2026 (5.D4) — le tri choisi DANS les Aubaines survit au rechargement complet :
+ * même mécanisme que la « Précision stricte » ci-dessus (appareil seulement). Sans choix gardé,
+ * la vue repart du tri par défaut des Réglages.
+ */
+export const PROMOS_SORT_KEY = "circulaireqc_promos_sort_v1";
+
+const VALID_PROMOS_SORT_IDS: ReadonlySet<string> = new Set(["score", "discount", "price", "unit"]);
+
+export function readPromosSort<T extends string>(
+  fallback: T,
+  storage: PrefStorage | null = browserStorage()
+): T {
+  try {
+    const raw = storage?.getItem(PROMOS_SORT_KEY);
+    return raw && VALID_PROMOS_SORT_IDS.has(raw) ? (raw as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+export function writePromosSort(sort: string, storage: PrefStorage | null = browserStorage()): void {
+  try {
+    if (VALID_PROMOS_SORT_IDS.has(sort)) storage?.setItem(PROMOS_SORT_KEY, sort);
+  } catch {
+    // Stockage plein ou bloqué : le tri vaut pour la séance.
+  }
+}

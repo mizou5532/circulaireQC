@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { adaptWeightTextInSentence, formatCAD, formatUnitBadge } from "@/lib/pricing";
 import { isPriceMatchEligible } from "@/lib/item-actions";
+import { planForRemainingStaples } from "@/lib/planner-engine";
 import type {
   FlyerItem,
   LoyaltyProgram,
@@ -127,6 +128,15 @@ export function PlannerView({
     } finally {
       setRunning(false);
     }
+  };
+
+  // Audit 16 déc. 2026 (5.D5) : retirer le DERNIER incontournable efface le plan — simulation,
+  // détail et bouton « Envoyer dans Ma Liste » ne restent plus affichés pour une liste vide.
+  const handleRemoveStaple = (id: string) => {
+    const next = staples.filter((x) => x.id !== id);
+    onUpdateStaples(next);
+    setPlan((current) => planForRemainingStaples(current, next.length));
+    if (next.length === 0) setReviewOpen(false);
   };
 
   const applyStarterPack = (kind: "halal" | "classic") => {
@@ -310,7 +320,7 @@ export function PlannerView({
                 )}
                 <button
                   type="button"
-                  onClick={() => onUpdateStaples(staples.filter((x) => x.id !== s.id))}
+                  onClick={() => handleRemoveStaple(s.id)}
                   className="rounded-full p-0.5 text-[#7F8782] hover:bg-[#FCECE7] hover:text-[#D94E28] cursor-pointer"
                   aria-label={`Retirer ${s.label}`}
                 >
@@ -537,8 +547,11 @@ export function PlannerView({
           </div>
           {!plan.hasPreviewFlyers && (
             <div className="border-b border-[#EFEAE0] bg-[#FBF5E6] px-4 py-2 text-[11px] text-[#6B4E12]">
-              🗓️ Les circulaires de la semaine prochaine ne sont pas encore publiés : la comparaison
-              « semaine prochaine » apparaîtra dès les avant-premières (mardi soir / mercredi).
+              {/* Audit 16 déc. 2026 (4.D3) : la portée est celle des produits cherchés, pas un
+                  fait global — le libellé le dit. */}
+              🗓️ Pour les produits de ta liste, aucun circulaire de la semaine prochaine n&apos;est
+              encore publié : la comparaison « semaine prochaine » apparaîtra dès les
+              avant-premières (mardi soir / mercredi).
             </div>
           )}
 

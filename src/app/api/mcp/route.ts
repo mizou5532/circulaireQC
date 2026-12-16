@@ -232,7 +232,7 @@ export async function GET(request: NextRequest) {
       openApiUrl: `${origin}/api/ai/openapi.json`,
       restGatewayUrl: `${origin}/api/ai/execute`,
       llmsTxtUrl: `${origin}/llms.txt`,
-      authentication: "Authorization: Bearer cqc_<SYNC>_<secret> (ou X-API-Key / ?apiKey=)",
+      authentication: "Authorization: Bearer cqc_<SYNC>_<secret> (ou X-API-Key — en-têtes uniquement, jamais en paramètre d'URL)",
       toolsCount: AI_TOOLS.length,
       resourcesCount: MCP_RESOURCES.length,
     },
@@ -240,14 +240,38 @@ export async function GET(request: NextRequest) {
   );
 }
 
+function isWriteRpcItem(item: JsonRpcRequest): boolean {
+  if (item.method !== "tools/call") return false;
+  const params = item.params && typeof item.params === "object" ? item.params : {};
+  const toolName = typeof params.name === "string" ? params.name.trim() : "";
+  const toolArgs =
+    params.arguments && typeof params.arguments === "object"
+      ? (params.arguments as Record<string, unknown>)
+      : {};
+  return toolName !== "" && toolCallRequiresWrite(toolName, toolArgs);
+}
+
 export async function POST(request: NextRequest) {
   try {
     const body = (await request.json()) as JsonRpcRequest | JsonRpcRequest[];
 
     if (Array.isArray(body)) {
-      const responses = (
-        await Promise.all(body.map((item) => handleSingleRpc(request, item)))
-      ).filter((r): r is JsonRpcResponse => r !== null);
+      // Audit 16 déc. (5.A7) : un lot contenant des ÉCRITURES est traité en SÉQUENTIEL —
+      // chaque écriture repart du profil sauvegardé par la précédente (avant : Promise.all,
+      // chaque outil travaillait sur un instantané et la dernière écriture écrasait les
+      // autres). Les lots en lecture seule restent parallèles.
+      let responses: JsonRpcResponse[];
+      if (body.some(isWriteRpcItem)) {
+        responses = [];
+        for (const item of body) {
+          const r = await handleSingleRpc(request, item);
+          if (r !== null) responses.push(r);
+        }
+      } else {
+        responses = (
+          await Promise.all(body.map((item) => handleSingleRpc(request, item)))
+        ).filter((r): r is JsonRpcResponse => r !== null);
+      }
 
       if (responses.length === 0) {
         return new NextResponse(null, { status: 202, headers: CORS_HEADERS });

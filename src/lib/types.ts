@@ -56,6 +56,11 @@ export interface FlyerSummary {
   postalCode: string;
   status: FlyerStatus;
   isMajorQuebecGrocery: boolean;
+  /**
+   * Audit 16 déc. 2026 (5.B3, Costco) : vrai quand la source n'a donné aucune période de validité —
+   * `validFrom`/`validTo` valent alors la seule date connue (la publication), pas une durée inventée.
+   */
+  datesEstimated?: boolean;
 }
 
 export interface FlyerPage {
@@ -225,6 +230,11 @@ export interface FlyerPriceVariant {
   id: number;
   price: number | null;
   priceDisplay: string;
+  /**
+   * Audit 16 déc. 2026 (5.B4) : format de CETTE variante (« 500 g », « 1 kg »…) — avant, seul le
+   * prix était conservé et deux formats différents devenaient indistinguables.
+   */
+  formatLabel?: string | null;
 }
 
 export type WeeklyRecordKind = "historical_low" | "rare_discount";
@@ -252,6 +262,9 @@ export interface FlyerDetailResponse {
   pages: FlyerPage[];
   items: FlyerItem[];
   recordedCount: number;
+  /** Audit 16 déc. 2026 (4.B2) : faux si le détail de certaines offres n'a pas pu être lu. */
+  complete?: boolean;
+  incompleteCount?: number;
 }
 
 export type GroceryAisle =

@@ -28,7 +28,8 @@ test("API de lecture : servies tout de suite si récentes, jamais avec refresh=1
     assert.equal(k(p), "api-swr", p);
   }
   assert.equal(k("/api/promos?postalCode=H2X1Y4&refresh=1"), "network-first");
-  assert.equal(k("/api/profile?code=X"), "network-first");
+  // Audit 16 déc. (5.A5) : les routes sensibles ne sont plus interceptées du tout.
+  assert.equal(k("/api/profile?code=X"), "bypass");
   assert.equal(k("/api/item/12"), "network-first");
   assert.equal(k("/"), "network-first");
   assert.equal(k("/_next/static/chunks/a.js"), "immutable");

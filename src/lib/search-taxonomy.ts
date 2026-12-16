@@ -679,8 +679,10 @@ export function buildRefinementSteps(
   const meatQuestionsAllowed = meatShare >= 0.6;
 
   // Step 1: Meat / Poultry preparation type (Viande fraîche vs Charcuterie tranchée vs Pané/surgelé)
+  // Audit 16 déc. 2026 (5.C1) : « other » a son seau « Non précisé » sélectionnable, comme le gras —
+  // la somme des compteurs de la facette égale alors le nombre de cartes.
   if (!selections.prepForm && meatQuestionsAllowed) {
-    const counts = countBy((c) => (c.prepForm !== "other" ? c.prepForm : null));
+    const counts = countBy((c) => c.prepForm);
     if (counts.size >= 2) {
       const meta: Record<string, { emoji: string; label: string }> = {
         raw_fresh: { emoji: "🥩", label: "Viande fraîche / crue" },
@@ -688,6 +690,7 @@ export function buildRefinementSteps(
         breaded_frozen: { emoji: "❄️", label: "Pané / surgelé" },
         marinated_cooked: { emoji: "🥘", label: "Mariné / cuit" },
         canned_pantry: { emoji: "🥫", label: "Conserve / bouillon" },
+        other: { emoji: "❔", label: "Non précisé" },
       };
       const options = Array.from(counts.entries())
         .sort((a, b) => b[1] - a[1])
@@ -706,8 +709,11 @@ export function buildRefinementSteps(
   }
 
   // Step 2: Bone-in vs Boneless (whenever poultry/meat has both or explicit bone info)
+  // Audit 16 déc. 2026 (5.C1) : les « unknown » ont leur seau « Non précisé » sélectionnable
+  // (valeur « unknown », que `filterItemsByRefinements` sait filtrer) — avant, ils étaient hors
+  // compteurs et disparaissaient en silence dès qu'une valeur était choisie.
   if (!selections.boneStyle && meatQuestionsAllowed) {
-    const counts = countBy((c) => (c.boneStyle !== "unknown" ? c.boneStyle : null));
+    const counts = countBy((c) => c.boneStyle);
     if (counts.size >= 2 || (counts.size === 1 && currentItems.length > (Array.from(counts.values())[0] ?? 0))) {
       const options: RefinementFacetOption[] = [];
       if (counts.get("boneless")) {
@@ -726,6 +732,14 @@ export function buildRefinementSteps(
           count: counts.get("bone_in")!,
         });
       }
+      if (counts.get("unknown")) {
+        options.push({
+          value: "unknown",
+          emoji: "❔",
+          label: "Non précisé",
+          count: counts.get("unknown")!,
+        });
+      }
       if (options.length >= 1) {
         steps.push({
           key: "boneStyle",
@@ -737,8 +751,9 @@ export function buildRefinementSteps(
   }
 
   // Step 3: Skinless vs Skin-on
+  // Audit 16 déc. 2026 (5.C1) : même seau « Non précisé » (« unknown ») que pour l'os.
   if (!selections.skinStyle && meatQuestionsAllowed) {
-    const counts = countBy((c) => (c.skinStyle !== "unknown" ? c.skinStyle : null));
+    const counts = countBy((c) => c.skinStyle);
     if (counts.size >= 2 || (counts.get("skinless") && counts.get("skinless")! < currentItems.length)) {
       const options: RefinementFacetOption[] = [];
       if (counts.get("skinless")) {
@@ -746,6 +761,9 @@ export function buildRefinementSteps(
       }
       if (counts.get("skin_on")) {
         options.push({ value: "skin_on", emoji: "🍗", label: "Avec peau", count: counts.get("skin_on")! });
+      }
+      if (counts.get("unknown")) {
+        options.push({ value: "unknown", emoji: "❔", label: "Non précisé", count: counts.get("unknown")! });
       }
       if (options.length >= 1) {
         steps.push({

@@ -22,6 +22,7 @@ import {
   Star,
   X,
   Minimize2,
+  LifeBuoy,
 } from "lucide-react";
 import {
   APPEARANCE_STORAGE_KEY,
@@ -53,7 +54,7 @@ import {
   suggestFavoriteCategory,
 } from "@/lib/product-anatomy";
 import { familySyncIntervalMs, mergeHydratedProfiles } from "@/lib/profile-sync";
-import { generateSecureSyncCode, preserveLocalAiKey } from "@/lib/ai-key";
+import { generateSecureSyncCode, isMaskedAiApiKey, preserveLocalAiKey } from "@/lib/ai-key";
 import { computeListMetrics, listCounterTitle } from "@/lib/shopping-helpers";
 import type {
   AiAccessConfig,
@@ -226,12 +227,14 @@ const loadProductModal = () => import("./ProductModal").then((m) => m.ProductMod
 const loadLoyaltyWallet = () => import("./LoyaltyWalletModal").then((m) => m.LoyaltyWalletModal);
 const loadFlyerViewer = () => import("./FlyerViewer").then((m) => m.FlyerViewer);
 const loadSplitFlyerView = () => import("./SplitFlyerView").then((m) => m.SplitFlyerView);
+const loadHelpModal = () => import("./HelpModal").then((m) => m.HelpModal);
 const BarcodeScannerModal = dynamic(loadBarcodeScanner, { ssr: false });
 const SettingsModal = dynamic(loadSettingsModal, { ssr: false, loading: () => <SettingsLoading /> });
 const ProductModal = dynamic(loadProductModal, { ssr: false });
 const LoyaltyWalletModal = dynamic(loadLoyaltyWallet, { ssr: false });
 const FlyerViewer = dynamic(loadFlyerViewer, { ssr: false, loading: () => <LazyViewLoading /> });
 const SplitFlyerView = dynamic(loadSplitFlyerView, { ssr: false, loading: () => <LazyViewLoading /> });
+const HelpModal = dynamic(loadHelpModal, { ssr: false });
 const LAZY_PRELOADS = [
   loadFlyerViewer,
   loadProductModal,
@@ -334,6 +337,8 @@ export function AppShell() {
   const [settingsSection, setSettingsSection] = useState<SettingsSectionId>("theme");
   const [scannerOpen, setScannerOpen] = useState(false);
   const [walletOpen, setWalletOpen] = useState(false);
+  // Audit 16 déc. 2026 (4.D1) : porte d'aide constante (deux modes de barre + mobile).
+  const [helpOpen, setHelpOpen] = useState(false);
   const productModalMounted = useLatched(selectedItem !== null);
   const settingsMounted = useLatched(settingsOpen);
   const scannerMounted = useLatched(scannerOpen);
@@ -713,7 +718,9 @@ export function AppShell() {
           );
           if (r.ok) {
             detail = (await r.json()) as FlyerDetailResponse;
-            setClientCache(cacheKey, detail);
+            // Audit 16 déc. 2026 (4.B2) : un détail incomplet n'est gardé que 60 s côté client,
+            // comme le serveur — jamais 15 min comme un résultat complet.
+            setClientCache(cacheKey, detail, detail.complete === false ? 60 * 1000 : undefined);
           }
         } catch {
           detail = null;
@@ -818,9 +825,17 @@ export function AppShell() {
       opts?: { keepalive?: boolean; forceOverwrite?: boolean }
     ) => {
       try {
+        // Audit 16 déc. (3.1) : le PUT /api/profile exige la clé IA actuelle comme preuve
+        // (en-tête X-Profile-Proof) — le code de synchro seul ne suffit plus.
+        const proofKey = targetProfile.aiAccess?.apiKey;
         const res = await fetch("/api/profile", {
           method: "PUT",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            ...(proofKey && !isMaskedAiApiKey(proofKey)
+              ? { "X-Profile-Proof": proofKey }
+              : {}),
+          },
           keepalive: Boolean(opts?.keepalive),
           body: JSON.stringify({
             ...targetProfile,
@@ -1124,6 +1139,7 @@ export function AppShell() {
       const data = (await res.json()) as {
         flyers?: FlyerSummary[];
         dbStats?: typeof dbStats;
+        complete?: boolean;
       };
       const list = data.flyers ?? [];
       if (refresh) {
@@ -1132,7 +1148,9 @@ export function AppShell() {
       }
       setFlyers(list);
       if (data.dbStats) setDbStats(data.dbStats);
-      setClientCache(cacheKey, { flyers: list, dbStats: data.dbStats });
+      // Audit 16 déc. 2026 (4.B2) : une liste incomplète (Costco muet) n'est gardée que 60 s —
+      // jamais 15 min ni persistée 24 h dans IndexedDB comme un résultat complet.
+      setClientCache(cacheKey, { flyers: list, dbStats: data.dbStats }, data.complete === false ? 60 * 1000 : undefined);
     } catch {
       // keep existing flyers if offline
       if (refresh) showToast("Actualisation impossible (hors ligne ?) : circulaires précédents conservés.");
@@ -1175,12 +1193,13 @@ export function AppShell() {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         return res.json();
       })
-      .then((data: { flyers?: FlyerSummary[]; dbStats?: typeof dbStats }) => {
+      .then((data: { flyers?: FlyerSummary[]; dbStats?: typeof dbStats; complete?: boolean }) => {
         if (cancelled) return;
         const list = data.flyers ?? [];
         setFlyers(list);
         if (data.dbStats) setDbStats(data.dbStats);
-        setClientCache(cacheKey, { flyers: list, dbStats: data.dbStats });
+        // Audit 16 déc. 2026 (4.B2) : une liste incomplète n'est gardée que 60 s (voir loadFlyers).
+        setClientCache(cacheKey, { flyers: list, dbStats: data.dbStats }, data.complete === false ? 60 * 1000 : undefined);
       })
       .catch(() => {})
       .finally(() => {
@@ -2005,6 +2024,18 @@ export function AppShell() {
                   );
                 })}
 
+                {/* Audit 16 déc. 2026 (4.D1) : bouton « Guide & aide » présent dans les DEUX modes
+                    de barre (avant : aucune porte d'aide nulle part). */}
+                <button
+                  type="button"
+                  onClick={() => setHelpOpen(true)}
+                  title="Guide & aide (FAQ et signalement)"
+                  aria-label="Guide et aide"
+                  className="inline-flex items-center justify-center rounded-lg px-2 py-1.5 text-[#535C57] hover:text-[#181C1A] hover:bg-white/80 transition cursor-pointer"
+                >
+                  <LifeBuoy className="h-3.5 w-3.5" />
+                </button>
+
                 {/* Audit déc. 2026 (§9.5) : le Mode Complet avait un bouton d'entrée (menu Plus) mais aucun
                     bouton visible de sortie (seulement Réglages > Disposition). */}
                 {!isEpure && (
@@ -2168,6 +2199,49 @@ export function AppShell() {
                             </div>
                           </div>
                         </button>
+
+                        {/* Audit 16 déc. 2026 (4.D1) : section d'aide constante du menu Plus. */}
+                        <div className="border-t border-[#EFEAE0] pt-1.5 px-2.5 text-[10px] font-bold uppercase tracking-wider text-[#7F8782]">
+                          Guide &amp; aide
+                        </div>
+
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setMoreMenuOpen(false);
+                            setHelpOpen(true);
+                          }}
+                          className="w-full flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-left hover:bg-[#FAF8F4] transition cursor-pointer"
+                        >
+                          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#F4F1EA] text-[#114B3C]">
+                            <LifeBuoy className="h-4 w-4" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-xs font-extrabold text-[#181C1A]">Guide &amp; aide / FAQ</div>
+                            <div className="text-[10px] text-[#535C57]">
+                              Comment ça marche, badge Halal, semaine prochaine…
+                            </div>
+                          </div>
+                        </button>
+
+                        <a
+                          href="https://github.com/mizou5532/circulaireQC/issues"
+                          target="_blank"
+                          rel="noreferrer"
+                          role="menuitem"
+                          className="w-full flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-left hover:bg-[#FAF8F4] transition cursor-pointer"
+                        >
+                          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#F4F1EA] text-[#114B3C]">
+                            <BookOpen className="h-4 w-4" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-xs font-extrabold text-[#181C1A]">Signaler un problème</div>
+                            <div className="text-[10px] text-[#535C57]">
+                              Un prix faux, un bogue, une idée…
+                            </div>
+                          </div>
+                        </a>
 
                         <div className="border-t border-[#EFEAE0] pt-1.5 px-1">
                           <button
@@ -2666,8 +2740,10 @@ export function AppShell() {
                             Les meilleures aubaines &amp; records de la semaine
                           </h2>
                           <p className="text-xs text-[#535C57]">
-                            Classement stable et vérifié au{" "}
-                            {appearance.weightUnit === "lb" ? "/lb" : "/100g"} sur les grandes
+                            {/* Audit 16 déc. 2026 (5.D7) : prix « au $/100 g » (avec le $ et
+                                l'espace), pas « vérifié au/100g ». */}
+                            Classement stable et prix vérifiés au{" "}
+                            {appearance.weightUnit === "lb" ? "$/lb" : "$/100 g"} sur les grandes
                             épiceries du Québec ({profile.postalCode}).
                           </p>
                         </div>
@@ -3340,6 +3416,27 @@ export function AppShell() {
                 <Settings className="h-4 w-4 text-[#114B3C]" />
                 <span className="text-xs font-bold text-[#181C1A]">Réglages</span>
               </button>
+              {/* Audit 16 déc. 2026 (4.D1) : l'aide est aussi dans la feuille mobile. */}
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMoreOpen(false);
+                  setHelpOpen(true);
+                }}
+                className="flex items-center gap-2.5 rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] p-3 text-left"
+              >
+                <LifeBuoy className="h-4 w-4 text-[#114B3C]" />
+                <span className="text-xs font-bold text-[#181C1A]">Guide &amp; aide</span>
+              </button>
+              <a
+                href="https://github.com/mizou5532/circulaireQC/issues"
+                target="_blank"
+                rel="noreferrer"
+                className="flex items-center gap-2.5 rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] p-3 text-left"
+              >
+                <BookOpen className="h-4 w-4 text-[#114B3C]" />
+                <span className="text-xs font-bold text-[#181C1A]">Signaler un problème</span>
+              </a>
             </div>
           </div>
         </div>
@@ -3426,6 +3523,9 @@ export function AppShell() {
         weightUnit={appearance.weightUnit}
         onClose={() => setPriceMatchProof(null)}
       />
+
+      {/* Audit 16 déc. 2026 (4.D1) : Guide & aide (FAQ + signalement), atteignable partout. */}
+      {helpOpen && <HelpModal open={helpOpen} onClose={() => setHelpOpen(false)} />}
 
       {/* Barcode Scanner Modal — protégé par un coupe-circuit local (V3.5 P0-1 + V4.4) */}
       {scannerMounted && (
@@ -3669,6 +3769,8 @@ export function AppShell() {
           };
         }}
         onUpdateAiAccess={async (nextAi: AiAccessConfig) => {
+          // Audit 16 déc. (3.1) : rotation de clé = l'ANCIENNE clé sert de preuve au serveur.
+          const previousAiKey = profileRef.current.aiAccess?.apiKey;
           const nextProfile: UserProfileState = {
             ...profileRef.current,
             aiAccess: nextAi,
@@ -3687,10 +3789,18 @@ export function AppShell() {
           try {
             const res = await fetch("/api/profile", {
               method: "PUT",
-              headers: { "Content-Type": "application/json" },
+              headers: {
+                "Content-Type": "application/json",
+                ...(previousAiKey && !isMaskedAiApiKey(previousAiKey)
+                  ? { "X-Profile-Proof": previousAiKey }
+                  : {}),
+              },
               body: JSON.stringify({
                 ...nextProfile,
                 clientUpdatedAt: serverBaseUpdatedAtRef.current ?? nextProfile.updatedAt,
+                ...(previousAiKey && !isMaskedAiApiKey(previousAiKey)
+                  ? { previousAiKey }
+                  : {}),
               }),
             });
             if (!res.ok) {

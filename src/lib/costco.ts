@@ -40,14 +40,31 @@ interface CocoPost {
 
 interface CostcoBundle {
   expiresAt: number;
+  /** Audit 16 déc. 2026 (4.B4) : instant du chargement — l'âge réel du paquet, pas son expiration. */
+  loadedAt: number;
   flyers: FlyerSummary[];
   itemsByFlyerId: Map<number, FlyerItem[]>;
   itemById: Map<number, FlyerItem>;
   allItems: FlyerItem[];
 }
 
-let costcoCache: CostcoBundle | null = null;
+/**
+ * Audit 16 déc. 2026 (5.B5) : un paquet PAR CODE POSTAL — avant, un seul paquet global faisait
+ * porter aux circulaires Costco le code postal du premier appelant pendant 30 minutes.
+ */
+const costcoBundles = new Map<string, CostcoBundle>();
 const COSTCO_TTL_MS = 30 * 60 * 1000;
+/**
+ * Audit 16 déc. 2026 (4.B4) : en cas de panne du flux, une copie peut être resservie au plus
+ * jusqu'à cet âge (2× la durée de vie normale du cache) — et seulement en étant signalée périmée.
+ */
+export const COSTCO_MAX_STALE_MS = 2 * COSTCO_TTL_MS;
+
+interface CostcoLoadResult {
+  bundle: CostcoBundle;
+  /** Vrai quand le paquet servi est une copie périmée (panne du flux) : résultat à déclarer incomplet. */
+  stale: boolean;
+}
 
 export function isCostcoFlyerId(flyerId: number): boolean {
   return flyerId >= COSTCO_FLYER_ID_BASE;
@@ -130,7 +147,10 @@ export function parseCostcoCaption(
     const inner = pm[1];
     const expMatch = inner.match(/EXPIRES?\s+ON\s+(\d{4}-\d{2}-\d{2})/i);
     if (expMatch?.[1]) {
-      itemValidTo = `${expMatch[1]}T23:59:59-05:00`;
+      // Audit 16 déc. 2026 (5.B7) : fin de journée à Montréal, avec LE décalage de ce jour-là
+      // (-04:00 en heure d'été) — avant, « -05:00 » était codé en dur.
+      const [ey, em, ed] = expMatch[1].split("-").map(Number);
+      if (ey && em && ed) itemValidTo = localIso(ey, em, ed, "23:59:59");
     }
 
     const savMatch =
@@ -416,15 +436,17 @@ function parseCostcoFigures(
   return items;
 }
 
-function loadCostcoBundle(postalCode: string): Promise<CostcoBundle> {
-  if (costcoCache && Date.now() < costcoCache.expiresAt) {
-    return Promise.resolve(costcoCache);
+function loadCostcoBundle(postalCode: string): Promise<CostcoLoadResult> {
+  const cached = costcoBundles.get(postalCode);
+  if (cached && Date.now() < cached.expiresAt) {
+    return Promise.resolve({ bundle: cached, stale: false });
   }
-  // Une seule lecture du flux CocoQuebec à la fois (plusieurs routes le demandent en même temps).
-  return singleFlight("costco:bundle", () => loadCostcoBundleOnce(postalCode));
+  // Une seule lecture du flux CocoQuebec à la fois PAR CODE POSTAL (plusieurs routes le
+  // demandent en même temps).
+  return singleFlight(`costco:bundle:${postalCode}`, () => loadCostcoBundleOnce(postalCode));
 }
 
-async function loadCostcoBundleOnce(postalCode: string): Promise<CostcoBundle> {
+async function loadCostcoBundleOnce(postalCode: string): Promise<CostcoLoadResult> {
 
   try {
     const res = await fetch(
@@ -455,18 +477,19 @@ async function loadCostcoBundleOnce(postalCode: string): Promise<CostcoBundle> {
       const postDate = new Date(post.date);
       const title = cleanPostTitle(post.title?.rendered ?? "Circulaire Costco Québec");
       // Audit déc. 2026 (§8.3) : la période du titre (« 30 novembre – 6 décembre 2026 ») est la
-      // seule source de vérité ; à défaut, publication + 7 jours (comme avant).
+      // seule source de vérité.
+      // Audit 16 déc. 2026 (5.B3) : à défaut de période, on n'invente PLUS « publication + 7
+      // jours » — la seule date connue est la publication ; le circulaire est marqué
+      // `datesEstimated` et sa fin affichée ne dépasse pas ce qui est su.
       const titled = Number.isNaN(postDate.getTime())
         ? null
         : parseCostcoTitlePeriod(title, postDate.toISOString());
-      const validFrom =
-        titled?.validFrom ??
-        (Number.isNaN(postDate.getTime()) ? new Date().toISOString() : postDate.toISOString());
-      const validTo =
-        titled?.validTo ??
-        new Date(
-          (Number.isNaN(postDate.getTime()) ? Date.now() : postDate.getTime()) + 7 * 86400 * 1000
-        ).toISOString();
+      const knownInstant = Number.isNaN(postDate.getTime())
+        ? new Date().toISOString()
+        : postDate.toISOString();
+      const validFrom = titled?.validFrom ?? knownInstant;
+      const validTo = titled?.validTo ?? knownInstant;
+      const datesEstimated = !titled;
 
       const items = reconcileCostcoItemDates(
         parseCostcoFigures(post, flyerId, validFrom, validTo),
@@ -495,6 +518,7 @@ async function loadCostcoBundleOnce(postalCode: string): Promise<CostcoBundle> {
         postalCode,
         status: ageHours <= 48 ? "new" : "active",
         isMajorQuebecGrocery: true,
+        datesEstimated,
       });
 
       itemsByFlyerId.set(flyerId, items);
@@ -506,55 +530,77 @@ async function loadCostcoBundleOnce(postalCode: string): Promise<CostcoBundle> {
 
     const bundle: CostcoBundle = {
       expiresAt: Date.now() + COSTCO_TTL_MS,
+      loadedAt: Date.now(),
       flyers,
       itemsByFlyerId,
       itemById,
       allItems,
     };
-    costcoCache = bundle;
-    return bundle;
+    costcoBundles.set(postalCode, bundle);
+    return { bundle, stale: false };
   } catch (err) {
     console.warn("[Costco QC feed]", err instanceof Error ? err.message : err);
-    // Audit déc. 2026 (§3.1) : une copie précédente (même périmée) vaut mieux que rien ; sans copie,
-    // l'échec REMONTE à l'appelant au lieu de se faire passer pour « aucun article Costco ».
-    if (costcoCache) return costcoCache;
+    // Audit 16 déc. 2026 (4.B4) : le repli « mieux que rien » est BORNÉ et SIGNALÉ — une copie de
+    // moins de COSTCO_MAX_STALE_MS est resservie avec `stale: true` (les appelants déclarent le
+    // résultat incomplet) ; au-delà, ou sans copie, l'échec REMONTE à l'appelant au lieu de se
+    // faire passer pour « aucun article Costco » ou pour un résultat complet.
+    const cached = costcoBundles.get(postalCode);
+    if (cached && Date.now() - cached.loadedAt <= COSTCO_MAX_STALE_MS) {
+      return { bundle: cached, stale: true };
+    }
     throw err instanceof Error ? err : new Error("CocoQuebec indisponible");
   }
 }
 
+export interface CostcoFlyersResult {
+  flyers: FlyerSummary[];
+  /** Audit 16 déc. 2026 (4.B4) : vrai quand les circulaires viennent d'une copie périmée (panne). */
+  stale: boolean;
+}
+
+export async function fetchCostcoQuebecFlyersWithStatus(postalCode: string): Promise<CostcoFlyersResult> {
+  const { bundle, stale } = await loadCostcoBundle(postalCode);
+  return { flyers: bundle.flyers, stale };
+}
+
 export async function fetchCostcoQuebecFlyers(postalCode: string): Promise<FlyerSummary[]> {
-  const bundle = await loadCostcoBundle(postalCode);
-  return bundle.flyers;
+  return (await fetchCostcoQuebecFlyersWithStatus(postalCode)).flyers;
 }
 
 export async function fetchCostcoFlyerDetail(
   flyerId: number,
   postalCode: string
 ): Promise<{ flyer: FlyerSummary; pages: FlyerPage[]; items: FlyerItem[] } | null> {
-  const bundle = await loadCostcoBundle(postalCode);
+  const { bundle } = await loadCostcoBundle(postalCode);
   const flyer = bundle.flyers.find((f) => f.id === flyerId);
   const items = bundle.itemsByFlyerId.get(flyerId);
   if (!flyer || !items) return null;
   return { flyer, pages: [], items };
 }
 
-export async function searchCostcoQuebecItems(
+export interface CostcoItemsResult {
+  items: FlyerItem[];
+  /** Audit 16 déc. 2026 (4.B4) : vrai quand les offres viennent d'une copie périmée (panne). */
+  stale: boolean;
+}
+
+export async function searchCostcoQuebecItemsWithStatus(
   query: string,
   postalCode: string
-): Promise<FlyerItem[]> {
+): Promise<CostcoItemsResult> {
   const clean = query
     .toLowerCase()
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
     .trim();
-  if (!clean) return [];
+  if (!clean) return { items: [], stale: false };
 
   const tokens = clean
     .split(/[^a-z0-9]+/)
     .filter((w) => w.length >= 2 && !["de", "du", "des", "la", "le", "les", "en", "au"].includes(w));
-  if (tokens.length === 0) return [];
+  if (tokens.length === 0) return { items: [], stale: false };
 
-  const bundle = await loadCostcoBundle(postalCode);
+  const { bundle, stale } = await loadCostcoBundle(postalCode);
   const seen = new Set<string>();
   const matches: FlyerItem[] = [];
 
@@ -576,11 +622,18 @@ export async function searchCostcoQuebecItems(
     if (matches.length >= 24) break;
   }
 
-  return matches;
+  return { items: matches, stale };
+}
+
+export async function searchCostcoQuebecItems(
+  query: string,
+  postalCode: string
+): Promise<FlyerItem[]> {
+  return (await searchCostcoQuebecItemsWithStatus(query, postalCode)).items;
 }
 
 export async function fetchCostcoItemDetail(itemId: number, postalCode: string) {
-  const bundle = await loadCostcoBundle(postalCode);
+  const { bundle } = await loadCostcoBundle(postalCode);
   const it = bundle.itemById.get(itemId);
   if (!it) return null;
 

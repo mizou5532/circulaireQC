@@ -83,10 +83,17 @@ export function redactProfileForClient<T extends Pick<UserProfileState, "aiAcces
 /**
  * Audit 11 déc. (B2) : à l'écriture, une clé masquée ou absente ne remplace jamais la vraie clé
  * déjà enregistrée. Une nouvelle clé complète (régénérée dans Réglages) est acceptée.
+ *
+ * Audit 16 déc. (3.1) : si l'appelant fournit une preuve (`proofKey`, 3e paramètre — la route
+ * PUT /api/profile la fournit toujours, possiblement `null`), une ROTATION (nouvelle clé
+ * complète différente de l'ancienne) n'est acceptée que si la preuve est l'ANCIENNE clé
+ * complète. Sans ce paramètre (appelants internes déjà authentifiés, ex. outils IA via
+ * profile-sync), le comportement historique est conservé.
  */
 export function keepStoredAiAccess(
   existing: AiAccessConfig | undefined,
-  incoming: AiAccessConfig | undefined
+  incoming: AiAccessConfig | undefined,
+  proofKey?: string | null
 ): AiAccessConfig | undefined {
   if (!incoming) return existing;
   if (!existing?.apiKey) {
@@ -95,7 +102,76 @@ export function keepStoredAiAccess(
   if (!incoming.apiKey || isMaskedAiApiKey(incoming.apiKey)) {
     return { ...incoming, apiKey: existing.apiKey };
   }
+  if (incoming.apiKey !== existing.apiKey && proofKey !== undefined && proofKey !== existing.apiKey) {
+    // Rotation sans preuve de l'ancienne clé : on garde l'ancienne clé.
+    return { ...incoming, apiKey: existing.apiKey };
+  }
   return incoming;
+}
+
+/**
+ * Format officiel d'un code de synchro : `QC-XXXX-XXXX`.
+ * Structure seulement (alphabet complet A-Z0-9) : les codes générés n'utilisent ni I/O/0/1,
+ * mais on n'exclut aucun caractère pour ne jamais verrouiller un profil hérité légitime —
+ * le but est d'empêcher les codes arbitraires/prévisibles (squattage), pas de filtrer
+ * l'alphabet du générateur.
+ */
+export function isValidSyncCodeFormat(code: string | null | undefined): boolean {
+  if (typeof code !== "string") return false;
+  return /^QC-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(code.trim().toUpperCase());
+}
+
+export type ProfilePutAuthorization =
+  | { allowed: true; kind: "create" | "bootstrap" | "owner" | "rotation" }
+  | { allowed: false; status: 401 | 403; error: string };
+
+/**
+ * Audit 16 déc. (3.1 — CRITIQUE) : autorisation d'un PUT /api/profile.
+ *
+ * Le code de synchro est un IDENTIFIANT partagé (~40 bits, dicté pour lier un appareil),
+ * pas une preuve. Pour écrire sur un profil existant qui possède une clé IA complète,
+ * il faut une preuve distincte : la clé IA ACTUELLE complète, fournie en en-tête
+ * (Authorization Bearer / X-API-Key / X-Profile-Proof) ou, pour une rotation, l'ANCIENNE
+ * clé (en-tête ou champ `previousAiKey` du corps).
+ *
+ * - Profil inexistant : création autorisée (rien à prendre en otage).
+ * - Profil sans clé IA stockée : amorçage autorisé (aucun accès IA à détourner) ;
+ *   la route applique quand même sa limite de débit.
+ * - Clé entrante absente/masquée/identique : autorisé seulement avec la preuve (clé actuelle).
+ * - Nouvelle clé complète différente (rotation) : autorisé seulement avec l'ancienne clé
+ *   comme preuve, sinon 403.
+ */
+export function evaluateProfilePutAuthorization(params: {
+  existing: Pick<UserProfileState, "aiAccess"> | null | undefined;
+  incomingAiKey?: string | null;
+  proofKey?: string | null;
+}): ProfilePutAuthorization {
+  const storedKey = params.existing?.aiAccess?.apiKey?.trim() ?? "";
+  if (!params.existing) return { allowed: true, kind: "create" };
+  if (!storedKey || isMaskedAiApiKey(storedKey)) return { allowed: true, kind: "bootstrap" };
+
+  const proof = (params.proofKey ?? "").trim();
+  const incoming = (params.incomingAiKey ?? "").trim();
+  const hasProof = proof.length > 0 && proof === storedKey;
+
+  if (incoming && !isMaskedAiApiKey(incoming) && incoming !== storedKey) {
+    // Rotation de la clé IA.
+    if (hasProof) return { allowed: true, kind: "rotation" };
+    return {
+      allowed: false,
+      status: 403,
+      error:
+        "Rotation de la clé IA refusée : fournis l'ancienne clé (en-tête X-Profile-Proof ou champ previousAiKey) pour la remplacer.",
+    };
+  }
+
+  if (hasProof || incoming === storedKey) return { allowed: true, kind: "owner" };
+  return {
+    allowed: false,
+    status: 401,
+    error:
+      "Écriture du profil refusée : la clé IA actuelle est requise comme preuve (en-tête X-Profile-Proof, X-API-Key ou Authorization: Bearer). Le code de synchro seul ne suffit pas.",
+  };
 }
 
 /**

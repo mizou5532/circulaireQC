@@ -58,6 +58,24 @@ const PRODUCT_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const NEGATIVE_CACHE_TTL_MS = 10 * 60 * 1000;
 const productCache = new Map<string, ProductCacheEntry>();
 
+/** Audit 16 déc. (5.A6) : cache borné à éviction LRU simple (avant : croissance sans plafond). */
+export const PRODUCT_CACHE_MAX = 500;
+
+export function setProductCacheEntry(key: string, entry: ProductCacheEntry): void {
+  productCache.delete(key);
+  productCache.set(key, entry);
+  while (productCache.size > PRODUCT_CACHE_MAX) {
+    const oldest = productCache.keys().next().value;
+    if (oldest === undefined) break;
+    productCache.delete(oldest);
+  }
+}
+
+/** Pour les tests. */
+export function productCacheSize(): number {
+  return productCache.size;
+}
+
 const OFF_FIELDS = [
   "product_name_fr",
   "product_name",
@@ -265,6 +283,9 @@ async function resolveBarcodeProduct(
 ): Promise<{ product: ScannedProductProfile | null; networkFailed: boolean }> {
   const cached = productCache.get(canonicalKey);
   if (cached && Date.now() < cached.expiresAt) {
+    // LRU : replacer en fin = plus récemment utilisé.
+    productCache.delete(canonicalKey);
+    productCache.set(canonicalKey, cached);
     return { product: cached.product, networkFailed: cached.networkFailed };
   }
 
@@ -281,7 +302,7 @@ async function resolveBarcodeProduct(
     5500
   );
   if (caHit.product) {
-    productCache.set(canonicalKey, {
+    setProductCacheEntry(canonicalKey, {
       product: caHit.product,
       networkFailed: false,
       expiresAt: Date.now() + PRODUCT_CACHE_TTL_MS,
@@ -300,7 +321,7 @@ async function resolveBarcodeProduct(
     5000
   );
   if (worldHit.product) {
-    productCache.set(canonicalKey, {
+    setProductCacheEntry(canonicalKey, {
       product: worldHit.product,
       networkFailed: false,
       expiresAt: Date.now() + PRODUCT_CACHE_TTL_MS,
@@ -335,7 +356,7 @@ async function resolveBarcodeProduct(
 
   // Cache positive results for 24h, negative results (non-network) for 10 min
   if (resolved || !networkFailed) {
-    productCache.set(canonicalKey, {
+    setProductCacheEntry(canonicalKey, {
       product: resolved,
       networkFailed,
       expiresAt: Date.now() + (resolved ? PRODUCT_CACHE_TTL_MS : NEGATIVE_CACHE_TTL_MS),

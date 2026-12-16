@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { lookupBarcodeAndPromos } from "@/lib/barcode-service";
 import { normalizeBarcodeForLookup } from "@/lib/barcode-utils";
+import { clientKeyFromRequest, consumeRateLimit } from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
 
@@ -10,6 +11,13 @@ export async function GET(
 ) {
   let rawCode = "";
   try {
+    // Audit 16 déc. (5.A3) : relais vers des quotas tiers partagés — limite par IP.
+    if (!consumeRateLimit("barcode", clientKeyFromRequest(request), 120, 60 * 1000)) {
+      return NextResponse.json(
+        { found: false, error: "Trop de recherches de codes-barres. Réessaie dans une minute." },
+        { status: 429, headers: { "Retry-After": "60" } }
+      );
+    }
     const { code } = await context.params;
     rawCode = String(code ?? "");
     const postalCode = request.nextUrl.searchParams.get("postalCode");

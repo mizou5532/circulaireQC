@@ -895,8 +895,16 @@ export function evaluateBarcodePromoVerdict(
         : "Produit identifié sans prix circulaire. Tu peux quand même l'ajouter à ta liste ou le suivre dans Mes Favoris.";
   }
 
+  // Audit 16 déc. 2026 (4.C1) : la liste livrée est coupée à 15 cartes TOUTES catégories
+  // confondues. Quand le total dépasse 15, le verdict le dit explicitement (« 15 affichées
+  // sur 17 ») au lieu d'annoncer des promos que la liste ne peut pas montrer.
+  const displayedOffers = sorted.slice(0, 15);
+  if (sorted.length > displayedOffers.length && status !== "not_on_sale") {
+    subtext += ` ${displayedOffers.length} promos affichées sur ${sorted.length} au total — les autres ne sont pas listées ici.`;
+  }
+
   return {
-    annotatedOffers: sorted.slice(0, 15),
+    annotatedOffers: displayedOffers,
     verdict: {
       status,
       headline,

@@ -303,7 +303,9 @@ export function FlyerViewer({
       })
       .then((data: FlyerDetailResponse) => {
         if (!cancelled) {
-          setClientCache(fetchKey, data);
+          // Audit 16 déc. 2026 (4.B2) : un détail incomplet n'est gardé que 60 s côté client,
+          // comme le serveur — jamais 15 min comme un résultat complet.
+          setClientCache(fetchKey, data, data.complete === false ? 60 * 1000 : undefined);
           setCacheTick((t) => t + 1);
           if (!data.flyer.path || !data.pages.length || !data.flyer.resolutions.length) {
             setViewMode("grid");

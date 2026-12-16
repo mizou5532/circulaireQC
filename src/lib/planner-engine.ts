@@ -33,6 +33,15 @@ export function plannerHalalScope(stapleQuery: string): PlannerHalalScope {
   return CERTIFIED_HALAL_RE.test(normalizeSearchText(stapleQuery)) ? "certified" : "natural";
 }
 
+/**
+ * Audit 16 déc. 2026 (5.D5) — Planificateur : un plan calculé pour une liste d'incontournables
+ * ne survit pas à une liste VIDE. Quand le dernier incontournable est retiré, le plan retombe
+ * à `null` (simulation, détail et bouton d'envoi groupé disparaissent avec lui).
+ */
+export function planForRemainingStaples<T>(plan: T | null, remainingStaples: number): T | null {
+  return remainingStaples > 0 ? plan : null;
+}
+
 /** L'offre convient-elle en Mode Halal pour cet incontournable ? */
 export function isPlannerHalalOffer(stapleQuery: string, item: FlyerItem): boolean {
   if (plannerHalalScope(stapleQuery) === "certified") return isHalalBadgedDeal(item);

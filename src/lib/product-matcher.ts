@@ -238,6 +238,10 @@ export function canonicalizeQuebecMerchant(merchant: string): string {
   if (norm === "marche adonis" || norm === "adonis") return "Adonis";
   if (norm === "iga extra" || norm === "iga") return "IGA";
   if (norm === "metro plus" || norm === "metro") return "Metro";
+  // Audit 16 déc. 2026 (5.D7) : la source envoie certains noms sans accents (« Marche C&T »,
+  // « Supermarche PA ») — on restaure l'orthographe connue de ces bannières précises seulement.
+  if (norm === "marche c&t" || norm === "marche c & t") return "Marché C&T";
+  if (norm === "supermarche pa") return "Supermarché PA";
   return trimmed;
 }
 

@@ -1,5 +1,6 @@
 import { after, NextRequest, NextResponse } from "next/server";
 import { recordPriceSnapshotsStore } from "@/lib/storage";
+import { displayedFlyerItems } from "@/lib/dedupe";
 import { fetchFlyerDetailWithDetails, sanitizePostalCode } from "@/lib/flipp";
 import { cacheHeadersFor, NO_STORE } from "@/lib/http-cache";
 
@@ -27,7 +28,10 @@ export async function GET(
     return NextResponse.json(
       {
         ...detail,
-        recordedCount: detail.items.length,
+        // Audit 16 déc. 2026 (5.B1) : même comptage que l'écran (dedupeFlyerItems +
+        // collapsePriceVariants, via `displayedFlyerItems`) — avant, le brut gonflait le nombre
+        // dès qu'un circulaire contenait un doublon ou une variante de prix.
+        recordedCount: displayedFlyerItems(detail.items).length,
       },
       { headers: cacheHeadersFor(detail.complete) }
     );
