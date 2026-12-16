@@ -89,22 +89,95 @@ export function isSafePublicHttpsImageUrl(rawUrl: string): URL | null {
 }
 
 /**
- * Audit 16 déc. (4.A1) : résolution DNS défensive. Si la résolution fonctionne, TOUTES les
- * adresses résolues doivent être publiques (un nom qui résout vers 127.0.0.1/10.x est refusé).
- * LIMITE documentée : en environnement serverless, la résolution via node:dns peut être
- * restreinte ou refléter un résolveur différent de celui de fetch ; si elle échoue, on
- * retombe sur la validation littérale + la revalidation de chaque saut de redirection
- * (on ne bloque pas un hôte légitime à cause d'un résolveur indisponible).
+ * Résolveurs injectables pour la validation DNS (ronde 2, 4.A1) : les tests fournissent
+ * leurs propres résolveurs ; en production, `dns.lookup` puis le repli DNS-over-HTTPS.
+ * Un résolveur retourne la liste des IP résolues, ou lève/retourne une liste vide quand
+ * la résolution échoue ou ne donne aucune adresse exploitable.
  */
-async function hostResolvesOnlyToPublicIps(host: string): Promise<boolean> {
-  if (isIpLiteral(host)) return isPublicIpAddress(host);
-  try {
-    const records = await lookup(host, { all: true, verbatim: true });
-    if (!records || records.length === 0) return true;
-    return records.every((r) => isPublicIpAddress(r.address));
-  } catch {
-    return true; // résolveur indisponible : voir la limite ci-dessus
+export interface HostResolvers {
+  lookupAll?: (host: string) => Promise<string[]>;
+  doh?: (host: string) => Promise<string[]>;
+}
+
+async function defaultLookupAll(host: string): Promise<string[]> {
+  const records = await lookup(host, { all: true, verbatim: true });
+  return (records ?? []).map((r) => r.address);
+}
+
+const DOH_TIMEOUT_MS = 2000;
+
+/**
+ * Repli DNS-over-HTTPS (Cloudflare) : interroge les types A et AAAA et ne garde que les
+ * réponses qui sont des IP littérales. Lève si le service est injoignable, répond une
+ * erreur, ou ne renvoie aucune adresse — l'appelant traite cela comme un échec.
+ */
+async function defaultDohResolve(host: string): Promise<string[]> {
+  const addresses: string[] = [];
+  for (const type of ["A", "AAAA"]) {
+    const url = `https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(host)}&type=${type}`;
+    const res = await fetch(url, {
+      headers: { accept: "application/dns-json" },
+      signal: AbortSignal.timeout(DOH_TIMEOUT_MS),
+    });
+    if (!res.ok) throw new Error(`DoH HTTP ${res.status}`);
+    const data = (await res.json()) as {
+      Answer?: Array<{ type?: number; data?: string }>;
+    };
+    for (const answer of data.Answer ?? []) {
+      // Types 1 (A) et 28 (AAAA) seulement : les CNAME (5) sont suivis par la résolution
+      // finale de fetch, mais une cible CNAME vers un nom privé reste couverte par la
+      // revalidation de chaque saut et la limite TOCTOU documentée plus bas.
+      if ((answer.type === 1 || answer.type === 28) && typeof answer.data === "string") {
+        addresses.push(answer.data);
+      }
+    }
   }
+  if (addresses.length === 0) throw new Error("DoH : aucune adresse résolue");
+  return addresses;
+}
+
+/**
+ * Audit 16 déc. (4.A1), fermé en ronde 2 : résolution DNS STRICTE, fail-closed.
+ * Chaîne : (a) `dns.lookup` (all:true) — si elle réussit, TOUTES les IP doivent être
+ * publiques ; (b) si elle échoue ou ne donne rien, repli DNS-over-HTTPS (délai borné) —
+ * même exigence ; (c) si les deux échouent, REFUS (avant : fail-open, un échec de
+ * résolution laissait passer l'hôte). Les hôtes en IP littérale sont jugés directement,
+ * sans résolution.
+ *
+ * LIMITE RESTANTE (documentée, inhérente à `fetch` par URL) : TOCTOU de rebinding DNS —
+ * entre cette vérification et la connexion réelle de `fetch`, un attaquant contrôlant le
+ * DNS de l'hôte pourrait changer la réponse (rebinding) et faire connecter `fetch` à une
+ * autre IP que celle vérifiée. `fetch` ne permet pas d'épingler l'IP vérifiée ; la
+ * mitigation en place est la revalidation de chaque saut de redirection par cette même
+ * chaîne, qui réduit la fenêtre sans la fermer complètement.
+ */
+export async function hostResolvesOnlyToPublicIps(
+  host: string,
+  resolvers: HostResolvers = {}
+): Promise<boolean> {
+  if (isIpLiteral(host)) return isPublicIpAddress(host);
+  const lookupAll = resolvers.lookupAll ?? defaultLookupAll;
+  const doh = resolvers.doh ?? defaultDohResolve;
+
+  try {
+    const addresses = await lookupAll(host);
+    if (addresses && addresses.length > 0) {
+      return addresses.every((ip) => isPublicIpAddress(ip));
+    }
+  } catch {
+    // Résolution système en échec : on tente le repli DoH avant de refuser.
+  }
+
+  try {
+    const addresses = await doh(host);
+    if (addresses && addresses.length > 0) {
+      return addresses.every((ip) => isPublicIpAddress(ip));
+    }
+  } catch {
+    // Double échec : fail-closed ci-dessous.
+  }
+
+  return false;
 }
 
 async function validateHop(url: URL): Promise<boolean> {

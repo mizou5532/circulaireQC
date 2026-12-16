@@ -6,7 +6,7 @@ import {
   recordPriceSnapshotsStore,
 } from "@/lib/storage";
 import {
-  fetchFlyerDetail,
+  fetchFlyerDetailWithStatus,
   fetchFlyersByPostalCode,
   sanitizePostalCode,
   searchFlyerItems,
@@ -18,20 +18,27 @@ import { liveOfferRefresher, selectTopDeals, topDealFromSnapshot } from "@/lib/w
 
 export const dynamic = "force-dynamic";
 
-const inflightSeedByPostal = new Map<string, Promise<void>>();
+const inflightSeedByPostal = new Map<string, Promise<boolean>>();
 
-async function ensurePostalCodeSeeded(postalCode: string): Promise<void> {
-  if ((await countSnapshotsForPostalCodeStore(postalCode)) >= 120) return;
+/**
+ * Ronde 2 (4.B4, reste) : retourne `false` quand l'amorçage s'est appuyé sur une source
+ * incomplète — liste des circulaires déclarée incomplète (Costco en panne/périmé) ou détail
+ * Costco servi depuis une copie périmée — pour que la réponse soit déclarée incomplète.
+ */
+async function ensurePostalCodeSeeded(postalCode: string): Promise<boolean> {
+  if ((await countSnapshotsForPostalCodeStore(postalCode)) >= 120) return true;
 
   const existing = inflightSeedByPostal.get(postalCode);
   if (existing) {
-    await existing;
-    return;
+    return existing;
   }
 
-  const job = (async () => {
+  const job = (async (): Promise<boolean> => {
+    let seedComplete = true;
     try {
-      const { flyers } = await fetchFlyersByPostalCode(postalCode);
+      const listPayload = await fetchFlyersByPostalCode(postalCode);
+      if (!listPayload.complete) seedComplete = false;
+      const { flyers } = listPayload;
       const seenMerchants = new Set<string>();
       const targets = flyers
         .filter((f) => {
@@ -44,20 +51,22 @@ async function ensurePostalCodeSeeded(postalCode: string): Promise<void> {
         .slice(0, 7);
 
       const results = await Promise.allSettled(
-        targets.map((f) => fetchFlyerDetail(f.id, postalCode))
+        targets.map((f) => fetchFlyerDetailWithStatus(f.id, postalCode))
       );
       for (const r of results) {
         if (r.status === "fulfilled") {
+          if (r.value.stale) seedComplete = false;
           await recordPriceSnapshotsStore(r.value.items, postalCode);
         }
       }
+      return seedComplete;
     } finally {
       inflightSeedByPostal.delete(postalCode);
     }
   })();
 
   inflightSeedByPostal.set(postalCode, job);
-  await job;
+  return job;
 }
 
 export async function GET(request: NextRequest) {
@@ -115,7 +124,7 @@ async function buildDeals(postalCode: string, aisle: string, halalOnly: boolean,
     return { payload: { postalCode, aisle, halalOnly: true, deals, dbStats }, complete };
   }
 
-  await ensurePostalCodeSeeded(postalCode);
+  if (!(await ensurePostalCodeSeeded(postalCode))) complete = false;
 
   // Sur-échantillonnage ×3 puis filtre alimentaire (les lignes non alimentaires sont écartées)
   const rows = await getTopWeeklyDealsStore({ postalCode, aisle, limit: Math.min(180, limit * 3) });

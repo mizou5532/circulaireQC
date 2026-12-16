@@ -3,8 +3,8 @@ import { pageForItemCenter } from "./flyer-pages";
 import { cleanFlyerBrand, fixRetailerTypos, formatQuebecFlyerTitle, labelNamelessFlyerItem } from "./flyer-title";
 import { canonicalizeQuebecMerchant } from "./product-matcher";
 import {
-  fetchCostcoFlyerDetail,
-  fetchCostcoItemDetail,
+  fetchCostcoFlyerDetailWithStatus,
+  fetchCostcoItemDetailWithStatus,
   fetchCostcoQuebecFlyersWithStatus,
   isCostcoFlyerId,
   isCostcoItemId,
@@ -372,20 +372,35 @@ interface RawFlyerDetail {
   }>;
 }
 
-export async function fetchFlyerDetail(
+export interface FlyerDetailResult {
+  flyer: FlyerSummary;
+  pages: FlyerPage[];
+  items: FlyerItem[];
+  /**
+   * Ronde 2 (4.B4, reste) : vrai quand le détail Costco servi vient d'une copie périmée
+   * (panne du flux) — les appelants doivent déclarer le résultat incomplet. Toujours faux
+   * pour un détail Flipp. Les appelants historiques ignorent ce champ sans risque.
+   */
+  stale: boolean;
+}
+
+/**
+ * Ronde 2 (4.B4, reste) : variante de `fetchFlyerDetail` qui PROPAGUE le drapeau `stale`
+ * du paquet Costco — avant, le chemin détail le jetait et un détail périmé pouvait être
+ * déclaré complet par `fetchFlyerDetailWithDetails`.
+ */
+export async function fetchFlyerDetailWithStatus(
   flyerId: number,
   postalCodeRaw?: string | null
-): Promise<{ flyer: FlyerSummary; pages: FlyerPage[]; items: FlyerItem[] }> {
+): Promise<FlyerDetailResult> {
   const postalCode = sanitizePostalCode(postalCodeRaw);
   if (isCostcoFlyerId(flyerId)) {
-    const costcoDetail = await fetchCostcoFlyerDetail(flyerId, postalCode);
+    const costcoDetail = await fetchCostcoFlyerDetailWithStatus(flyerId, postalCode);
     if (costcoDetail) return costcoDetail;
   }
 
   const cacheKey = `flyer_detail:${postalCode}:${flyerId}`;
-  const cached = getCached<{ flyer: FlyerSummary; pages: FlyerPage[]; items: FlyerItem[] }>(
-    cacheKey
-  );
+  const cached = getCached<FlyerDetailResult>(cacheKey);
   if (cached) return cached;
 
   const [{ flyers }, rawDetail] = await Promise.all([
@@ -519,9 +534,17 @@ export async function fetchFlyerDetail(
     });
 
   // Audit 11 déc. 2026 (M3) : une offre découpée en deux zones = une seule carte.
-  const payload = { flyer, pages, items: mergeSplitHotspots(items) };
+  const payload: FlyerDetailResult = { flyer, pages, items: mergeSplitHotspots(items), stale: false };
   setCached(cacheKey, payload);
   return payload;
+}
+
+export async function fetchFlyerDetail(
+  flyerId: number,
+  postalCodeRaw?: string | null
+): Promise<{ flyer: FlyerSummary; pages: FlyerPage[]; items: FlyerItem[] }> {
+  const { flyer, pages, items } = await fetchFlyerDetailWithStatus(flyerId, postalCodeRaw);
+  return { flyer, pages, items };
 }
 
 export interface DetailedFlyerPayload {
@@ -531,6 +554,8 @@ export interface DetailedFlyerPayload {
   /** Audit déc. 2026 (§3.1) : faux si le détail de certaines offres n'a pas pu être lu. */
   complete: boolean;
   incompleteCount: number;
+  /** Ronde 2 (4.B4, reste) : vrai quand la base vient d'une copie Costco périmée ⇒ complete=false. */
+  stale: boolean;
 }
 
 /**
@@ -548,14 +573,17 @@ export function fetchFlyerDetailWithDetails(
   if (cached) return Promise.resolve(cached);
 
   return singleFlight(cacheKey, async () => {
-    const base = await fetchFlyerDetail(flyerId, postalCode);
+    const base = await fetchFlyerDetailWithStatus(flyerId, postalCode);
     const enrichment = await enrichItemsWithDetails(base.items, postalCode);
     const payload: DetailedFlyerPayload = {
       flyer: base.flyer,
       pages: base.pages,
       items: enrichment.items,
-      complete: enrichment.failedCount === 0,
+      // Ronde 2 (4.B4, reste) : un détail Costco servi depuis une copie périmée n'est JAMAIS
+      // complet, même si l'enrichissement réussit (il réussit justement sur la même copie).
+      complete: enrichment.failedCount === 0 && !base.stale,
       incompleteCount: enrichment.failedCount,
+      stale: base.stale,
     };
     setCached(cacheKey, payload, payload.complete ? CACHE_TTL_MS : 60 * 1000);
     return payload;
@@ -793,6 +821,8 @@ export interface EnrichedItemDetail {
   priceUnit: FlyerItem["priceUnit"];
   /** Audit déc. 2026 (§4.5) : le détail a rejeté le montant (« 2 pour 5088 $ ») : on n'en garde aucun. */
   priceRejected?: boolean;
+  /** Ronde 2 (4.B4, reste) : vrai quand le détail Costco vient d'une copie périmée (panne). */
+  stale?: boolean;
   cutoutImageUrl: string | null;
   validFrom: string | null;
   validTo: string | null;
@@ -841,7 +871,11 @@ export async function fetchItemDetail(
 ): Promise<EnrichedItemDetail | null> {
   const postalCode = sanitizePostalCode(postalCodeRaw);
   if (isCostcoItemId(itemId)) {
-    return fetchCostcoItemDetail(itemId, postalCode);
+    // Ronde 2 (4.B4, reste) : le drapeau périmé du paquet Costco est propagé sur le détail
+    // (champ optionnel — les appelants qui l'ignorent restent rétrocompatibles).
+    const result = await fetchCostcoItemDetailWithStatus(itemId, postalCode);
+    if (!result) return null;
+    return { ...result.detail, stale: result.stale };
   }
 
   const cacheKey = `item_detail:v5:${postalCode}:${itemId}`;

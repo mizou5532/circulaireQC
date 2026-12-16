@@ -1,10 +1,14 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
+  COSTCO_FLYER_ID_BASE,
+  fetchCostcoFlyerDetailWithStatus,
+  fetchCostcoItemDetailWithStatus,
   fetchCostcoQuebecFlyers,
   fetchCostcoQuebecFlyersWithStatus,
   parseCostcoCaption,
 } from "../costco";
+import { fetchFlyerDetailWithDetails } from "../flipp";
 
 /**
  * Audit 16 déc. 2026 — Zone B, volet Costco (4.B4, 5.B3, 5.B5, 5.B7).
@@ -54,8 +58,8 @@ describe("5.B7 — fin de validité d'un article : décalage de Montréal, pas �
   });
 });
 
-describe("5.B3 — titre sans période : aucune date de fin inventée (+7 jours)", () => {
-  it("le circulaire est marqué « dates estimées » et sa fin n'est pas publication + 7 jours", async () => {
+describe("5.B3 + N1 (ronde 2) — titre sans période : fin ESTIMÉE à publication + 7 jours, marquée comme telle", () => {
+  it("le circulaire est marqué « dates estimées » et sa fin estimée vaut publication + 7 jours", async () => {
     const post = cocoPost(42, "Rabais Costco de la semaine", "2026-12-12T10:00:00");
     const originalFetch = globalThis.fetch;
     globalThis.fetch = (async (input: unknown) => {
@@ -67,8 +71,9 @@ describe("5.B3 — titre sans période : aucune date de fin inventée (+7 jours)
       const flyers = await fetchCostcoQuebecFlyers("H2S1S1");
       assert.equal(flyers.length, 1);
       assert.equal(flyers[0].datesEstimated, true);
-      // La seule date connue est la publication : la fin affichée ne dépasse pas ce qui est su.
-      assert.equal(Date.parse(flyers[0].validTo), Date.parse(post.date));
+      // N1 : fin = publication (ancien comportement) classait le circulaire expiré dès le
+      // lendemain. La fin estimée est publication + 7 jours, et `datesEstimated` la signale.
+      assert.equal(Date.parse(flyers[0].validTo), Date.parse(post.date) + 7 * 86_400_000);
       assert.equal(Date.parse(flyers[0].validFrom), Date.parse(post.date));
     } finally {
       globalThis.fetch = originalFetch;
@@ -142,6 +147,63 @@ describe("4.B4 — panne du flux : repli borné en âge et signalé, sinon l'err
       // 62 min après le chargement : trop vieux pour être resservi, l'échec doit remonter.
       fakeNow += 31 * 60 * 1000;
       await assert.rejects(() => fetchCostcoQuebecFlyers("H3C1K3"));
+    } finally {
+      globalThis.fetch = originalFetch;
+      Date.now = realNow;
+    }
+  });
+});
+
+describe("4.B4 (ronde 2, reste) — le détail Costco propage le drapeau périmé jusqu'à complete:false", () => {
+  it("détail circulaire + détail article périmés : stale signalé, consommateur déclare incomplet ; au-delà de la fenêtre : erreur", async () => {
+    const originalFetch = globalThis.fetch;
+    const realNow = Date.now;
+    let fakeNow = realNow();
+    let feedDown = false;
+    Date.now = () => fakeNow;
+    globalThis.fetch = (async (input: unknown) => {
+      const url = String(input);
+      if (url.includes("cocoquebec")) {
+        if (feedDown) throw new Error("CocoQuebec en panne");
+        return jsonResponse([TITLED_POST]);
+      }
+      throw new Error(`fetch non simulé: ${url}`);
+    }) as typeof fetch;
+    const postalCode = "H4B1B1";
+    const flyerId = COSTCO_FLYER_ID_BASE + TITLED_POST.id;
+    try {
+      const fresh = await fetchCostcoFlyerDetailWithStatus(flyerId, postalCode);
+      assert.ok(fresh);
+      assert.equal(fresh.stale, false);
+      const itemId = fresh.items[0].id;
+
+      const freshItem = await fetchCostcoItemDetailWithStatus(itemId, postalCode);
+      assert.ok(freshItem);
+      assert.equal(freshItem.stale, false);
+
+      // 31 min plus tard : paquet expiré (TTL 30 min), flux en panne → copie périmée servie.
+      fakeNow += 31 * 60 * 1000;
+      feedDown = true;
+
+      const staleDetail = await fetchCostcoFlyerDetailWithStatus(flyerId, postalCode);
+      assert.ok(staleDetail);
+      assert.equal(staleDetail.stale, true);
+
+      const staleItem = await fetchCostcoItemDetailWithStatus(itemId, postalCode);
+      assert.ok(staleItem);
+      assert.equal(staleItem.stale, true);
+
+      // Le consommateur de la route détail : avant la ronde 2, complete valait true ici
+      // (l'enrichissement réussit sur la même copie périmée et masquait le drapeau).
+      const payload = await fetchFlyerDetailWithDetails(flyerId, postalCode);
+      assert.equal(payload.stale, true);
+      assert.equal(payload.complete, false);
+      assert.ok(payload.items.length > 0);
+
+      // 62 min après le chargement : au-delà de la fenêtre de repli, l'erreur remonte.
+      fakeNow += 31 * 60 * 1000;
+      await assert.rejects(() => fetchCostcoFlyerDetailWithStatus(flyerId, postalCode));
+      await assert.rejects(() => fetchCostcoItemDetailWithStatus(itemId, postalCode));
     } finally {
       globalThis.fetch = originalFetch;
       Date.now = realNow;

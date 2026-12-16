@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
-  fetchFlyerDetail,
+  fetchFlyerDetailWithStatus,
   fetchFlyersByPostalCode,
   sanitizePostalCode,
   searchFlyerItems,
@@ -19,20 +19,27 @@ import { liveOfferRefresher, recordCandidateFromSnapshot, selectWeeklyRecords } 
 
 export const dynamic = "force-dynamic";
 
-const inflightSeed = new Map<string, Promise<void>>();
+const inflightSeed = new Map<string, Promise<boolean>>();
 
-async function ensureSeeded(postalCode: string): Promise<void> {
-  if ((await countSnapshotsForPostalCodeStore(postalCode)) >= 80) return;
+/**
+ * Ronde 2 (4.B4, reste) : retourne `false` quand l'amorçage s'est appuyé sur une source
+ * incomplète — liste des circulaires déclarée incomplète (Costco en panne/périmé) ou détail
+ * Costco servi depuis une copie périmée — pour que la réponse soit déclarée incomplète.
+ */
+async function ensureSeeded(postalCode: string): Promise<boolean> {
+  if ((await countSnapshotsForPostalCodeStore(postalCode)) >= 80) return true;
 
   const existing = inflightSeed.get(postalCode);
   if (existing) {
-    await existing;
-    return;
+    return existing;
   }
 
-  const job = (async () => {
+  const job = (async (): Promise<boolean> => {
+    let seedComplete = true;
     try {
-      const { flyers } = await fetchFlyersByPostalCode(postalCode);
+      const listPayload = await fetchFlyersByPostalCode(postalCode);
+      if (!listPayload.complete) seedComplete = false;
+      const { flyers } = listPayload;
       const seen = new Set<string>();
       const targets = flyers
         .filter((f) => {
@@ -45,20 +52,22 @@ async function ensureSeeded(postalCode: string): Promise<void> {
         .slice(0, 6);
 
       const results = await Promise.allSettled(
-        targets.map((f) => fetchFlyerDetail(f.id, postalCode))
+        targets.map((f) => fetchFlyerDetailWithStatus(f.id, postalCode))
       );
       for (const r of results) {
         if (r.status === "fulfilled") {
+          if (r.value.stale) seedComplete = false;
           await recordPriceSnapshotsStore(r.value.items, postalCode);
         }
       }
+      return seedComplete;
     } finally {
       inflightSeed.delete(postalCode);
     }
   })();
 
   inflightSeed.set(postalCode, job);
-  await job;
+  return job;
 }
 
 export async function GET(request: NextRequest) {
@@ -99,7 +108,7 @@ async function buildRecords(
   merchants: string[] | undefined
 ): Promise<{ payload: WeeklyRecordsResponse; complete: boolean }> {
   let complete = true;
-  await ensureSeeded(postalCode);
+  if (!(await ensureSeeded(postalCode))) complete = false;
 
   const { activeRows, historyByKey } = await getWeeklyRecordCandidatesStore({
     postalCode,

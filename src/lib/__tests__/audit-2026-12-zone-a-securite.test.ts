@@ -17,7 +17,7 @@ import {
 } from "../ai-key";
 import { clientKeyFromRequest, consumeRateLimit, resetRateLimits } from "../rate-limit";
 import { executeAiTool, maskLoyaltyCardForAiOutput } from "../ai-tools";
-import { GET as imageProxyGET, isPublicIpAddress, isSafePublicHttpsImageUrl } from "../../app/api/image-proxy/route";
+import { GET as imageProxyGET, hostResolvesOnlyToPublicIps, isPublicIpAddress, isSafePublicHttpsImageUrl } from "../../app/api/image-proxy/route";
 import { GET as healthGET } from "../../app/api/health/route";
 import { GET as mcpGET } from "../../app/api/mcp/route";
 import { setProductCacheEntry, productCacheSize, PRODUCT_CACHE_MAX } from "../barcode-service";
@@ -335,5 +335,82 @@ describe("5.A5/5.B6 — service worker : routes sensibles exclues, âge maximal 
 
   it("CACHE_VERSION a été relevée pour purger les anciens caches au déploiement", () => {
     assert.ok(!source.includes('"circulaireqc-v4.5.0"'));
+  });
+});
+
+describe("4.A1 (ronde 2, reste) — image-proxy : résolution DNS stricte, fail-closed avec repli DoH", () => {
+  const fails = async (): Promise<string[]> => {
+    throw new Error("résolution en échec");
+  };
+  const empty = async (): Promise<string[]> => [];
+
+  it("résolution publique via dns.lookup → OK, sans appeler le repli DoH", async () => {
+    let dohCalled = false;
+    const ok = await hostResolvesOnlyToPublicIps("images.example.com", {
+      lookupAll: async () => ["93.184.216.34", "2606:2800:220:1:248:1893:25c8:1946"],
+      doh: async () => {
+        dohCalled = true;
+        return ["93.184.216.34"];
+      },
+    });
+    assert.equal(ok, true);
+    assert.equal(dohCalled, false);
+  });
+
+  it("une IP privée parmi les résultats dns.lookup → refus, sans repli", async () => {
+    let dohCalled = false;
+    const ok = await hostResolvesOnlyToPublicIps("evil.example.com", {
+      lookupAll: async () => ["93.184.216.34", "169.254.169.254"],
+      doh: async () => {
+        dohCalled = true;
+        return ["93.184.216.34"];
+      },
+    });
+    assert.equal(ok, false);
+    assert.equal(dohCalled, false);
+  });
+
+  it("échec dns.lookup + DoH publique → OK", async () => {
+    const ok = await hostResolvesOnlyToPublicIps("images.example.com", {
+      lookupAll: fails,
+      doh: async () => ["1.1.1.1"],
+    });
+    assert.equal(ok, true);
+  });
+
+  it("échec dns.lookup + DoH avec une IP privée → refus", async () => {
+    const ok = await hostResolvesOnlyToPublicIps("evil.example.com", {
+      lookupAll: fails,
+      doh: async () => ["8.8.8.8", "10.0.0.5"],
+    });
+    assert.equal(ok, false);
+  });
+
+  it("double échec (dns + DoH) → refus fail-closed (avant : fail-open, l'hôte passait)", async () => {
+    assert.equal(
+      await hostResolvesOnlyToPublicIps("images.example.com", { lookupAll: fails, doh: fails }),
+      false
+    );
+    assert.equal(
+      await hostResolvesOnlyToPublicIps("images.example.com", { lookupAll: empty, doh: empty }),
+      false
+    );
+  });
+
+  it("un hôte en IP littérale est jugé directement, sans aucune résolution", async () => {
+    let called = false;
+    const resolvers = {
+      lookupAll: async () => {
+        called = true;
+        return ["1.1.1.1"];
+      },
+      doh: async () => {
+        called = true;
+        return ["1.1.1.1"];
+      },
+    };
+    assert.equal(await hostResolvesOnlyToPublicIps("8.8.8.8", resolvers), true);
+    assert.equal(await hostResolvesOnlyToPublicIps("192.168.1.1", resolvers), false);
+    assert.equal(called, false);
   });
 });

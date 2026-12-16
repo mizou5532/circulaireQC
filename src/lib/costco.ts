@@ -478,9 +478,11 @@ async function loadCostcoBundleOnce(postalCode: string): Promise<CostcoLoadResul
       const title = cleanPostTitle(post.title?.rendered ?? "Circulaire Costco Québec");
       // Audit déc. 2026 (§8.3) : la période du titre (« 30 novembre – 6 décembre 2026 ») est la
       // seule source de vérité.
-      // Audit 16 déc. 2026 (5.B3) : à défaut de période, on n'invente PLUS « publication + 7
-      // jours » — la seule date connue est la publication ; le circulaire est marqué
-      // `datesEstimated` et sa fin affichée ne dépasse pas ce qui est su.
+      // Audit 16 déc. 2026 (5.B3), corrigé en ronde 2 (N1) : à défaut de période, la fin ESTIMÉE
+      // est publication + 7 jours (durée typique d'un circulaire hebdomadaire) et le circulaire
+      // est marqué `datesEstimated` — l'estimation est explicite, jamais présentée comme une
+      // vraie date. (Le premier correctif posait fin = publication : le circulaire était classé
+      // expiré dès le lendemain par offer-timing et exclu des Aubaines.)
       const titled = Number.isNaN(postDate.getTime())
         ? null
         : parseCostcoTitlePeriod(title, postDate.toISOString());
@@ -488,7 +490,9 @@ async function loadCostcoBundleOnce(postalCode: string): Promise<CostcoLoadResul
         ? new Date().toISOString()
         : postDate.toISOString();
       const validFrom = titled?.validFrom ?? knownInstant;
-      const validTo = titled?.validTo ?? knownInstant;
+      const validTo =
+        titled?.validTo ??
+        new Date(Date.parse(knownInstant) + 7 * 86_400_000).toISOString();
       const datesEstimated = !titled;
 
       const items = reconcileCostcoItemDates(
@@ -567,15 +571,41 @@ export async function fetchCostcoQuebecFlyers(postalCode: string): Promise<Flyer
   return (await fetchCostcoQuebecFlyersWithStatus(postalCode)).flyers;
 }
 
-export async function fetchCostcoFlyerDetail(
+export interface CostcoFlyerDetail {
+  flyer: FlyerSummary;
+  pages: FlyerPage[];
+  items: FlyerItem[];
+}
+
+export interface CostcoFlyerDetailResult extends CostcoFlyerDetail {
+  /** Ronde 2 (4.B4, reste) : vrai quand le détail vient d'une copie périmée (panne du flux). */
+  stale: boolean;
+}
+
+/**
+ * Ronde 2 (4.B4, reste) : même patron *WithStatus que la liste et la recherche — avant, le
+ * détail jetait le drapeau `stale` du paquet et pouvait être déclaré « complet » alors qu'il
+ * était servi depuis une copie périmée.
+ */
+export async function fetchCostcoFlyerDetailWithStatus(
   flyerId: number,
   postalCode: string
-): Promise<{ flyer: FlyerSummary; pages: FlyerPage[]; items: FlyerItem[] } | null> {
-  const { bundle } = await loadCostcoBundle(postalCode);
+): Promise<CostcoFlyerDetailResult | null> {
+  const { bundle, stale } = await loadCostcoBundle(postalCode);
   const flyer = bundle.flyers.find((f) => f.id === flyerId);
   const items = bundle.itemsByFlyerId.get(flyerId);
   if (!flyer || !items) return null;
-  return { flyer, pages: [], items };
+  return { flyer, pages: [], items, stale };
+}
+
+export async function fetchCostcoFlyerDetail(
+  flyerId: number,
+  postalCode: string
+): Promise<CostcoFlyerDetail | null> {
+  const result = await fetchCostcoFlyerDetailWithStatus(flyerId, postalCode);
+  if (!result) return null;
+  const { flyer, pages, items } = result;
+  return { flyer, pages, items };
 }
 
 export interface CostcoItemsResult {
@@ -632,10 +662,30 @@ export async function searchCostcoQuebecItems(
   return (await searchCostcoQuebecItemsWithStatus(query, postalCode)).items;
 }
 
-export async function fetchCostcoItemDetail(itemId: number, postalCode: string) {
-  const { bundle } = await loadCostcoBundle(postalCode);
+export interface CostcoItemDetailResult<Detail> {
+  detail: Detail;
+  /** Ronde 2 (4.B4, reste) : vrai quand le détail vient d'une copie périmée (panne du flux). */
+  stale: boolean;
+}
+
+export async function fetchCostcoItemDetailWithStatus(
+  itemId: number,
+  postalCode: string
+): Promise<CostcoItemDetailResult<NonNullable<Awaited<ReturnType<typeof buildCostcoItemDetail>>>> | null> {
+  const { bundle, stale } = await loadCostcoBundle(postalCode);
   const it = bundle.itemById.get(itemId);
   if (!it) return null;
+  const detail = buildCostcoItemDetail(it);
+  if (!detail) return null;
+  return { detail, stale };
+}
+
+export async function fetchCostcoItemDetail(itemId: number, postalCode: string) {
+  const result = await fetchCostcoItemDetailWithStatus(itemId, postalCode);
+  return result?.detail ?? null;
+}
+
+function buildCostcoItemDetail(it: FlyerItem) {
 
   const resolvedLink = resolveStoreProductUrl("Costco", it.name);
   const dollarsOff =
