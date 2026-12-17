@@ -19,6 +19,7 @@ import {
   Palette,
   Pencil,
   PiggyBank,
+  RotateCcw,
   Plus,
   ScanBarcode,
   ShieldCheck,
@@ -33,6 +34,7 @@ import { resolveOfferTiming } from "@/lib/offer-timing";
 import { offerPeekFromListItem, type OfferPeek } from "@/lib/offer-navigation";
 import { classifyAisle, convertWeightBadgeText, formatCAD, formatSavings } from "@/lib/pricing";
 import { getAisleEmoji } from "@/lib/search-taxonomy";
+import { countAffected, type ListResetMode } from "@/lib/list-reset";
 import {
   AISLE_ROUTE_PRESETS,
   computeItemNetPricing,
@@ -94,6 +96,8 @@ interface ShoppingListViewProps {
   onTogglePriceMatch: (id: string) => void;
   onRemoveItem: (id: string) => void;
   onClearChecked: () => void;
+  /** 17 déc. 2026 : tout décocher, retirer les cochés ou vider la liste (avec « Annuler »). */
+  onResetList?: (mode: ListResetMode) => void;
   onAddManualItem: (name: string, aisle: GroceryAisle) => void;
   onOpenPriceMatch: (proof: PriceMatchProofData) => void;
   onOpenWallet?: () => void;
@@ -132,6 +136,7 @@ export function ShoppingListView({
   onTogglePriceMatch,
   onRemoveItem,
   onClearChecked,
+  onResetList,
   onAddManualItem,
   onOpenPriceMatch,
   onOpenWallet,
@@ -148,6 +153,7 @@ export function ShoppingListView({
   const [newListColor, setNewListColor] = useState(LIST_COLORS[0].hex);
 
   const [showManageActive, setShowManageActive] = useState(false);
+  const [showResetMenu, setShowResetMenu] = useState(false);
   // V3.5 (P1-16) : confirmation explicite en 2 étapes avant toute action destructrice
   const [pendingConfirm, setPendingConfirm] = useState<{ message: string; confirmLabel: string; run: () => void } | null>(null);
   const askDeleteList = (id: string) => {
@@ -483,6 +489,7 @@ export function ShoppingListView({
                 onClick={() => {
                   setRenameValue(activeList.name);
                   setShowManageActive((v) => !v);
+                  setShowResetMenu(false);
                   setShowCreateForm(false);
                 }}
                 className="rounded-lg p-1 text-[#7F8782] hover:bg-[#EFEAE0] hover:text-[#181C1A] cursor-pointer"
@@ -540,22 +547,104 @@ export function ShoppingListView({
                 Clôturer
               </button>
             )}
-            {stats.checkedCount > 0 && (
+            {items.length > 0 && (
               <button
-                onClick={() =>
-                  setPendingConfirm({
-                    message: `Retirer les ${stats.checkedCount} article${stats.checkedCount > 1 ? "s" : ""} coché${stats.checkedCount > 1 ? "s" : ""} de « ${activeList.name} » ?`,
-                    confirmLabel: "Oui, retirer",
-                    run: onClearChecked,
-                  })
-                }
-                className="rounded-lg border border-[#E5DFD3] px-2.5 py-1.5 text-[11px] font-semibold text-[#535C57] hover:bg-[#FCECE7] hover:text-[#D94E28] cursor-pointer"
+                type="button"
+                onClick={() => {
+                  setShowResetMenu((v) => !v);
+                  setShowManageActive(false);
+                }}
+                aria-expanded={showResetMenu}
+                aria-controls="qc-list-reset-menu"
+                className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-bold cursor-pointer transition ${
+                  showResetMenu
+                    ? "border-[#D94E28]/40 bg-[#FCECE7] text-[#D94E28]"
+                    : "border-[#E5DFD3] bg-white text-[#535C57] hover:bg-[#FCECE7] hover:text-[#D94E28]"
+                }`}
+                title="Tout décocher, retirer les articles cochés ou vider la liste"
               >
-                Retirer cochés
+                <RotateCcw className="h-3.5 w-3.5" />
+                Vider
               </button>
             )}
           </div>
         </div>
+
+        {showResetMenu && items.length > 0 && (
+          <div
+            id="qc-list-reset-menu"
+            role="group"
+            aria-label="Vider ou réinitialiser la liste"
+            className="rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] p-2 space-y-1"
+          >
+            {(
+              [
+                {
+                  mode: "uncheck" as const,
+                  icon: RotateCcw,
+                  label: "Tout décocher",
+                  hint: "Garde les articles pour refaire la même épicerie",
+                },
+                {
+                  mode: "checked" as const,
+                  icon: CheckCircle2,
+                  label: "Retirer les cochés",
+                  hint: "Enlève ce qui est déjà dans le panier",
+                },
+                {
+                  mode: "all" as const,
+                  icon: Trash2,
+                  label: "Vider la liste",
+                  hint: "Retire tous les articles, la liste reste",
+                },
+              ]
+            ).map(({ mode, icon: Icon, label, hint }) => {
+              const n = countAffected(items, mode);
+              const danger = mode === "all";
+              const run = () => {
+                if (onResetList) onResetList(mode);
+                else if (mode === "checked") onClearChecked();
+                setShowResetMenu(false);
+              };
+              const available = n > 0 && (Boolean(onResetList) || mode === "checked");
+              return (
+                <button
+                  key={mode}
+                  type="button"
+                  disabled={!available}
+                  onClick={run}
+                  className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition ${
+                    available
+                      ? danger
+                        ? "cursor-pointer hover:bg-[#FCECE7]"
+                        : "cursor-pointer hover:bg-[#EFEAE0]"
+                      : "cursor-not-allowed opacity-45"
+                  }`}
+                >
+                  <Icon
+                    className={`h-4 w-4 shrink-0 ${danger ? "text-[#D94E28]" : "text-[#114B3C]"}`}
+                  />
+                  <span className="min-w-0 flex-1">
+                    <span
+                      className={`block text-xs font-extrabold ${
+                        danger ? "text-[#D94E28]" : "text-[#181C1A]"
+                      }`}
+                    >
+                      {label}
+                      {n > 0 && (
+                        <span className="ml-1 font-mono font-bold text-[#7F8782] tabular-nums">({n})</span>
+                      )}
+                    </span>
+                    <span className="block text-[11px] text-[#535C57]">{hint}</span>
+                  </span>
+                </button>
+              );
+            })}
+            <p className="px-2.5 pt-1 text-[11px] text-[#7F8782]">
+              Tu pourras annuler pendant quelques secondes. Pour effacer la liste elle-même : crayon ✏️ → Supprimer.
+            </p>
+          </div>
+        )}
 
         {/* Inline Active List Customization Panel (Rename, Color, Hide, Delete) */}
         {pendingConfirm && (

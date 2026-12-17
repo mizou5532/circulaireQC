@@ -45,6 +45,7 @@ import {
   type FlyerDeviceNavPrefs,
 } from "@/lib/flyer-gestures";
 import { removeWithUndo, restoreRemoved } from "@/lib/undo-remove";
+import { applyListReset, countAffected, resetToastMessage, restoreListItems, type ListResetMode } from "@/lib/list-reset";
 import { resolveFavoriteComparisonPlan } from "@/lib/favorite-filters";
 import { describePriceCondition } from "@/lib/offer-pricing";
 import { classifyAisle, formatCAD, formatUnitBadge } from "@/lib/pricing";
@@ -1767,6 +1768,29 @@ export function AppShell() {
     setActiveTab("budget");
   }, [activeList, listMetrics, updateProfile, showToast]);
 
+  // 17 déc. 2026 : vider / tout décocher / retirer les cochés, avec « Annuler » pendant 7 s.
+  const handleResetList = useCallback(
+    (mode: ListResetMode) => {
+      const listId = activeList.id;
+      const snapshot = activeList.items;
+      const count = countAffected(snapshot, mode);
+      if (count === 0) return;
+      updateActiveListItems((items) => applyListReset(items, mode));
+      showUndoToast(resetToastMessage(mode, count), () => {
+        updateProfile((prev) => {
+          const lists = restoreListItems(prev.shoppingLists ?? [], listId, snapshot);
+          const active = lists.find((l) => l.id === prev.activeListId);
+          return {
+            ...prev,
+            shoppingLists: lists,
+            shoppingList: active ? active.items : prev.shoppingList,
+          };
+        });
+      });
+    },
+    [activeList, updateActiveListItems, updateProfile, showUndoToast]
+  );
+
   // V4 (Combo D) : quand FlyerViewer est ouvert, il embarque son propre dock droit (Ma Liste + Inspecteur),
   // donc on masque la barre latérale externe pour éviter toute double liste côte à côte.
   const isFlyerViewerOpen =
@@ -1838,7 +1862,8 @@ export function AppShell() {
       ),
     onRemoveItem: (id: string) =>
       updateActiveListItems((items) => items.filter((i) => i.id !== id)),
-    onClearChecked: () => updateActiveListItems((items) => items.filter((i) => !i.checked)),
+    onClearChecked: () => handleResetList("checked"),
+    onResetList: (mode: ListResetMode) => handleResetList(mode),
     onAddManualItem: (name: string, aisle: GroceryAisle) =>
       updateActiveListItems((items) => [
         {
