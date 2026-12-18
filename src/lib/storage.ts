@@ -5,6 +5,12 @@ import type { FlyerItem, RegularPriceObservationInput, UserProfileState } from "
 import { mapWithConcurrency } from "./async-tools";
 import { regularObservationsToFlyerItems } from "./regular-prices";
 import { getIsoWeekKey } from "./week-key";
+import { canonicalizeQuebecMerchant } from "./product-matcher";
+import {
+  canonicalizeMerchantRows,
+  countDistinctMerchants,
+  filterRowsByMerchants,
+} from "./snapshot-merchants";
 
 let supabaseClient: SupabaseClient | null = null;
 
@@ -135,7 +141,7 @@ export async function recordPriceSnapshotsStore(
       flyer_id: it.flyerId,
       flyer_item_id: it.id,
       merchant_id: it.merchantId ?? null,
-      merchant_name: it.merchant,
+      merchant_name: canonicalizeQuebecMerchant(it.merchant),
       product_name: it.name,
       normalized_key: it.normalizedKey,
       brand: it.brand ?? null,
@@ -233,7 +239,7 @@ export async function getRegularPriceStatsStore(): Promise<{
   return {
     totalRegularSnapshots: count ?? rows.length,
     distinctProducts: new Set(rows.map((r) => r.normalized_key)).size,
-    distinctMerchants: new Set(rows.map((r) => r.merchant_name)).size,
+    distinctMerchants: countDistinctMerchants(rows.map((r) => r.merchant_name)),
     lastObservedAt: rows[0]?.observed_at ?? null,
     backend: "supabase",
   };
@@ -260,7 +266,7 @@ export async function getRealSnapshotsForKeyStore(
     return sqlite.getRealSnapshotsForKey(normalizedKey, fallbackKeyword);
   }
 
-  const exactRows = (exact ?? []) as sqlite.RealSnapshotRow[];
+  const exactRows = canonicalizeMerchantRows((exact ?? []) as sqlite.RealSnapshotRow[]);
   if (exactRows.length >= 6 || !fallbackKeyword) return exactRows;
 
   // Require at least 2 meaningful tokens (never match a single generic word like "poulet"!)
@@ -281,7 +287,7 @@ export async function getRealSnapshotsForKeyStore(
     .order("observed_at", { ascending: true })
     .limit(160);
 
-  const broadRows = (broad ?? []) as sqlite.RealSnapshotRow[];
+  const broadRows = canonicalizeMerchantRows((broad ?? []) as sqlite.RealSnapshotRow[]);
   return broadRows.length > exactRows.length ? broadRows : exactRows;
 }
 
@@ -318,7 +324,7 @@ export async function getDatabaseSummaryStatsStore(): Promise<{
 
   return {
     totalSnapshots: count ?? rows.length,
-    distinctMerchants: new Set(rows.map((r) => r.merchant_name)).size,
+    distinctMerchants: countDistinctMerchants(rows.map((r) => r.merchant_name)),
     distinctWeeks: new Set(rows.map((r) => r.observed_week)).size,
     lastObservedAt: rows[0]?.observed_at ?? null,
     backend: "supabase",
@@ -396,7 +402,9 @@ export async function getTopWeeklyDealsStore(params: {
     return sqlite.getTopWeeklyDeals(params);
   }
 
-  const rawRows = sortSnapshotDealCandidates(data as sqlite.SnapshotDealRow[]);
+  const rawRows = sortSnapshotDealCandidates(
+    canonicalizeMerchantRows(data as sqlite.SnapshotDealRow[])
+  );
   const seenKeys = new Set<string>();
   const storeCounts = new Map<string, number>();
   const diversified: sqlite.SnapshotDealRow[] = [];
@@ -490,10 +498,10 @@ export async function getWeeklyRecordCandidatesStore(params: {
     seenIds.add(row.flyer_item_id);
     rawRows.push(row);
   }
+  rawRows = canonicalizeMerchantRows(rawRows);
 
   if (params.merchants && params.merchants.length > 0) {
-    const allowed = new Set(params.merchants.map((m) => m.toLowerCase().trim()));
-    rawRows = rawRows.filter((r) => allowed.has(r.merchant_name.toLowerCase().trim()));
+    rawRows = filterRowsByMerchants(rawRows, params.merchants);
   }
 
   // Fair round-robin balancing across banners so NO single 400-item banner pushes out Maxi/Super C/IGA/Metro
@@ -540,7 +548,7 @@ export async function getWeeklyRecordCandidatesStore(params: {
       .limit(2500);
 
     if (!histError && histData) {
-      for (const h of histData as sqlite.RecordHistoryPoint[]) {
+      for (const h of canonicalizeMerchantRows(histData as sqlite.RecordHistoryPoint[])) {
         const arr = historyByKey.get(h.normalized_key) ?? [];
         arr.push(h);
         historyByKey.set(h.normalized_key, arr);
@@ -603,7 +611,7 @@ export async function getPriceHistoryForKeysStore(
       .order("merchant_name", { ascending: true })
       .limit(ROW_LIMIT);
     if (error) return null;
-    const rows = (data ?? []) as sqlite.RecordHistoryPoint[];
+    const rows = canonicalizeMerchantRows((data ?? []) as sqlite.RecordHistoryPoint[]);
     if (rows.length >= ROW_LIMIT && batch.length > 1) {
       const mid = Math.ceil(batch.length / 2);
       const [left, right] = await Promise.all([

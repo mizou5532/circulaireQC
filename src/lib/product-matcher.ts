@@ -249,6 +249,16 @@ export function merchantCanonicalKey(merchant: string): string {
   return normalizeSearchText(canonicalizeQuebecMerchant(merchant));
 }
 
+/**
+ * Chaîne d'une bannière : Familiprix, Familiprix Extra, Clinique et Santé publient le même
+ * circulaire et comptent pour une seule chaîne. Les autres bannières restent distinctes.
+ */
+export function merchantChainKey(merchant: string): string {
+  const key = merchantCanonicalKey(merchant);
+  if (/^familiprix\b/.test(key)) return "familiprix";
+  return key;
+}
+
 const QC_BRAND_DEFINITIONS: Array<{ key: string; label: string; patterns: RegExp[] }> = [
   { key: "la cage", label: "La Cage", patterns: [/\bla cage\b/] },
   { key: "gay lea", label: "Gay Lea", patterns: [/\bgay lea\b/] },

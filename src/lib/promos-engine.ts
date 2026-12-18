@@ -14,7 +14,7 @@ import {
   parseNormalizedUnit,
 } from "./pricing";
 import { offerScore10 } from "./offer-score";
-import { canonicalizeQuebecMerchant, merchantCanonicalKey } from "./product-matcher";
+import { canonicalizeQuebecMerchant, merchantChainKey } from "./product-matcher";
 import { resolveHighResBannerLogo } from "./search-taxonomy";
 import { getProductSeasonality } from "./seasonality-qc";
 import {
@@ -272,9 +272,7 @@ function liveItemToCandidateRow(it: FlyerItem): UnifiedCandidateRow {
  * Maxwell House ×2). Les autres bannières restent distinctes (Bonichoix ≠ Tradition).
  */
 export function promoChainKey(merchant: string): string {
-  const key = merchantCanonicalKey(merchant);
-  if (/^familiprix\b/.test(key)) return "familiprix";
-  return key;
+  return merchantChainKey(merchant);
 }
 
 export function buildWeeklyPromosReport(params: {

@@ -11,6 +11,12 @@ import type {
   UserProfileState,
 } from "./types";
 import { getIsoWeekKey } from "./week-key";
+import { canonicalizeQuebecMerchant } from "./product-matcher";
+import {
+  canonicalizeMerchantRows,
+  countDistinctMerchants,
+  filterRowsByMerchants,
+} from "./snapshot-merchants";
 
 const DATA_DIR = process.env.VERCEL ? "/tmp" : path.join(process.cwd(), "data");
 const DB_PATH = path.join(DATA_DIR, "circulaireqc.db");
@@ -126,7 +132,7 @@ export function recordPriceSnapshots(items: FlyerItem[], postalCode: string): nu
         item.flyerId,
         item.id,
         item.merchantId ?? null,
-        item.merchant,
+        canonicalizeQuebecMerchant(item.merchant),
         item.name,
         item.normalizedKey,
         item.brand ?? null,
@@ -187,7 +193,7 @@ export function getRealSnapshotsForKey(normalizedKey: string, fallbackKeyword?: 
     .all(normalizedKey) as unknown as RealSnapshotRow[];
 
   if (exact.length >= 6 || !fallbackKeyword) {
-    return exact;
+    return canonicalizeMerchantRows(exact);
   }
 
   // Require AT LEAST 2 meaningful tokens to prevent matching e.g. "%poulet%" to soup or whole farm chicken
@@ -199,7 +205,7 @@ export function getRealSnapshotsForKey(normalizedKey: string, fallbackKeyword?: 
     .filter((w) => w.length >= 3 && !["les", "des", "pour", "avec", "sans", "ou"].includes(w))
     .slice(0, 3);
 
-  if (tokens.length < 2) return exact;
+  if (tokens.length < 2) return canonicalizeMerchantRows(exact);
 
   const p1 = `%${tokens[0]}%`;
   const p2 = `%${tokens[1]}%`;
@@ -213,7 +219,15 @@ export function getRealSnapshotsForKey(normalizedKey: string, fallbackKeyword?: 
     )
     .all(p1, p2) as unknown as RealSnapshotRow[];
 
-  return broad.length > exact.length ? broad : exact;
+  return canonicalizeMerchantRows(broad.length > exact.length ? broad : exact);
+}
+
+/** Audit 18 déc. 2026 (B) : magasins distincts comptés sous leur nom officiel (comme Supabase). */
+function countDistinctMerchantsWhere(db: DatabaseSync, where: string): number {
+  const names = db
+    .prepare(`SELECT DISTINCT merchant_name FROM price_snapshots WHERE ${where}`)
+    .all() as unknown as Array<{ merchant_name: string }>;
+  return countDistinctMerchants(names.map((n) => n.merchant_name));
 }
 
 export function getRegularPriceStats(): {
@@ -243,7 +257,7 @@ export function getRegularPriceStats(): {
   return {
     totalRegularSnapshots: Number(row?.totalRegularSnapshots ?? 0),
     distinctProducts: Number(row?.distinctProducts ?? 0),
-    distinctMerchants: Number(row?.distinctMerchants ?? 0),
+    distinctMerchants: countDistinctMerchantsWhere(db, "flyer_id = 0"),
     lastObservedAt: row?.lastObservedAt ?? null,
   };
 }
@@ -282,7 +296,7 @@ export function getDatabaseSummaryStats(): {
 
   return {
     totalSnapshots: Number(row?.totalSnapshots ?? 0),
-    distinctMerchants: Number(row?.distinctMerchants ?? 0),
+    distinctMerchants: countDistinctMerchantsWhere(db, "flyer_id > 0"),
     distinctWeeks: Number(row?.distinctWeeks ?? 0),
     lastObservedAt: row?.lastObservedAt ?? null,
   };
@@ -343,11 +357,11 @@ export function getTopWeeklyDeals(params: {
     LIMIT 300
   `;
 
-  const rawRows = (
-    whereAisle
+  const rawRows = canonicalizeMerchantRows(
+    (whereAisle
       ? db.prepare(sql).all(cleanPostal, nowIso, params.aisle!)
-      : db.prepare(sql).all(cleanPostal, nowIso)
-  ) as unknown as SnapshotDealRow[];
+      : db.prepare(sql).all(cleanPostal, nowIso)) as unknown as SnapshotDealRow[]
+  );
 
   // Diversify across products & stores (max 1 per normalized_key, max 4 per merchant)
   const seenKeys = new Set<string>();
@@ -419,11 +433,12 @@ export function getWeeklyRecordCandidates(params: {
     LIMIT 2400
   `;
 
-  let rawRows = db.prepare(activeSql).all(cleanPostal, nowIso) as unknown as SnapshotDealRow[];
+  let rawRows = canonicalizeMerchantRows(
+    db.prepare(activeSql).all(cleanPostal, nowIso) as unknown as SnapshotDealRow[]
+  );
 
   if (params.merchants && params.merchants.length > 0) {
-    const allowed = new Set(params.merchants.map((m) => m.toLowerCase().trim()));
-    rawRows = rawRows.filter((r) => allowed.has(r.merchant_name.toLowerCase().trim()));
+    rawRows = filterRowsByMerchants(rawRows, params.merchants);
   }
 
   // Fair round-robin balancing across banners
@@ -469,8 +484,9 @@ export function getWeeklyRecordCandidates(params: {
          LIMIT 2500`
       )
       .all(...uniqueKeys) as unknown as RecordHistoryPoint[];
+    const histRowsCanon = canonicalizeMerchantRows(histRows);
 
-    for (const h of histRows) {
+    for (const h of histRowsCanon) {
       const arr = historyByKey.get(h.normalized_key) ?? [];
       arr.push(h);
       historyByKey.set(h.normalized_key, arr);
@@ -516,7 +532,7 @@ export function getPriceHistoryForKeys(
         ...batch,
         ...(options.observedBefore ? [options.observedBefore] : [])
       ) as unknown as RecordHistoryPoint[];
-    for (const h of rows) {
+    for (const h of canonicalizeMerchantRows(rows)) {
       const arr = historyByKey.get(h.normalized_key) ?? [];
       arr.push(h);
       historyByKey.set(h.normalized_key, arr);

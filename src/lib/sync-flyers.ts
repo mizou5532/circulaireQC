@@ -1,6 +1,11 @@
 import crypto from "crypto";
 import { classifyFlyerSchedule } from "./offer-timing";
-import { merchantCanonicalKey } from "./product-matcher";
+import { getBannerRank } from "./flipp";
+import {
+  canonicalizeQuebecMerchant,
+  merchantCanonicalKey,
+  merchantChainKey,
+} from "./product-matcher";
 import type { FlyerItem, FlyerSummary } from "./types";
 
 const PRIORITY_ENRICH_AISLES = new Set([
@@ -45,6 +50,9 @@ export function verifySyncFlyersSecret(
  *   pour qu'une enseigne à plusieurs cahiers n'écrase pas Maxi/Super C/IGA/Metro/Costco ;
  * - Complète ensuite jusqu'à `limit` avec au plus 2 circulaires en cours + 1 à venir par enseigne ;
  * - Ignore les circulaires expirés.
+ * Audit 18 déc. 2026 (A) : les grosses bannières (Maxi, Super C, IGA, Metro, Costco…) passent
+ * avant les petites (avant : tri par numéro, IGA, Costco et Pharmaprix tombaient hors du plafond),
+ * et les bannières sœurs Familiprix (même circulaire) ne prennent qu'une place.
  */
 export function selectFlyersForHistorySync(
   flyers: FlyerSummary[],
@@ -55,7 +63,11 @@ export function selectFlyersForHistorySync(
     .filter((f) => f.isMajorQuebecGrocery)
     .map((flyer) => ({ flyer, sched: classifyFlyerSchedule(flyer) }))
     .filter((entry) => entry.sched.temporalStatus !== "expired")
-    .sort((a, b) => a.sched.sortRank - b.sched.sortRank || a.flyer.id - b.flyer.id);
+    .map((entry) => ({ ...entry, rank: getBannerRank(canonicalizeQuebecMerchant(entry.flyer.merchant)) }))
+    .sort(
+      (a, b) =>
+        a.rank - b.rank || a.sched.sortRank - b.sched.sortRank || a.flyer.id - b.flyer.id
+    );
 
   const selected: FlyerSummary[] = [];
   const seenIds = new Set<number>();
@@ -65,7 +77,7 @@ export function selectFlyersForHistorySync(
   const seenMerchantsPass1 = new Set<string>();
   for (const { flyer, sched } of eligible) {
     if (selected.length >= safeLimit) break;
-    const mk = merchantCanonicalKey(flyer.merchant) || flyer.merchant.toLowerCase().trim();
+    const mk = merchantChainKey(flyer.merchant) || flyer.merchant.toLowerCase().trim();
     if (seenMerchantsPass1.has(mk)) continue;
     seenMerchantsPass1.add(mk);
     seenIds.add(flyer.id);
@@ -78,7 +90,7 @@ export function selectFlyersForHistorySync(
   for (const { flyer, sched } of eligible) {
     if (selected.length >= safeLimit) break;
     if (seenIds.has(flyer.id)) continue;
-    const mk = merchantCanonicalKey(flyer.merchant) || flyer.merchant.toLowerCase().trim();
+    const mk = merchantChainKey(flyer.merchant) || flyer.merchant.toLowerCase().trim();
     const slotKey = `${mk}::${sched.isUpcoming ? "up" : "act"}`;
     const maxPerSlot = sched.isUpcoming ? 1 : 2;
     const currentCount = slotCounts.get(slotKey) ?? 0;

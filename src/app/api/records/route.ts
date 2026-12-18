@@ -1,3 +1,4 @@
+import { merchantCanonicalKey } from "@/lib/product-matcher";
 import { NextRequest, NextResponse } from "next/server";
 import {
   fetchFlyerDetailWithStatus,
@@ -155,7 +156,7 @@ async function buildRecords(
         }),
     ]);
     const merchantAllowedSet = merchants?.length
-      ? new Set(merchants.map((m) => m.toLowerCase()))
+      ? new Set(merchants.map((m) => merchantCanonicalKey(m)))
       : null;
 
     for (const live of [...halalLive, ...zabihaLive]) {
@@ -163,7 +164,7 @@ async function buildRecords(
       if (containsPorkOrAlcohol(`${live.name} ${live.description ?? ""} ${live.saleStory ?? ""}`)) {
         continue;
       }
-      if (merchantAllowedSet && !merchantAllowedSet.has(live.merchant.toLowerCase())) {
+      if (merchantAllowedSet && !merchantAllowedSet.has(merchantCanonicalKey(live.merchant))) {
         continue;
       }
       if (!itemPool.has(live.id)) {

@@ -212,7 +212,8 @@ function computeFlyerStatus(validFrom: string, validTo: string, availableFrom: s
   return "active";
 }
 
-function getBannerRank(merchant: string): number {
+/** Rang d'importance d'une bannière québécoise (0 = la plus importante, 999 = hors liste). */
+export function getBannerRank(merchant: string): number {
   const low = merchant.toLowerCase();
   const idx = MAJOR_QUEBEC_BANNERS.findIndex((b) => low.includes(b));
   return idx === -1 ? 999 : idx;
