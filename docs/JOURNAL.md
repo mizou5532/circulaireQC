@@ -159,6 +159,7 @@ Une entrée : `## AAAA-MM-JJ HH:MM — titre`, puis 2 à 5 lignes.
 
 
 ## 2026-12-18 — Liste d'idées A + B + F (choix du propriétaire : A B E F)
+- A : plafond de la mise à jour auto 24 → 30 circulaires par région (≈ 8 s par région, sous la limite de 55 s). Simulation sur la vraie liste du 18 déc. (50 bannières) : Maxi, Super C, IGA, Metro, Provigo, Walmart, Adonis, Costco, Jean Coutu, Pharmaprix passent en premier.
 - A : `selectFlyersForHistorySync` trie par importance de bannière (`getBannerRank` sur le nom officiel) avant la date ; Familiprix et ses bannières sœurs = une seule place (`merchantChainKey`, partagé avec `promoChainKey`). Avant : tri par numéro, plafond de 24 toujours atteint, IGA, Costco et Pharmaprix absents de la mise à jour auto.
 - B : `snapshot-merchants.ts` ; les prix sont enregistrés et relus sous le nom officiel du magasin (Supabase et SQLite) ; filtre des magasins favoris et compteurs par nom officiel ; Halal en direct des Records aussi. Aucune ligne de la base modifiée.
 - F : Next 16.5.3, React 19.3.1, Tailwind 4.3.5, supabase-js 2.120.1, lucide 1.94.0, minimatch (faille faible) corrigé. zxing-wasm reste à 3.1.8 exact : `public/wasm/zxing_reader.wasm` doit être le même fichier que la bibliothèque (le test du lecteur de code-barres échoue sinon).

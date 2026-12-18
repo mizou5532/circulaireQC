@@ -36,7 +36,7 @@ jobs:
               -X POST "${{ vars.CIRCULAIREQC_URL }}/api/sync-flyers" \
               -H "Content-Type: application/json" \
               "${AUTH_ARGS[@]}" \
-              -d "{\"postalCode\":\"$POSTAL\",\"limit\":24,\"enrichLimit\":80}"; then
+              -d "{\"postalCode\":\"$POSTAL\",\"limit\":30,\"enrichLimit\":80}"; then
               echo "::warning::Mise à jour ratée pour $POSTAL"
               FAILED="$FAILED $POSTAL"
             fi
