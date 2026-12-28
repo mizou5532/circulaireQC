@@ -14,7 +14,9 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 import { Check, ChevronDown, ChevronLeft, ChevronRight, Plus, TrendingDown } from "lucide-react";
+import { useBackToClose } from "@/lib/back-layers";
 import { isHalalBadgedDeal } from "@/lib/deal-filters";
 import { formatCAD, formatUnitBadge } from "@/lib/pricing";
 import { analyzeProductAnatomy } from "@/lib/product-anatomy";
@@ -537,6 +539,51 @@ export function useModalFocus() {
     }
   };
   return [ref, keepFocus] as const;
+}
+
+/** Page plein écran posée par-dessus le site (Cartes, Réglages, Scanner). Échap et le bouton Retour la ferment. */
+export function VtLayer({
+  label,
+  className = "",
+  onClose,
+  children,
+}: {
+  label: string;
+  className?: string;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  const [ref, keepFocus] = useModalFocus();
+  useBackToClose(onClose);
+  return createPortal(
+    <div
+      ref={ref}
+      className={`vt-layer ${className}`}
+      role="dialog"
+      aria-modal="true"
+      aria-label={label}
+      tabIndex={-1}
+      onKeyDown={(e) => {
+        // Une fenêtre ouverte par-dessus gère ses propres touches.
+        if (e.defaultPrevented || (e.target as Element).closest('dialog, [aria-modal="true"]') !== e.currentTarget) return;
+        if (e.key === "Escape") {
+          e.stopPropagation();
+          onClose();
+        } else keepFocus(e);
+      }}
+    >
+      <div className="vt-layer-in">{children}</div>
+    </div>,
+    document.fullscreenElement ?? document.body
+  );
+}
+
+export function VtSwitch({ label, checked, onChange }: { label: string; checked: boolean; onChange: (next: boolean) => void }) {
+  return (
+    <button type="button" className="vt-switch" role="switch" aria-checked={checked} aria-label={label} onClick={() => onChange(!checked)}>
+      <i />
+    </button>
+  );
 }
 
 /** Fenêtre qui monte du bas au téléphone, au centre sur ordinateur. Échap et clic à côté la ferment. */

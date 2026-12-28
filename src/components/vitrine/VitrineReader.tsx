@@ -35,10 +35,11 @@ import {
 } from "lucide-react";
 import { nextStripZoom } from "@/lib/flyer-strip";
 import { formatPageList } from "@/lib/flyer-pages";
+import { loadReaderLayout, saveReaderLayout, type ReaderLayout } from "@/lib/reader-layout";
 import type { FlyerItem, GroceryAisle } from "@/lib/types";
 import { calmText, displayProductName, plainLabel, shortDay, weekSentence } from "@/lib/vitrine-format";
 import { useFlyerReader, type FlyerViewerProps } from "../reader/useFlyerReader";
-import { FlyerStrip, type StripLayout, type StripMarks } from "./FlyerStrip";
+import { FlyerStrip, type StripMarks } from "./FlyerStrip";
 import { MerchantLogo, ProductCard, VtChip, VtSegment, VtSelect, VtSheet } from "./parts";
 import { ReaderProduct } from "./ReaderProduct";
 import { useWideScreen } from "./useWideScreen";
@@ -56,17 +57,6 @@ const AISLES: GroceryAisle[] = [
   "Pharmacie & maison",
 ];
 type Chip = "all" | "deals8" | "halal" | "quebec" | GroceryAisle;
-
-/** Disposition des pages choisie sur cet appareil : jamais synchronisée (un ordinateur n'est pas un téléphone). */
-const LAYOUT_KEY = "circulaireqc_vitrine_reader_v1";
-function savedLayout(): StripLayout | null {
-  try {
-    const v = window.localStorage.getItem(LAYOUT_KEY);
-    return v === "row" || v === "stack" ? v : null;
-  } catch {
-    return null;
-  }
-}
 
 const offers = (n: number) => `${n} ${n > 1 ? "offres" : "offre"}`;
 
@@ -153,8 +143,8 @@ export function VitrineReader(props: FlyerViewerProps) {
   } = reader;
 
   const wide = useWideScreen();
-  const [chosenLayout, setChosenLayout] = useState<StripLayout | null>(savedLayout);
-  const layout: StripLayout = chosenLayout ?? (wide ? "row" : "stack");
+  const [chosenLayout, setChosenLayout] = useState<ReaderLayout | null>(loadReaderLayout);
+  const layout: ReaderLayout = chosenLayout ?? (wide ? "row" : "stack");
   const [quebecOnly, setQuebecOnly] = useState(false);
   const [optionsOpen, setOptionsOpen] = useState(false);
   const grid = viewMode === "grid";
@@ -223,13 +213,9 @@ export function VitrineReader(props: FlyerViewerProps) {
   );
   const reportZoom = useCallback((z: number) => handleCameraChange(z, { x: 0, y: 0 }), [handleCameraChange]);
   const chooseLayout = () => {
-    const next: StripLayout = layout === "row" ? "stack" : "row";
+    const next: ReaderLayout = layout === "row" ? "stack" : "row";
     setChosenLayout(next);
-    try {
-      window.localStorage.setItem(LAYOUT_KEY, next);
-    } catch {
-      // Navigation privée : la disposition vaut pour cette visite.
-    }
+    saveReaderLayout(next);
   };
 
   const focusId = focusedMatchItem?.id ?? spotlightItemId;

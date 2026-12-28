@@ -232,6 +232,7 @@ function mergeProfileDefaults(raw: Partial<UserProfileState>): UserProfileState 
  */
 const loadBarcodeScanner = () => import("./BarcodeScannerModal").then((m) => m.BarcodeScannerModal);
 const loadSettingsModal = () => import("./SettingsModal").then((m) => m.SettingsModal);
+const loadVitrineSettings = () => import("./vitrine/VitrineSettings").then((m) => m.VitrineSettings);
 const loadProductModal = () => import("./ProductModal").then((m) => m.ProductModal);
 // Aperçu d'offre : chargé à la première offre ouverte (et d'avance, comme la fiche), selon le style.
 const loadOfferQuickLook = () => import("./OfferQuickLook").then((m) => m.OfferQuickLook);
@@ -287,6 +288,7 @@ function buildManualEntry(name: string, aisle: GroceryAisle): ShoppingListItem {
 }
 const BarcodeScannerModal = dynamic(loadBarcodeScanner, { ssr: false });
 const SettingsModal = dynamic(loadSettingsModal, { ssr: false, loading: () => <SettingsLoading /> });
+const VitrineSettings = dynamic(loadVitrineSettings, { ssr: false, loading: () => <VitrineLayerLoading /> });
 const ProductModal = dynamic(loadProductModal, { ssr: false });
 const OfferQuickLook = dynamic(loadOfferQuickLook, { ssr: false });
 const VitrineQuickLook = dynamic(loadVitrineQuickLook, { ssr: false });
@@ -329,6 +331,7 @@ const loadCurrentProof = (): Promise<unknown> => (isVitrinePage() ? loadVitrineP
 const loadCurrentFavorites = (): Promise<unknown> => (isVitrinePage() ? loadVitrineFavorites() : loadFavoritesView());
 const loadCurrentBudget = (): Promise<unknown> => (isVitrinePage() ? loadVitrineBudget() : loadBudgetView());
 const loadCurrentWallet = (): Promise<unknown> => (isVitrinePage() ? loadVitrineWallet() : loadLoyaltyWallet());
+const loadCurrentSettings = (): Promise<unknown> => (isVitrinePage() ? loadVitrineSettings() : loadSettingsModal());
 const LAZY_PRELOADS: Array<() => Promise<unknown>> = [
   loadCurrentReader,
   loadCurrentList,
@@ -340,7 +343,7 @@ const LAZY_PRELOADS: Array<() => Promise<unknown>> = [
   loadCurrentFavorites,
   loadCurrentPlanner,
   loadCurrentBudget,
-  loadSettingsModal,
+  loadCurrentSettings,
   loadCurrentSplit,
   loadCurrentWallet,
   loadBarcodeScanner,
@@ -350,7 +353,7 @@ const LAZY_PRELOADS: Array<() => Promise<unknown>> = [
 // petit message s'affiche pendant le chargement au lieu d'un écran qui ne bouge pas).
 let settingsPreload: Promise<unknown> | null = null;
 function preloadSettingsModal() {
-  if (!settingsPreload) settingsPreload = loadSettingsModal().catch(() => (settingsPreload = null));
+  if (!settingsPreload) settingsPreload = loadCurrentSettings().catch(() => (settingsPreload = null));
 }
 const settingsPreloadProps = {
   onPointerEnter: preloadSettingsModal,
@@ -366,6 +369,15 @@ function SettingsLoading() {
       <div role="status" className="rounded-xl bg-white px-4 py-3 text-sm font-bold text-[#114B3C] shadow-lg">
         Ouverture des réglages…
       </div>
+    </div>
+  );
+}
+
+/** Page vide de la bonne couleur pendant le téléchargement : la vraie prend sa place sans clignoter. */
+function VitrineLayerLoading() {
+  return (
+    <div className="vt-layer" role="status">
+      <span className="sr-only">Ouverture…</span>
     </div>
   );
 }
@@ -2071,6 +2083,136 @@ export function AppShell() {
         return { ...prev, loyaltyWallet: wallet };
       })
     );
+  };
+
+  /* ---------- Réglages : gestes communs aux deux fenêtres (Vitrine et les autres styles) ---------- */
+
+  const updateAppearance = (patch: Partial<UserAppearanceSettings>) => {
+    updateProfile((prev) => ({
+      ...prev,
+      appearance: normalizeAppearance({
+        ...normalizeAppearance(prev.appearance),
+        ...patch,
+      }),
+    }));
+    if (patch.sidebarPosition === "hidden") {
+      setShowDesktopDrawer(false);
+    } else if (patch.sidebarPosition === "left" || patch.sidebarPosition === "right") {
+      setShowDesktopDrawer(true);
+    }
+  };
+
+  const changePostalCode = (code: string) => {
+    const clean = code.toUpperCase().replace(/[^A-Z0-9]/g, "");
+    if (/^[A-Z]\d[A-Z]\d[A-Z]\d$/.test(clean)) {
+      updateProfile((prev) => ({ ...prev, postalCode: clean }));
+      setSelectedFlyer(null);
+      setPendingFlyerId(null);
+      setSplitViewActive(false);
+      showToast(`Code postal mis à jour : ${clean}`);
+    } else {
+      showToast("Format invalide (exemple : H2X1Y4)");
+    }
+  };
+
+  const linkSyncCode = async (code: string) => {
+    try {
+      const res = await fetch(`/api/profile?code=${encodeURIComponent(code)}`);
+      if (!res.ok) {
+        return { ok: false, message: "Code introuvable sur le serveur." };
+      }
+      const data = (await res.json()) as { exists: boolean; profile?: UserProfileState };
+      if (data.exists && data.profile) {
+        const merged = {
+          ...mergeProfileDefaults(data.profile),
+          syncLinkedAt: new Date().toISOString(),
+        };
+        serverBaseUpdatedAtRef.current = data.profile.updatedAt;
+        profileRef.current = merged;
+        lastFlushedUpdatedAtRef.current = merged.updatedAt;
+        cloudSyncReadyRef.current = true;
+        setProfile(merged);
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+        const lists = (merged.shoppingLists ?? []).length;
+        return { ok: true, message: `Synchronisé ! ${lists} ${lists > 1 ? "listes chargées" : "liste chargée"}.` };
+      }
+      return { ok: false, message: "Profil introuvable." };
+    } catch {
+      return { ok: false, message: "Erreur de connexion au serveur." };
+    }
+  };
+
+  const importProfile = (raw: Partial<UserProfileState>) => {
+    if (!raw || typeof raw !== "object") {
+      return { ok: false, message: "Format de sauvegarde invalide." };
+    }
+    const merged = mergeProfileDefaults({
+      ...raw,
+      syncCode: profile.syncCode,
+      updatedAt: new Date().toISOString(),
+    });
+    commitProfileImmediately(() => merged, { forceOverwrite: true });
+    showToast("Sauvegarde restaurée avec succès !");
+    return {
+      ok: true,
+      message: `Restauré : ${(merged.shoppingLists ?? []).length} liste(s), ${(merged.loyaltyWallet ?? []).length} carte(s), thème appliqué.`,
+    };
+  };
+
+  const updateAiAccess = async (nextAi: AiAccessConfig) => {
+    // Audit 16 déc. (3.1) : rotation de clé = l'ANCIENNE clé sert de preuve au serveur.
+    const previousAiKey = profileRef.current.aiAccess?.apiKey;
+    const nextProfile: UserProfileState = {
+      ...profileRef.current,
+      aiAccess: nextAi,
+      updatedAt: new Date().toISOString(),
+    };
+    cloudSyncReadyRef.current = true;
+    profileRef.current = nextProfile;
+    lastFlushedUpdatedAtRef.current = nextProfile.updatedAt;
+    setProfile(nextProfile);
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(nextProfile));
+    } catch {
+      // ignore quota errors
+    }
+    if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
+    try {
+      const res = await fetch("/api/profile", {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          ...(previousAiKey && !isMaskedAiApiKey(previousAiKey)
+            ? { "X-Profile-Proof": previousAiKey }
+            : {}),
+        },
+        body: JSON.stringify({
+          ...nextProfile,
+          clientUpdatedAt: serverBaseUpdatedAtRef.current ?? nextProfile.updatedAt,
+          ...(previousAiKey && !isMaskedAiApiKey(previousAiKey)
+            ? { previousAiKey }
+            : {}),
+        }),
+      });
+      if (!res.ok) {
+        showToast("Clé IA enregistrée localement (erreur synchro serveur)");
+        return { ok: false, message: "Erreur de synchronisation Cloud." };
+      }
+      const data = (await res.json()) as { profile?: UserProfileState };
+      if (data?.profile?.updatedAt) {
+        serverBaseUpdatedAtRef.current = data.profile.updatedAt;
+      }
+      showToast(
+        nextAi.enabled
+          ? nextAi.allowWrite
+            ? "Connexion IA active (lecture + écriture) !"
+            : "Connexion IA en lecture seule"
+          : "Connexion IA désactivée"
+      );
+      return { ok: true };
+    } catch {
+      return { ok: false, message: "Impossible de joindre le serveur." };
+    }
   };
 
   /** La preuve d'un article de la liste ; Vitrine peut ensuite passer aux autres preuves. */
@@ -4127,7 +4269,28 @@ export function AppShell() {
           )}
 
       {/* Comprehensive Settings & Personalization Modal */}
-      {settingsMounted && (
+      {isVitrine
+        ? settingsOpen && (
+            <VitrineSettings
+              key={settingsSection}
+              initialSection={settingsSection}
+              profile={profile}
+              appearance={appearance}
+              deviceNavPrefs={deviceNavPrefs}
+              dbStats={dbStats}
+              onUpdateAppearance={updateAppearance}
+              onUpdatePrefs={(patch) => updateProfile((prev) => ({ ...prev, ...patch }))}
+              onChangeDeviceNavPrefs={handleChangeDeviceNavPrefs}
+              onChangePostalCode={changePostalCode}
+              onLinkSyncCode={linkSyncCode}
+              onImportProfileJson={importProfile}
+              onUpdateAiAccess={updateAiAccess}
+              onUndoable={showUndoToast}
+              onOpenHelp={() => setHelpOpen(true)}
+              onClose={() => setSettingsOpen(false)}
+            />
+          )
+        : settingsMounted && (
       <SettingsModal
         key={settingsOpen ? `open-${settingsSection}` : "closed"}
         open={settingsOpen}
@@ -4138,20 +4301,7 @@ export function AppShell() {
         onChangeDeviceNavPrefs={handleChangeDeviceNavPrefs}
         dbStats={dbStats}
         onClose={() => setSettingsOpen(false)}
-        onUpdateAppearance={(patch) => {
-          updateProfile((prev) => ({
-            ...prev,
-            appearance: normalizeAppearance({
-              ...normalizeAppearance(prev.appearance),
-              ...patch,
-            }),
-          }));
-          if (patch.sidebarPosition === "hidden") {
-            setShowDesktopDrawer(false);
-          } else if (patch.sidebarPosition === "left" || patch.sidebarPosition === "right") {
-            setShowDesktopDrawer(true);
-          }
-        }}
+        onUpdateAppearance={updateAppearance}
         onResetAppearance={() => {
           updateProfile((prev) => ({
             ...prev,
@@ -4183,18 +4333,7 @@ export function AppShell() {
         onChangeBudgetTarget={(target) => {
           updateProfile((prev) => ({ ...prev, weeklyBudgetTarget: target }));
         }}
-        onChangePostalCode={(code) => {
-          const clean = code.toUpperCase().replace(/[^A-Z0-9]/g, "");
-          if (/^[A-Z]\d[A-Z]\d[A-Z]\d$/.test(clean)) {
-            updateProfile((prev) => ({ ...prev, postalCode: clean }));
-            setSelectedFlyer(null);
-            setPendingFlyerId(null);
-            setSplitViewActive(false);
-            showToast(`Code postal mis à jour : ${clean}`);
-          } else {
-            showToast("Format invalide (exemple : H2X1Y4)");
-          }
-        }}
+        onChangePostalCode={changePostalCode}
         onChangePriceMatchStore={(store) => {
           updateProfile((prev) => ({ ...prev, priceMatchStore: store }));
           showToast(`Magasin Imbattable : ${store}`);
@@ -4211,34 +4350,7 @@ export function AppShell() {
             }`
           );
         }}
-        onLinkSyncCode={async (code) => {
-          try {
-            const res = await fetch(`/api/profile?code=${encodeURIComponent(code)}`);
-            if (!res.ok) {
-              return { ok: false, message: "Code introuvable sur le serveur." };
-            }
-            const data = (await res.json()) as { exists: boolean; profile?: UserProfileState };
-            if (data.exists && data.profile) {
-              const merged = {
-                ...mergeProfileDefaults(data.profile),
-                syncLinkedAt: new Date().toISOString(),
-              };
-              serverBaseUpdatedAtRef.current = data.profile.updatedAt;
-              profileRef.current = merged;
-              lastFlushedUpdatedAtRef.current = merged.updatedAt;
-              cloudSyncReadyRef.current = true;
-              setProfile(merged);
-              localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
-              return {
-                ok: true,
-                message: `Synchronisé ! ${(merged.shoppingLists ?? []).length} liste(s) chargée(s).`,
-              };
-            }
-            return { ok: false, message: "Profil introuvable." };
-          } catch {
-            return { ok: false, message: "Erreur de connexion au serveur." };
-          }
-        }}
+        onLinkSyncCode={linkSyncCode}
         onRunBatchSync={async () => {
           try {
             const res = await fetch("/api/sync-flyers", {
@@ -4272,77 +4384,8 @@ export function AppShell() {
             return { ok: false, message: "Erreur lors de la collecte des circulaires." };
           }
         }}
-        onImportProfileJson={(raw) => {
-          if (!raw || typeof raw !== "object") {
-            return { ok: false, message: "Format de sauvegarde invalide." };
-          }
-          const merged = mergeProfileDefaults({
-            ...raw,
-            syncCode: profile.syncCode,
-            updatedAt: new Date().toISOString(),
-          });
-          commitProfileImmediately(() => merged, { forceOverwrite: true });
-          showToast("Sauvegarde restaurée avec succès !");
-          return {
-            ok: true,
-            message: `Restauré : ${(merged.shoppingLists ?? []).length} liste(s), ${(merged.loyaltyWallet ?? []).length} carte(s), thème appliqué.`,
-          };
-        }}
-        onUpdateAiAccess={async (nextAi: AiAccessConfig) => {
-          // Audit 16 déc. (3.1) : rotation de clé = l'ANCIENNE clé sert de preuve au serveur.
-          const previousAiKey = profileRef.current.aiAccess?.apiKey;
-          const nextProfile: UserProfileState = {
-            ...profileRef.current,
-            aiAccess: nextAi,
-            updatedAt: new Date().toISOString(),
-          };
-          cloudSyncReadyRef.current = true;
-          profileRef.current = nextProfile;
-          lastFlushedUpdatedAtRef.current = nextProfile.updatedAt;
-          setProfile(nextProfile);
-          try {
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(nextProfile));
-          } catch {
-            // ignore quota errors
-          }
-          if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
-          try {
-            const res = await fetch("/api/profile", {
-              method: "PUT",
-              headers: {
-                "Content-Type": "application/json",
-                ...(previousAiKey && !isMaskedAiApiKey(previousAiKey)
-                  ? { "X-Profile-Proof": previousAiKey }
-                  : {}),
-              },
-              body: JSON.stringify({
-                ...nextProfile,
-                clientUpdatedAt: serverBaseUpdatedAtRef.current ?? nextProfile.updatedAt,
-                ...(previousAiKey && !isMaskedAiApiKey(previousAiKey)
-                  ? { previousAiKey }
-                  : {}),
-              }),
-            });
-            if (!res.ok) {
-              showToast("Clé IA enregistrée localement (erreur synchro serveur)");
-              return { ok: false, message: "Erreur de synchronisation Cloud." };
-            }
-            const data = (await res.json()) as { profile?: UserProfileState };
-            if (data?.profile?.updatedAt) {
-              serverBaseUpdatedAtRef.current = data.profile.updatedAt;
-            }
-            showToast(
-              nextAi.enabled
-                ? nextAi.allowWrite
-                  ? "Connexion IA active (lecture + écriture) !"
-                  : "Connexion IA en lecture seule"
-                : "Connexion IA désactivée"
-            );
-            return { ok: true };
-          } catch {
-            return { ok: false, message: "Impossible de joindre le serveur." };
-          }
-        }}
+        onImportProfileJson={importProfile}
+        onUpdateAiAccess={updateAiAccess}
       />
       )}
 

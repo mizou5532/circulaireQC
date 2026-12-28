@@ -15,7 +15,7 @@ import { useScreenAwake } from "../list/useInStore";
 import { cardColor, getPresetById, QC_PROGRAM_PRESETS } from "../wallet/programs";
 import { useCardCamera } from "../wallet/useCardCamera";
 import { useCardCode } from "../wallet/useCardCode";
-import { useModalFocus, VtChip, VtSelect, VtSheet } from "./parts";
+import { useModalFocus, VtChip, VtLayer, VtSelect, VtSheet } from "./parts";
 import "../../app/vitrine-list.css";
 import "../../app/vitrine-wallet.css";
 
@@ -31,69 +31,52 @@ export interface VitrineWalletProps {
 const bannersOf = (id: LoyaltyWalletProgramId) => (id === "custom" ? null : getPresetById(id).banners.replaceAll(" · ", ", "));
 
 export function VitrineWallet({ cards, syncLinked, onAddCard, onDeleteCard, onClose }: VitrineWalletProps) {
-  const [ref, keepFocus] = useModalFocus();
   const [shownId, setShownId] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
-  useBackToClose(onClose);
   const shown = cards.find((c) => c.id === shownId) ?? null;
 
-  return createPortal(
+  return (
     <>
-      <div
-        ref={ref}
-        className="vt-wallet"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Tes cartes de fidélité"
-        tabIndex={-1}
-        onKeyDown={(e) => {
-          if (e.key === "Escape") {
-            e.stopPropagation();
-            onClose();
-          } else keepFocus(e);
-        }}
-      >
-        <div className="vt-wallet-in">
-          <header className="vt-wallet-top">
-            <button type="button" className="vt-round" onClick={onClose} aria-label="Fermer les cartes">
-              <X aria-hidden="true" />
+      <VtLayer label="Tes cartes de fidélité" className="vt-wallet" onClose={onClose}>
+        <header className="vt-layer-top">
+          <button type="button" className="vt-round" onClick={onClose} aria-label="Fermer les cartes">
+            <X aria-hidden="true" />
+          </button>
+          {cards.length > 0 && (
+            <button type="button" className="vt-btn vt-primary" onClick={() => setAdding(true)}>
+              <Plus aria-hidden="true" />
+              Ajouter une carte
             </button>
-            {cards.length > 0 && (
-              <button type="button" className="vt-btn vt-primary" onClick={() => setAdding(true)}>
-                <Plus aria-hidden="true" />
-                Ajouter une carte
-              </button>
-            )}
-          </header>
-          <h1>Tes cartes.</h1>
-          {cards.length > 0 ? (
-            <>
-              <p className="vt-help">Touche une carte pour la montrer à la caisse.</p>
-              <ul className="vt-wallet-grid">
-                {cards.map((card) => (
-                  <li key={card.id}>
-                    <WalletCard card={card} onShow={() => setShownId(card.id)} />
-                  </li>
-                ))}
-              </ul>
-              <p className="vt-help">
-                {syncLinked ? "Elles sont aussi sur tes appareils liés." : "Pour les avoir sur un autre appareil, lie-le dans Réglages."}
-              </p>
-            </>
-          ) : (
-            <div className="vt-wallet-none">
-              <span aria-hidden="true">
-                <CreditCard />
-              </span>
-              <p>PC Optimum, Scène+, Moi, Costco : garde-les toutes ici et montre la bonne à la caisse, même sans réseau.</p>
-              <button type="button" className="vt-btn vt-primary" onClick={() => setAdding(true)}>
-                <Plus aria-hidden="true" />
-                Ajouter ma première carte
-              </button>
-            </div>
           )}
-        </div>
-      </div>
+        </header>
+        <h1>Tes cartes.</h1>
+        {cards.length > 0 ? (
+          <>
+            <p className="vt-help">Touche une carte pour la montrer à la caisse.</p>
+            <ul className="vt-wallet-grid">
+              {cards.map((card) => (
+                <li key={card.id}>
+                  <WalletCard card={card} onShow={() => setShownId(card.id)} />
+                </li>
+              ))}
+            </ul>
+            <p className="vt-help">
+              {syncLinked ? "Elles sont aussi sur tes appareils liés." : "Pour les avoir sur un autre appareil, lie-le dans Réglages."}
+            </p>
+          </>
+        ) : (
+          <div className="vt-wallet-none">
+            <span aria-hidden="true">
+              <CreditCard />
+            </span>
+            <p>PC Optimum, Scène+, Moi, Costco : garde-les toutes ici et montre la bonne à la caisse, même sans réseau.</p>
+            <button type="button" className="vt-btn vt-primary" onClick={() => setAdding(true)}>
+              <Plus aria-hidden="true" />
+              Ajouter ma première carte
+            </button>
+          </div>
+        )}
+      </VtLayer>
       {shown && (
         <CardAtCheckout
           card={shown}
@@ -118,8 +101,7 @@ export function VitrineWallet({ cards, syncLinked, onAddCard, onDeleteCard, onCl
           onClose={() => setAdding(false)}
         />
       )}
-    </>,
-    document.fullscreenElement ?? document.body
+    </>
   );
 }
 
@@ -164,7 +146,7 @@ function CardAtCheckout({
   useEffect(() => {
     ref.current?.querySelector('[aria-pressed="true"]')?.scrollIntoView({ inline: "center", block: "nearest" });
   }, [card.id, ref]);
-  return (
+  return createPortal(
     <div
       ref={ref}
       className="vt-proof vt-checkout"
@@ -217,7 +199,8 @@ function CardAtCheckout({
           Terminé
         </button>
       </div>
-    </div>
+    </div>,
+    document.fullscreenElement ?? document.body
   );
 }
 

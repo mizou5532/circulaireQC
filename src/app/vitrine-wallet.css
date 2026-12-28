@@ -7,40 +7,6 @@
 
 /* ---------- 1. Toutes les cartes ---------- */
 
-html:has(.vt-wallet) {
-  overflow: hidden;
-}
-.vt-wallet {
-  position: fixed;
-  inset: 0;
-  z-index: 70;
-  overflow: hidden auto;
-  overscroll-behavior: contain;
-  background: var(--bg-paper);
-  color: var(--ink-primary);
-}
-:root[data-design="vitrine"] .vt-wallet:focus-visible {
-  outline: none;
-}
-.vt-wallet-in {
-  width: min(1080px, 100%);
-  margin: 0 auto;
-  padding: max(16px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) max(40px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
-}
-.vt-wallet-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  min-height: 48px;
-}
-.vt-wallet h1 {
-  margin: clamp(18px, 4vw, 40px) 0 6px;
-  font-size: clamp(2.3rem, 7vw, 3.9rem);
-  font-weight: 740;
-  letter-spacing: -0.04em;
-  line-height: 1.02;
-}
 .vt-wallet-grid {
   list-style: none;
   margin: 24px 0 22px;

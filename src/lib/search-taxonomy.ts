@@ -256,31 +256,30 @@ export function getAisleEmoji(aisle: GroceryAisle | string): string {
 }
 
 export function getFoodEmoji(name: string, aisle?: GroceryAisle | string): string {
-  const norm = name
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "");
+  const norm = normText(name);
+  // Les circulaires écrivent presque toujours au pluriel : « Fraises », « Bananes », « Œufs ».
 
-  if (/\b(poulet|dinde|dindon|volaille|ailes|pilons|cuisses|chicken|turkey)\b/.test(norm))
+  if (/\b(poulet|dinde|dindon|volaille|ailes|pilons|cuisses|chicken|turkey)s?\b/.test(norm))
     return "🍗";
-  if (/\b(boeuf|steak|bavette|roti|hache|veau|agneau|beef|lamb)\b/.test(norm)) return "🥩";
-  if (/\b(saumon|poisson|truite|morue|thon|crevette|homard|crabe|salmon|fish|shrimp)\b/.test(norm))
+  if (/\b(boeuf|steak|bavette|roti|hache|veau|agneau|beef|lamb)s?\b/.test(norm)) return "🥩";
+  if (/\b(saumon|poisson|truite|morue|thon|crevette|homard|crabe|salmon|fish|shrimp)s?\b/.test(norm))
     return "🐟";
-  if (/\b(beurre|butter|margarine)\b/.test(norm)) return "🧈";
-  if (/\b(fromage|cheddar|mozzarella|brie|parmesan|cheese)\b/.test(norm)) return "🧀";
-  if (/\b(oeuf|egg)\b/.test(norm)) return "🥚";
-  if (/\b(lait|creme|yogourt|yogurt|milk)\b/.test(norm)) return "🥛";
-  if (/\b(fraise|framboise|bleuet|mure|berry|strawberr)\b/.test(norm)) return "🍓";
-  if (/\b(pomme|banane|orange|raisin|mangue|avocat|citron|melon|poire)\b/.test(norm)) return "🍎";
-  if (/\b(tomate|concombre|salade|laitue|brocoli|carotte|patate|pomme de terre|oignon|poivron)\b/.test(norm))
+  if (/\b(beurre|butter|margarine)s?\b/.test(norm)) return "🧈";
+  if (/\b(fromage|cheddar|mozzarella|brie|parmesan|cheese)s?\b/.test(norm)) return "🧀";
+  if (/\b(oeuf|egg)s?\b/.test(norm)) return "🥚";
+  if (/\b(lait|creme|yogourt|yogurt|milk)s?\b/.test(norm)) return "🥛";
+  if (/\b(fraise|framboise|bleuet|mure|berry|strawberr)s?\b/.test(norm)) return "🍓";
+  if (/\bpommes? de terre\b/.test(norm)) return "🥬";
+  if (/\b(pomme|banane|orange|raisin|mangue|avocat|citron|melon|poire)s?\b/.test(norm)) return "🍎";
+  if (/\b(tomate|concombre|salade|laitue|brocoli|carotte|patate|oignon|poivron)s?\b/.test(norm))
     return "🥬";
-  if (/\b(pain|baguette|croissant|bagel|muffin|tortilla|pita)\b/.test(norm)) return "🥖";
-  if (/\b(cafe|coffee|expresso|nescafe)\b/.test(norm)) return "☕";
-  if (/\b(jus|eau|pepsi|coca|soda|boisson|the)\b/.test(norm)) return "🧃";
-  if (/\b(pizza|frite|creme glacee|glace)\b/.test(norm)) return "🍕";
-  if (/\b(pate|spaghetti|macaroni|riz|farine|huile)\b/.test(norm)) return "🍝";
-  if (/\b(papier|essuie|savon|detergent|shampoing|lessive)\b/.test(norm)) return "🧻";
-  if (/\b(tranche|charcuterie|jambon|saucisse|bacon)\b/.test(norm)) return "🥪";
+  if (/\b(pain|baguette|croissant|bagel|muffin|tortilla|pita)s?\b/.test(norm)) return "🥖";
+  if (/\b(cafe|coffee|expresso|nescafe)s?\b/.test(norm)) return "☕";
+  if (/\b(jus|eau|pepsi|coca|soda|boisson|the)s?\b/.test(norm)) return "🧃";
+  if (/\b(pizza|frite|creme glacee|glace)s?\b/.test(norm)) return "🍕";
+  if (/\b(pate|spaghetti|macaroni|riz|farine|huile)s?\b/.test(norm)) return "🍝";
+  if (/\b(papier|essuie|savon|detergent|shampoing|lessive)s?\b/.test(norm)) return "🧻";
+  if (/\b(tranche|charcuterie|jambon|saucisse|bacon)s?\b/.test(norm)) return "🥪";
 
   return aisle ? getAisleEmoji(aisle) : "🛒";
 }

@@ -4,7 +4,7 @@
 
    1. Mise en page    2. Boutons, pastilles, champs    3. Logos, prix, photos
    4. Cartes et rangées    5. Circulaires    6. Aubaines
-   7. Fenêtre du bas    8. Fiche produit    9. Aperçu d'une offre
+   7. Fenêtre du bas    8. Fiche produit    9. Aperçu d'une offre    10. Page par-dessus le site
 
    Toutes les règles visent une classe .vt-* ou [data-design="vitrine"] (voir vitrine.test.ts).
    ============================================================ */
@@ -316,6 +316,38 @@
   width: 18px;
   height: 18px;
   pointer-events: none;
+}
+
+.vt-switch {
+  position: relative;
+  width: 56px;
+  height: 44px;
+  flex: none;
+  cursor: pointer;
+}
+.vt-switch::before {
+  content: "";
+  position: absolute;
+  inset: 6px 0;
+  border-radius: 99px;
+  background: var(--ink-muted);
+  transition: background-color 0.15s;
+}
+.vt-switch i {
+  position: absolute;
+  top: 9px;
+  left: 3px;
+  width: 26px;
+  height: 26px;
+  border-radius: 99px;
+  background: #fff;
+  transition: transform 0.15s;
+}
+.vt-switch[aria-checked="true"]::before {
+  background: var(--vt-ok);
+}
+.vt-switch[aria-checked="true"] i {
+  transform: translateX(24px);
 }
 
 .vt-note-box {
@@ -2336,4 +2368,41 @@ html:has(.vt-product) {
 .vt-range:focus-visible {
   outline-offset: 4px;
   border-radius: 99px;
+}
+
+/* ---------- 10. Page posée par-dessus le site (Cartes, Réglages, Scanner) ---------- */
+
+html:has(.vt-layer) {
+  overflow: hidden;
+}
+.vt-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  background: var(--bg-paper);
+  color: var(--ink-primary);
+}
+:root[data-design="vitrine"] .vt-layer:focus-visible {
+  outline: none;
+}
+.vt-layer-in {
+  width: min(1080px, 100%);
+  margin: 0 auto;
+  padding: max(16px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) max(40px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+}
+.vt-layer-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 48px;
+}
+.vt-layer h1 {
+  margin: clamp(18px, 4vw, 40px) 0 6px;
+  font-size: clamp(2.3rem, 7vw, 3.9rem);
+  font-weight: 740;
+  letter-spacing: -0.04em;
+  line-height: 1.02;
 }

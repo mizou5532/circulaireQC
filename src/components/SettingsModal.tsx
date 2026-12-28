@@ -3,7 +3,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { keepScrollTop } from "@/lib/keep-scroll";
 import { createPortal } from "react-dom";
-import QRCode from "qrcode";
 import {
   BarChart3,
   BookOpen,
@@ -40,6 +39,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
+import { aiConnectGuide, testAiConnection } from "@/lib/ai-connect";
 import { createDefaultAiAccess, generateAiApiKey, isMaskedAiApiKey, maskAiApiKey } from "@/lib/ai-key";
 import {
   DEFAULT_APPEARANCE,
@@ -77,6 +77,7 @@ import type {
   LoyaltyProgram,
   UserProfileState,
 } from "@/lib/types";
+import { downloadBackup, syncLink, useRegularPriceStats, useSyncQr } from "./settings/useSettingsData";
 
 export type SettingsSectionId = "theme" | "layout" | "grocery" | "sync" | "ai" | "data";
 
@@ -232,10 +233,6 @@ export function SettingsModal({
   const [linkInput, setLinkInput] = useState("");
   const [copied, setCopied] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
-  const [qrState, setQrState] = useState<{ code: string; url: string | null }>({
-    code: "",
-    url: null,
-  });
   const [linkStatus, setLinkStatus] = useState<string | null>(null);
   const [linking, setLinking] = useState(false);
   const [syncingFlyers, setSyncingFlyers] = useState(false);
@@ -247,12 +244,8 @@ export function SettingsModal({
   const [aiSaving, setAiSaving] = useState(false);
   const [aiTesting, setAiTesting] = useState(false);
   const [aiTestResult, setAiTestResult] = useState<{ ok: boolean; text: string } | null>(null);
-  const [regularPriceStats, setRegularPriceStats] = useState<{
-    totalRegularSnapshots: number;
-    distinctProducts: number;
-    distinctMerchants: number;
-    lastObservedAt: string | null;
-  } | null>(null);
+  const regularPriceStats = useRegularPriceStats(open && section === "data");
+  const qrDataUrl = useSyncQr(profile.syncCode, open);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   // Audit 11 déc. 2026 (C4) : changer le mode (ex. Nuit) ne fait plus sauter la fenêtre.
   const contentRef = useRef<HTMLDivElement | null>(null);
@@ -270,36 +263,6 @@ export function SettingsModal({
   }, [appearance]);
 
   useEffect(() => {
-    if (!open || section !== "data") return;
-    let cancelled = false;
-    fetch("/api/regular-prices")
-      .then((r) => (r.ok ? r.json() : null))
-      .then(
-        (
-          data: {
-            totalRegularSnapshots?: number;
-            distinctProducts?: number;
-            distinctMerchants?: number;
-            lastObservedAt?: string | null;
-          } | null
-        ) => {
-          if (!cancelled && data && typeof data.totalRegularSnapshots === "number") {
-            setRegularPriceStats({
-              totalRegularSnapshots: data.totalRegularSnapshots,
-              distinctProducts: data.distinctProducts ?? 0,
-              distinctMerchants: data.distinctMerchants ?? 0,
-              lastObservedAt: data.lastObservedAt ?? null,
-            });
-          }
-        }
-      )
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [open, section]);
-
-  useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
@@ -308,45 +271,10 @@ export function SettingsModal({
     return () => window.removeEventListener("keydown", onKey);
   }, [open, onClose]);
 
-  useEffect(() => {
-    if (!open || !profile.syncCode || typeof window === "undefined") return;
-    let cancelled = false;
-    const syncUrl = `${window.location.origin}/?sync=${encodeURIComponent(profile.syncCode)}`;
-    QRCode.toDataURL(syncUrl, {
-      width: 180,
-      margin: 1,
-      color: { dark: "#114B3C", light: "#FFFFFF" },
-    })
-      .then((url) => {
-        if (!cancelled) setQrState({ code: profile.syncCode, url });
-      })
-      .catch(() => {});
-
-    return () => {
-      cancelled = true;
-    };
-  }, [open, profile.syncCode]);
-
   if (!open || typeof document === "undefined") return null;
 
   const portalTarget = document.fullscreenElement ?? document.body;
-  const qrDataUrl = qrState.code === profile.syncCode ? qrState.url : null;
-  const syncUrl =
-    typeof window !== "undefined"
-      ? `${window.location.origin}/?sync=${encodeURIComponent(profile.syncCode)}`
-      : `/?sync=${encodeURIComponent(profile.syncCode)}`;
-
-  const handleExportProfile = () => {
-    const payload = JSON.stringify(profile, null, 2);
-    const blob = new Blob([payload], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    const stamp = new Date().toISOString().slice(0, 10);
-    a.href = url;
-    a.download = `circulaireqc-sauvegarde-${stamp}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
+  const syncUrl = syncLink(profile.syncCode);
 
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -2086,14 +2014,17 @@ export function SettingsModal({
                   typeof window !== "undefined"
                     ? window.location.origin
                     : "https://circulaire-qc.vercel.app";
-                const mcpUrl = `${origin}/api/mcp`;
-                const openApiUrl = `${origin}/api/ai/openapi.json`;
-                const restUrl = `${origin}/api/ai/execute`;
-                const llmsUrl = `${origin}/llms.txt`;
                 const ai = profile.aiAccess;
-                // Audit 11 déc. (B2) : sur un appareil lié, le serveur ne renvoie que la clé masquée.
                 const keyIsMasked = isMaskedAiApiKey(ai?.apiKey);
-                const activeKey = keyIsMasked ? "" : ai?.apiKey ?? "";
+                const {
+                  mcpUrl,
+                  openApiUrl,
+                  restUrl,
+                  llmsUrl,
+                  mcpJson: mcpJsonConfig,
+                  claudeCommand: claudeCliCmd,
+                  prompt: universalPrompt,
+                } = aiConnectGuide(origin, ai?.apiKey);
 
                 const copySnippet = (id: string, value: string) => {
                   navigator.clipboard?.writeText(value);
@@ -2102,36 +2033,6 @@ export function SettingsModal({
                     setAiCopiedId((curr) => (curr === id ? null : curr));
                   }, 1800);
                 };
-
-                const mcpJsonConfig = JSON.stringify(
-                  {
-                    mcpServers: {
-                      circulaireqc: {
-                        type: "http",
-                        url: mcpUrl,
-                        headers: {
-                          Authorization: `Bearer ${activeKey || "<TA_CLE_API_CIRCULAIREQC>"}`,
-                        },
-                      },
-                    },
-                  },
-                  null,
-                  2
-                );
-
-                const claudeCliCmd = `claude mcp add --transport http circulaireqc "${mcpUrl}" --header "Authorization: Bearer ${
-                  activeKey || "<TA_CLE_API>"
-                }"`;
-
-                const universalPrompt = `Tu as un accès direct à mon compte CirculaireQC (circulaires d'épicerie du Québec, prix au 100g, listes d'épicerie, favoris, listes de magasins favoris et budget) sans passer par l'interface web.
-
-- Serveur MCP (HTTP JSON-RPC 2.0) : ${mcpUrl}
-- Passerelle REST : POST ${restUrl} (body: { "tool": "...", "arguments": { ... } })
-- Schéma OpenAPI 3.1 : ${openApiUrl}
-- Documentation IA : ${llmsUrl}
-- En-tête d'authentification : Authorization: Bearer ${activeKey || "<TA_CLE_API>"}
-
-Commence par appeler \`get_profile\` pour connaître ma région, mes listes et mes favoris, puis dis-moi comment tu peux m'aider pour mon épicerie cette semaine !`;
 
                 const handleSaveAi = async (next: AiAccessConfig) => {
                   setAiSaving(true);
@@ -2147,75 +2048,18 @@ Commence par appeler \`get_profile\` pour connaître ma région, mes listes et m
                   if (!ai?.apiKey || isMaskedAiApiKey(ai.apiKey)) return;
                   setAiTesting(true);
                   setAiTestResult(null);
-                  try {
-                    const res = await fetch("/api/mcp", {
-                      method: "POST",
-                      headers: {
-                        "Content-Type": "application/json",
-                        Authorization: `Bearer ${ai.apiKey}`,
-                        "X-Agent-Name": "Test CirculaireQC UI",
-                      },
-                      body: JSON.stringify({
-                        jsonrpc: "2.0",
-                        id: 1,
-                        method: "tools/call",
-                        params: { name: "get_profile", arguments: {} },
-                      }),
-                    });
-                    const payload = (await res.json()) as {
-                      result?: {
-                        isError?: boolean;
-                        structuredContent?: {
-                          ok?: boolean;
-                          data?: {
-                            profile?: {
-                              syncCode: string;
-                              postalCode: string;
-                              shoppingLists?: unknown[];
-                              favoriteMerchants?: unknown[];
-                            };
-                          };
-                        };
-                        content?: Array<{ text?: string }>;
-                      };
-                      error?: { message?: string };
-                    };
-
-                    if (payload.error) {
-                      setAiTestResult({
-                        ok: false,
-                        text: payload.error.message || "Erreur JSON-RPC",
-                      });
-                    } else if (payload.result?.isError) {
-                      let errMsg = "Accès refusé";
-                      try {
-                        const parsed = JSON.parse(payload.result.content?.[0]?.text || "{}") as {
-                          error?: string;
-                        };
-                        if (parsed.error) errMsg = parsed.error;
-                      } catch {
-                        // keep fallback
-                      }
-                      setAiTestResult({ ok: false, text: errMsg });
-                    } else {
-                      const p = payload.result?.structuredContent?.data?.profile;
-                      setAiTestResult({
-                        ok: true,
-                        text: p
-                          ? `Connexion MCP vérifiée ✓ · Profil ${p.syncCode} (${p.postalCode}) · ${
-                              p.shoppingLists?.length ?? 0
-                            } liste(s), ${p.favoriteMerchants?.length ?? 0} magasin(s) favori(s).`
-                          : "Connexion MCP vérifiée avec succès ✓",
-                      });
-                    }
-                  } catch {
-                    setAiTestResult({
-                      ok: false,
-                      text: "Impossible de joindre /api/mcp pour le moment.",
-                    });
-                  } finally {
-                    setAiTesting(false);
-                  }
+                  const res = await testAiConnection(ai.apiKey);
+                  setAiTesting(false);
+                  setAiTestResult(
+                    !res.ok
+                      ? { ok: false, text: res.message }
+                      : {
+                          ok: true,
+                          text: res.profile
+                            ? `Connexion MCP vérifiée ✓ · Profil ${res.profile.syncCode} (${res.profile.postalCode}) · ${res.profile.lists} liste(s), ${res.profile.stores} magasin(s) favori(s).`
+                            : "Connexion MCP vérifiée avec succès ✓",
+                        }
+                  );
                 };
 
                 return (
@@ -2777,7 +2621,7 @@ Commence par appeler \`get_profile\` pour connaître ma région, mes listes et m
                   <div className="flex flex-wrap gap-2">
                     <button
                       type="button"
-                      onClick={handleExportProfile}
+                      onClick={() => downloadBackup(profile)}
                       className="inline-flex items-center gap-1.5 rounded-xl bg-[#114B3C] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#0C392D] cursor-pointer"
                     >
                       <Download className="h-3.5 w-3.5" />

@@ -272,6 +272,23 @@ export function shortDay(date: string | null | undefined): string {
   return `${WEEKDAYS[d.dayOfWeek]}\u00a0${dayNumber(d.day)}\u00a0${MONTHS_SHORT[d.month - 1]}`;
 }
 
+/** « 28 déc. 2026, 11:30 » à l'heure de l'appareil, « — » si le moment est inconnu. */
+export function formatMoment(iso: string | null | undefined, timeZone?: string): string {
+  const at = iso ? new Date(iso) : null;
+  if (!at || Number.isNaN(at.getTime())) return "—";
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(at);
+  const of = (type: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === type)?.value ?? "";
+  return `${dayNumber(Number(of("day")))}\u00a0${MONTHS_SHORT[Number(of("month")) - 1]}\u00a0${of("year")}, ${of("hour")}:${of("minute")}`;
+}
+
 /** « Du 24 au 30 décembre », « Du 28 décembre au 3 janvier » ; `short` : « Du 24 au 30 déc. ». */
 export function weekSentence(
   from: string | null | undefined,

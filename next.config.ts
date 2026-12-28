@@ -1,6 +1,11 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  // Montrés dans Réglages, « À propos » : quand le site a été mis à jour, et quelle version du code.
+  env: {
+    SITE_BUILD_TIME: new Date().toISOString(),
+    SITE_COMMIT: (process.env.VERCEL_GIT_COMMIT_SHA ?? "").slice(0, 7),
+  },
   images: {
     unoptimized: true,
   },

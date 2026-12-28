@@ -30,11 +30,10 @@ import {
   pickTileLevel,
 } from "@/lib/flyer-strip";
 import { resolveOfferTiming } from "@/lib/offer-timing";
+import type { ReaderLayout } from "@/lib/reader-layout";
 import type { FlyerDetailResponse, FlyerItem, FlyerPage } from "@/lib/types";
 import { formatNote, validityLabel } from "@/lib/vitrine-format";
 import type { FlyerPageCanvasHandle } from "../FlyerPageCanvas";
-
-export type StripLayout = "row" | "stack";
 
 /** Ce que chaque produit doit savoir de l'écran autour de lui. */
 export interface StripMarks {
@@ -60,7 +59,7 @@ export interface StripMarks {
 interface FlyerStripProps {
   ref?: Ref<FlyerPageCanvasHandle>;
   detail: FlyerDetailResponse;
-  layout: StripLayout;
+  layout: ReaderLayout;
   pageIdx: number;
   onPageChange: (idx: number) => void;
   onZoomChange: (zoom: number) => void;
@@ -236,7 +235,7 @@ export const FlyerStrip = memo(function FlyerStrip({
 
   /* ---------- Ouverture, changement de disposition, demandes du parent ---------- */
 
-  const shownLayout = useRef<StripLayout | null>(null);
+  const shownLayout = useRef<ReaderLayout | null>(null);
   useLayoutEffect(() => {
     const fresh = shownLayout.current !== layout;
     if (fresh) {
