@@ -1397,7 +1397,8 @@ html:has(.vt-product) {
 .vt-product {
   position: fixed;
   inset: 0;
-  z-index: 65;
+  /* Au-dessus d'une page posée sur le site (70), sous le choix de photo (75). */
+  z-index: 72;
   overflow: hidden auto;
   overscroll-behavior: contain;
   background: var(--bg-paper);
@@ -2405,4 +2406,15 @@ html:has(.vt-layer) {
   font-weight: 740;
   letter-spacing: -0.04em;
   line-height: 1.02;
+}
+/* Attente courte : l'icône tourne, sauf si les animations sont réduites. */
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduce-motion="true"]) .vt-turn {
+    animation: vt-turn 0.9s linear infinite;
+  }
+}
+@keyframes vt-turn {
+  to {
+    transform: rotate(1turn);
+  }
 }

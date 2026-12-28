@@ -311,16 +311,8 @@
   margin-top: 5px;
 }
 @media (prefers-reduced-motion: no-preference) {
-  :root:not([data-reduce-motion="true"]) .vt-turn {
-    animation: vt-turn 0.9s linear infinite;
-  }
   :root:not([data-reduce-motion="true"]) .vt-settings {
     scroll-behavior: smooth;
-  }
-}
-@keyframes vt-turn {
-  to {
-    transform: rotate(1turn);
   }
 }
 

@@ -718,10 +718,10 @@ describe("V4.4 — Garde-fous d'intégration iOS Safari, WASM auto-hébergé & n
   });
 
   it("BarcodeScannerModal ne dépend plus uniquement de window.BarcodeDetector et gère iOS Safari + photo", () => {
-    const modalSrc = fs.readFileSync(
-      path.resolve("src/components/BarcodeScannerModal.tsx"),
-      "utf8"
-    );
+    // La lecture est partagée par les deux écrans (anciens styles et Vitrine).
+    const modalSrc = ["src/components/BarcodeScannerModal.tsx", "src/components/scanner/useBarcodeScanner.ts"]
+      .map((file) => fs.readFileSync(path.resolve(file), "utf8"))
+      .join("\n");
     assert.ok(
       modalSrc.includes("decodeVideoFrame"),
       "Le scanner doit utiliser le moteur multi-décodeur cross-browser (iOS/Android/Desktop)"

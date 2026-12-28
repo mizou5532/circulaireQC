@@ -55,7 +55,7 @@ import { applyListReset, countAffected, resetToastMessage, restoreListItems, typ
 import { resolveFavoriteComparisonPlan } from "@/lib/favorite-filters";
 import { describePriceCondition } from "@/lib/offer-pricing";
 import { classifyAisle, formatCAD, formatUnitBadge } from "@/lib/pricing";
-import { afterTrip, tripBudgetEntry } from "@/lib/list-trip";
+import { afterTrip, MANUAL_MERCHANT, tripBudgetEntry } from "@/lib/list-trip";
 import { calmText, displayProductName } from "@/lib/vitrine-format";
 import {
   analyzeProductAnatomy,
@@ -111,6 +111,7 @@ import {
   type QuickLookSnapshot,
 } from "@/lib/offer-navigation";
 import { PriceMatchSheet, type PriceMatchProofData } from "./PriceMatchSheet";
+import type { UnpricedScannedProductInput } from "./scanner/useBarcodeScanner";
 import type { PromosAspectTab } from "./promos/usePromosModel";
 import { RecordsStrip } from "./RecordsStrip";
 import type { SettingsSectionId } from "./SettingsModal";
@@ -232,6 +233,7 @@ function mergeProfileDefaults(raw: Partial<UserProfileState>): UserProfileState 
  */
 const loadBarcodeScanner = () => import("./BarcodeScannerModal").then((m) => m.BarcodeScannerModal);
 const loadSettingsModal = () => import("./SettingsModal").then((m) => m.SettingsModal);
+const loadVitrineScanner = () => import("./vitrine/VitrineScanner").then((m) => m.VitrineScanner);
 const loadVitrineSettings = () => import("./vitrine/VitrineSettings").then((m) => m.VitrineSettings);
 const loadProductModal = () => import("./ProductModal").then((m) => m.ProductModal);
 // Aperçu d'offre : chargé à la première offre ouverte (et d'avance, comme la fiche), selon le style.
@@ -267,7 +269,7 @@ function buildManualEntry(name: string, aisle: GroceryAisle): ShoppingListItem {
   return {
     id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     name,
-    merchant: "Ajout manuel",
+    merchant: MANUAL_MERCHANT,
     flyerId: null,
     flyerItemId: null,
     price: null,
@@ -288,6 +290,7 @@ function buildManualEntry(name: string, aisle: GroceryAisle): ShoppingListItem {
 }
 const BarcodeScannerModal = dynamic(loadBarcodeScanner, { ssr: false });
 const SettingsModal = dynamic(loadSettingsModal, { ssr: false, loading: () => <SettingsLoading /> });
+const VitrineScanner = dynamic(loadVitrineScanner, { ssr: false, loading: () => <VitrineLayerLoading /> });
 const VitrineSettings = dynamic(loadVitrineSettings, { ssr: false, loading: () => <VitrineLayerLoading /> });
 const ProductModal = dynamic(loadProductModal, { ssr: false });
 const OfferQuickLook = dynamic(loadOfferQuickLook, { ssr: false });
@@ -346,7 +349,7 @@ const LAZY_PRELOADS: Array<() => Promise<unknown>> = [
   loadCurrentSettings,
   loadCurrentSplit,
   loadCurrentWallet,
-  loadBarcodeScanner,
+  () => (isVitrinePage() ? loadVitrineScanner() : loadBarcodeScanner()),
 ];
 
 // Audit 11 déc. 2026 (C4) : Réglages répond tout de suite (préchargé au survol/toucher, sinon un
@@ -2083,6 +2086,36 @@ export function AppShell() {
         return { ...prev, loyaltyWallet: wallet };
       })
     );
+  };
+
+  /** Un produit scanné qui n'est dans aucune circulaire : il va quand même dans la liste. */
+  const addScannedProduct = (scanned: UnpricedScannedProductInput) => {
+    updateActiveListItems((items) => [
+      {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        name: scanned.name,
+        // Une marque n'est pas un magasin : sans ça, « Kraft » devenait un arrêt du trajet.
+        merchant: MANUAL_MERCHANT,
+        flyerId: null,
+        flyerItemId: null,
+        price: null,
+        originalPrice: null,
+        unitBadge: null,
+        quantity: 1,
+        aisle: scanned.aisle,
+        checked: false,
+        isPriceMatch: false,
+        priceMatchTargetStore: null,
+        cutoutImageUrl: scanned.imageUrl,
+        validFrom: null,
+        validTo: null,
+        saleStory: null,
+        notes: `Code-barres : ${scanned.barcode}`,
+        createdAt: new Date().toISOString(),
+      },
+      ...items,
+    ]);
+    showToast(`Ajouté sans prix à « ${activeList.name} »`);
   };
 
   /* ---------- Réglages : gestes communs aux deux fenêtres (Vitrine et les autres styles) ---------- */
@@ -4183,7 +4216,29 @@ export function AppShell() {
       {helpOpen && <HelpModal open={helpOpen} onClose={() => setHelpOpen(false)} />}
 
       {/* Barcode Scanner Modal — protégé par un coupe-circuit local (V3.5 P0-1 + V4.4) */}
-      {scannerMounted && (
+      {isVitrine
+        ? scannerOpen && (
+            <ErrorBoundary label="Scanner" onClose={() => setScannerOpen(false)}>
+              <VitrineScanner
+                postalCode={profile.postalCode}
+                priceMatchStore={profile.priceMatchStore}
+                weightUnit={appearance.weightUnit}
+                shoppingListItems={activeList.items}
+                isInList={isInList}
+                isWatched={isWatchedProduct}
+                onToggleList={toggleInList}
+                onAddUnpricedProduct={addScannedProduct}
+                onToggleListItemChecked={listHandlers.onToggleChecked}
+                onToggleWatch={handleToggleWatchProduct}
+                onSelectItem={(it) => setSelectedItem(it)}
+                onOpenPriceMatch={setPriceMatchProof}
+                onOpenInFlyer={(offer) => void openOfferInFlyer(offer)}
+                onOpenInCompare={compareFromSearch}
+                onClose={() => setScannerOpen(false)}
+              />
+            </ErrorBoundary>
+          )
+        : scannerMounted && (
       <ErrorBoundary label="Scanner code-barres" onClose={() => setScannerOpen(false)}>
       <BarcodeScannerModal
         open={scannerOpen}
@@ -4194,33 +4249,7 @@ export function AppShell() {
         isWatched={isWatchedProduct}
         onClose={() => setScannerOpen(false)}
         onAddToList={handleAddToList}
-        onAddUnpricedProduct={(scanned) => {
-          updateActiveListItems((items) => [
-            {
-              id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-              name: scanned.name,
-              merchant: scanned.brand || "Produit scanné",
-              flyerId: null,
-              flyerItemId: null,
-              price: null,
-              originalPrice: null,
-              unitBadge: null,
-              quantity: 1,
-              aisle: scanned.aisle,
-              checked: false,
-              isPriceMatch: false,
-              priceMatchTargetStore: null,
-              cutoutImageUrl: scanned.imageUrl,
-              validFrom: null,
-              validTo: null,
-              saleStory: null,
-              notes: `Code-barres : ${scanned.barcode}`,
-              createdAt: new Date().toISOString(),
-            },
-            ...items,
-          ]);
-          showToast(`Ajouté sans prix à « ${activeList.name} »`);
-        }}
+        onAddUnpricedProduct={addScannedProduct}
         onToggleListItemChecked={listHandlers.onToggleChecked}
         onToggleWatch={handleToggleWatchProduct}
         onOpenPriceMatch={(proof) => {
@@ -4228,11 +4257,7 @@ export function AppShell() {
           setPriceMatchProof(proof);
         }}
         onOpenInFlyer={(offer) => void openOfferInFlyer(offer)}
-        onOpenInCompare={(q) => {
-          setCompareQuery(q);
-          setCompareResetNonce((n) => n + 1);
-          navigateToTab("comparer");
-        }}
+        onOpenInCompare={compareFromSearch}
       />
       </ErrorBoundary>
       )}
