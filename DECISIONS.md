@@ -103,3 +103,4 @@ Ne jamais effacer une ligne : si une décision change, ajoute une nouvelle ligne
 - 2026-12-28 — Bouton Retour dans Vitrine : un appui ferme un seul écran posé par-dessus la page (aperçu, fiche, carte, En magasin) et la page derrière ne bouge pas (`src/lib/back-layers.ts`). Les autres styles gardent leur comportement.
 - 2026-12-28 — Budget : les semaines vont du lundi au dimanche ; terminer une épicerie demande le montant payé (proposé : le total de la liste). Cartes : gardées dans le profil, retirer une carte peut s'annuler.
 - 2026-12-28 — Favoris, tri au prix unitaire : poids (100 g), volume (100 ml) et unité ne se mélangent plus ; la mesure la plus fréquente parmi les offres passe en premier. Vaut pour les quatre styles.
+- 2026-12-28 — Refonte Vitrine mise en pause : après avoir vu l'aperçu, le propriétaire n'aime pas le résultat et garde le design actuel. Le travail reste sur sa branche ; ne rien reprendre ni fusionner sans sa demande.

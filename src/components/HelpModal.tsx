@@ -2,14 +2,13 @@
 
 import { createPortal } from "react-dom";
 import { ExternalLink, LifeBuoy, X } from "lucide-react";
+import { PROBLEM_REPORT_URL } from "@/lib/help-topics";
 
 /**
  * Audit 16 déc. 2026 (4.D1) — Guide & aide : la porte d'aide avait disparu de partout
  * (menu « Plus » des deux modes de barre et feuille mobile). Cette modale la restaure :
  * une FAQ courte et un lien de signalement, atteignables depuis chaque mode.
  */
-export const PROBLEM_REPORT_URL = "https://github.com/mizou5532/circulaireQC/issues";
-
 const FAQ_ITEMS: Array<{ q: string; a: string }> = [
   {
     q: "D'où viennent les prix et les circulaires ?",

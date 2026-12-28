@@ -1,18 +1,18 @@
 ---
 projet: CirculaireQC
-statut: en cours
+statut: en pause
 avancement: 80
-derniere_etape: Style Vitrine, étape 4 sur 5 (Ma liste, En magasin, Imbattable, Favoris, Budget, Cartes), sur la branche claude/project-thread-x37cz9 seulement
-prochaine_etape: Étape 5 (Réglages, Scanner, Aide, audit complet) ; rien sur main sans un oui du propriétaire
-mis_a_jour: 2026-12-28 11:30
+derniere_etape: Refonte Vitrine mise en pause par le propriétaire (il n'aime pas le résultat) ; gardée sur la branche claude/project-thread-x37cz9 seulement
+prochaine_etape: Attendre que le propriétaire reprenne ; lui demander d'abord ce qui ne va pas, avant tout code
+mis_a_jour: 2026-12-28 14:31
 par: Claude Code (nuage)
 liens:
   - Site: https://circulaire-qc.vercel.app/
 ---
 
 ## En cours
-- Refonte Vitrine : plan dans `docs/CONCEPTION.md`, demande de fusion no 3 (brouillon) avec un aperçu Vercel. `main` n'a pas bougé.
-- Reste : étape 5 (Réglages, Scanner, Aide, choix de photo, puis audit complet).
+- Refonte Vitrine EN PAUSE : demande de fusion no 3 (brouillon), à ne pas fusionner. `main` et le site en ligne n'ont pas bougé.
+- État gardé : étapes 1 à 4, Réglages, Scanner et Aide faits ; le choix de photo a sa logique partagée, pas encore son écran Vitrine ; audit complet non fait.
 
 ## Où en est le projet
 - En ligne sur Vercel (`main`) : V4.4 + audit 7 déc. + Options A–D + **Sélecteur de design dans Réglages** permettant de passer en un clic entre **Éditorial QC** (actuel, par défaut), **Verre Liquide** (menu givré latéral sur ordi + barre flottante en pilule sur téléphone) et **Marché Frais** (recherche en pilule + ruban de rayons visuels), en clair, sombre et OLED, synchronisé automatiquement sur tous tes appareils.

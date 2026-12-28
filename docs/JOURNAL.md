@@ -183,3 +183,8 @@ Une entrée : `## AAAA-MM-JJ HH:MM — titre`, puis 2 à 5 lignes.
 - Bogues d'avant corrigés : café froid ($/100 ml) classé devant le café moulu ($/100 g) dans un favori ; ajouter un favori remettait tous les autres en recherche ; la caméra des cartes ne faisait rien dans Safari ; le message « Déplacé vers… » n'apparaissait jamais ; « beurre 3,99 » sans signe de dollar n'était pas compris.
 - Bogue de la branche corrigé : le bouton « preuve » des offres portait la classe de l'écran Imbattable et s'affichait dans un coin. Un test interdit maintenant de donner la classe d'un écran entier à un bouton.
 - Preuves : 907/907 tests, lint 0, types OK, construction OK ; parcours cliqués dans Chromium : liste 24, budget 6, cartes 19, favoris 28, Retour 7, fiche produit 14, de 320 à 1280 px, en clair et en sombre ; anciens styles comparés image par image (écarts voulus : pied de page, « régulière », favori « Café »). Code de départ 293,8 ko (349,4 avant).
+
+## 2026-12-28 14:31 — Refonte Vitrine en pause
+- Le propriétaire n'aime pas l'aperçu : design actuel gardé, travail rangé sur la branche, rien en ligne.
+- Rangé en dernier : page Aide (vérifiée dans Chromium de 320 à 1280 px) et logique partagée du choix de photo (non essayée dans un navigateur).
+- 924/924 tests, lint 0, construction OK.

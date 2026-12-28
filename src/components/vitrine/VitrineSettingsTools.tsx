@@ -15,6 +15,7 @@ import { siteDiagnostic } from "@/lib/vitrine-settings";
 import { downloadBackup, syncLink, useRegularPriceStats, useSyncQr } from "../settings/useSettingsData";
 import { VtChip, VtSegment, VtSheet, VtSwitch } from "./parts";
 import { plural } from "./stores";
+import { PROBLEM_REPORT_URL } from "@/lib/help-topics";
 import type { SettingRow, VitrineSettingsProps } from "./VitrineSettings";
 
 const CITIES = [
@@ -27,7 +28,6 @@ const CITIES = [
   { label: "Trois-Rivières", code: "G9A5E1" },
   { label: "Saguenay", code: "G7H5A9" },
 ];
-const REPORT_URL = "https://github.com/mizou5532/circulaireQC/issues";
 const POSTAL = /^[A-Z]\d[A-Z]\d[A-Z]\d$/;
 const compact = (code: string) => code.toUpperCase().replace(/[^A-Z0-9]/g, "");
 const number = (n: number) => n.toLocaleString("fr-CA");
@@ -583,7 +583,7 @@ export function aboutRows({ profile, appearance, dbStats, onOpenHelp }: VitrineS
       below: (
         <div className="vt-chips">
           <CopyButton id="diagnostic" text={diagnostic()} label="Copier le diagnostic" tools={t} />
-          <a className="vt-btn" href={REPORT_URL} target="_blank" rel="noreferrer">
+          <a className="vt-btn" href={PROBLEM_REPORT_URL} target="_blank" rel="noreferrer">
             Écrire sur GitHub
             <ExternalLink aria-hidden="true" />
           </a>

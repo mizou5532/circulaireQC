@@ -247,6 +247,7 @@ const loadVitrineReader = () => import("./vitrine/VitrineReader").then((m) => m.
 const loadSplitFlyerView = () => import("./SplitFlyerView").then((m) => m.SplitFlyerView);
 const loadVitrineSplit = () => import("./vitrine/VitrineSplit").then((m) => m.VitrineSplit);
 const loadHelpModal = () => import("./HelpModal").then((m) => m.HelpModal);
+const loadVitrineHelp = () => import("./vitrine/VitrineHelp").then((m) => m.VitrineHelp);
 // Accueil et Aubaines des trois autres styles : téléchargés seulement par ceux qui les ont choisis.
 const loadFlyerGrid = () => import("./FlyerGrid").then((m) => m.FlyerGrid);
 const loadPromosView = () => import("./PromosView").then((m) => m.PromosView);
@@ -303,6 +304,7 @@ const VitrineReader = dynamic(loadVitrineReader, { ssr: false, loading: () => <L
 const SplitFlyerView = dynamic(loadSplitFlyerView, { ssr: false, loading: () => <LazyViewLoading /> });
 const VitrineSplit = dynamic(loadVitrineSplit, { ssr: false, loading: () => <LazyViewLoading /> });
 const HelpModal = dynamic(loadHelpModal, { ssr: false });
+const VitrineHelp = dynamic(loadVitrineHelp, { ssr: false, loading: () => <VitrineLayerLoading /> });
 const FlyerGrid = dynamic(loadFlyerGrid, { ssr: false, loading: () => <LazyViewLoading /> });
 const PromosView = dynamic(loadPromosView, { ssr: false, loading: () => <LazyViewLoading /> });
 const CompareView = dynamic(loadCompareView, { ssr: false, loading: () => <LazyViewLoading /> });
@@ -4213,7 +4215,12 @@ export function AppShell() {
       )}
 
       {/* Audit 16 déc. 2026 (4.D1) : Guide & aide (FAQ + signalement), atteignable partout. */}
-      {helpOpen && <HelpModal open={helpOpen} onClose={() => setHelpOpen(false)} />}
+      {helpOpen &&
+        (isVitrine ? (
+          <VitrineHelp onClose={() => setHelpOpen(false)} />
+        ) : (
+          <HelpModal open={helpOpen} onClose={() => setHelpOpen(false)} />
+        ))}
 
       {/* Barcode Scanner Modal — protégé par un coupe-circuit local (V3.5 P0-1 + V4.4) */}
       {isVitrine

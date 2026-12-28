@@ -2407,7 +2407,6 @@ export function FavoritesView({
       {photoPickerFav && onUpdateFavoriteProduct && (
         <FavoritePhotoPickerModal
           key={photoPickerFav.id}
-          open={Boolean(photoPickerFav)}
           productLabel={photoPickerFav.label}
           initialQuery={photoPickerFav.query || photoPickerFav.label}
           currentImageUrl={photoPickerFav.referenceImageUrl}

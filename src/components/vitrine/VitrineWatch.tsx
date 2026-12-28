@@ -183,7 +183,6 @@ function WatchPage(props: WatchPageProps) {
 
       {picking && onUpdate && (
         <FavoritePhotoPickerModal
-          open
           productLabel={fav.label}
           initialQuery={fav.query || fav.label}
           currentImageUrl={fav.referenceImageUrl}
