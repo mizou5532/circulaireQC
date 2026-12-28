@@ -583,6 +583,7 @@ const TAB_RETURN_LABELS: Record<NavTab, string> = {
   liste: "Ma liste",
   favoris: "Mes Favoris",
   budget: "Budget",
+  recherche: "Recherche",
 };
 
 export function describeTabForReturn(tab: NavTab, detail?: string | null): string {

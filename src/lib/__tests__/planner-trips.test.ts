@@ -122,6 +122,8 @@ describe("Planificateur : paniers de départ et bons produits", () => {
     const offers = [
       offer("Walmart", 4.97, { name: "Rehausseur de café 946 ml ou mousse froide 369 – 396 g International Delight ou beurre salé ou non salé Great Value" }),
       offer("Maxi", 3.99, { name: "Colorants à café Coffee-mate" }),
+      offer("Costco", 29.99, { name: "Café protéiné à torréfaction foncée brüst" }),
+      offer("Metro", 2.99, { name: "CHAMPIGNONS CAFE OU BLANC BIOLOGIQUES" }),
       offer("IGA", 8.99, { name: "Café moulu Van Houtte 340 g" }),
     ].map((o) => ({ ...o, aisle: "Garde-manger", dietaryTags: [] }) as unknown as FlyerItem);
     assert.deepEqual(filterPlannerOffers("cafe", offers, { halal: false }).map((o) => o.merchant), ["IGA"]);

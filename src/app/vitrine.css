@@ -522,8 +522,12 @@
   gap: 8px;
   transition: color 0.15s;
 }
-.vt-small button:hover {
+.vt-small button:hover,
+.vt-small button[aria-current="page"] {
   color: var(--ink-primary);
+}
+.vt-small button[aria-current="page"] {
+  font-weight: 680;
 }
 .vt-dot {
   width: 8px;
@@ -671,6 +675,10 @@
     border-radius: 99px;
     color: var(--ink-primary);
   }
+  .vt-dock .vt-dock-search[aria-current="page"] {
+    background: var(--ink-primary);
+    color: var(--bg-paper);
+  }
   .vt-dock .vt-badge {
     position: absolute;
     top: 3px;
@@ -732,6 +740,9 @@
   :root[data-design="vitrine"][data-color-mode="dark"] :is(.vt-dock-tabs, .vt-dock-search) {
     background: rgba(36, 36, 40, 0.91);
     box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 12px 36px rgba(0, 0, 0, 0.53);
+  }
+  :root[data-design="vitrine"][data-color-mode="dark"] .vt-dock-search[aria-current="page"] {
+    background: var(--ink-primary);
   }
 }
 

@@ -102,10 +102,8 @@ export function CompareView({
   onToggleWatch,
   onPeekOffers,
   onOpenInFlyer,
-  focusSearchNonce = 0,
 }: CompareViewProps) {
   const {
-    searchInputRef,
     input,
     setInput,
     activeQuery,
@@ -173,7 +171,6 @@ export function CompareView({
     onSaveCustomStoreFilter,
     onSelectItem,
     onPeekOffers,
-    focusSearchNonce,
   });
   const [layoutMode, setLayoutMode] = useState<"cards" | "rows">("cards");
   const activeQueryEmoji = getFoodEmoji(activeQuery);
@@ -213,7 +210,6 @@ export function CompareView({
           <div className="relative flex-1">
             <Search className="absolute left-3.5 top-3 h-4 w-4 text-[#7F8782]" />
             <input
-              ref={searchInputRef}
               type="text"
               aria-label="Produit à comparer"
               value={input}

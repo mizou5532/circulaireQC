@@ -40,6 +40,8 @@ export interface VitrineNavProps {
   onNavigate: (tab: NavTab) => void;
   onHome: () => void;
   onSearch: () => void;
+  /** Télécharge la page Recherche dès qu'on s'en approche. */
+  searchPreloadProps: Record<string, () => void>;
   onOpenWallet: () => void;
   onOpenScanner: () => void;
   onOpenSettings: () => void;
@@ -93,7 +95,13 @@ export function VitrineSideNav(props: VitrineNavProps) {
             {sidePanel.open ? "Cacher la liste à droite" : "Garder ma liste à droite"}
           </button>
         )}
-        <button type="button" onClick={props.onSearch}>
+        <button
+          type="button"
+          {...props.searchPreloadProps}
+          onClick={props.onSearch}
+          aria-current={activeTab === "recherche" ? "page" : undefined}
+          title="Recherche (touche /)"
+        >
           Recherche
         </button>
         <button type="button" onClick={props.onOpenWallet}>
@@ -124,7 +132,7 @@ export function VitrineSideNav(props: VitrineNavProps) {
 
 export function VitrineDock(props: VitrineNavProps) {
   const { activeTab, moreOpen, listUnchecked, listTitle } = props;
-  const inMore = !DOCK_TABS.some((t) => t.id === activeTab);
+  const inMore = activeTab !== "recherche" && !DOCK_TABS.some((t) => t.id === activeTab);
   return (
     <>
       <nav className="vt-dock" aria-label="Navigation mobile" data-testid="mobile-bottom-nav">
@@ -158,7 +166,9 @@ export function VitrineDock(props: VitrineNavProps) {
         <button
           type="button"
           className="vt-dock-search"
-          aria-label="Rechercher un produit"
+          aria-label="Recherche"
+          aria-current={activeTab === "recherche" && !moreOpen ? "page" : undefined}
+          {...props.searchPreloadProps}
           onClick={props.onSearch}
         >
           <Search aria-hidden="true" />

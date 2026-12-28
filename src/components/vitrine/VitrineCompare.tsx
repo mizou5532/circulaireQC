@@ -204,7 +204,7 @@ export function VitrineCompare({
   onToggleList,
   ...options
 }: VitrineCompareProps) {
-  const { searchInputRef, sortedItems, ...model } = useCompareModel(options);
+  const { sortedItems, ...model } = useCompareModel(options);
   const { weightUnit, customStoreFilters, favoriteMerchants = [] } = options;
   const { activeQuery, rawItems, loading, timingCounts, dietaryFilter, storeFilter } = model;
   const wide = useWideScreen("(min-width: 1180px)");
@@ -285,7 +285,6 @@ export function VitrineCompare({
           <label className="vt-field">
             <Search aria-hidden="true" />
             <input
-              ref={searchInputRef}
               type="search"
               enterKeyHint="search"
               value={model.input}
@@ -596,7 +595,7 @@ function StoreGroupsSheet({
   onDelete,
   onClose,
 }: {
-  model: Omit<ReturnType<typeof useCompareModel>, "searchInputRef" | "sortedItems">;
+  model: Omit<ReturnType<typeof useCompareModel>, "sortedItems">;
   groups: CustomStoreFilter[];
   onDelete: (id: string) => void;
   onClose: () => void;

@@ -91,6 +91,7 @@ import {
 } from "@/lib/url-nav";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { prefetchPromos, shouldPrefetchPromos } from "@/lib/promos-prefetch";
+import type { DestinationId } from "@/lib/site-search";
 import { dedupeFavoriteMerchants, describeFlyerRefresh } from "@/lib/dedupe";
 import { findFavoriteProduct, isPriceMatchEligible, isUnpricedItem } from "@/lib/item-actions";
 import { merchantCanonicalKey } from "@/lib/product-matcher";
@@ -249,6 +250,7 @@ const loadCompareView = () => import("./CompareView").then((m) => m.CompareView)
 const loadVitrineCompare = () => import("./vitrine/VitrineCompare").then((m) => m.VitrineCompare);
 const loadPlannerView = () => import("./PlannerView").then((m) => m.PlannerView);
 const loadVitrinePlanner = () => import("./vitrine/VitrinePlanner").then((m) => m.VitrinePlanner);
+const loadVitrineSearch = () => import("./vitrine/VitrineSearch").then((m) => m.VitrineSearch);
 /** Article écrit à la main : un rappel sans prix ni circulaire. */
 function buildManualEntry(name: string, aisle: GroceryAisle): ShoppingListItem {
   return {
@@ -291,6 +293,7 @@ const CompareView = dynamic(loadCompareView, { ssr: false, loading: () => <LazyV
 const VitrineCompare = dynamic(loadVitrineCompare, { ssr: false, loading: () => <LazyViewLoading /> });
 const PlannerView = dynamic(loadPlannerView, { ssr: false, loading: () => <LazyViewLoading /> });
 const VitrinePlanner = dynamic(loadVitrinePlanner, { ssr: false, loading: () => <LazyViewLoading /> });
+const VitrineSearch = dynamic(loadVitrineSearch, { ssr: false, loading: () => <LazyViewLoading /> });
 /** La fiche et l'aperçu du style choisi : ceux de l'autre ne sont jamais téléchargés d'avance. */
 const isVitrinePage = () => document.documentElement.dataset.design === "vitrine";
 const loadCurrentProductSheet = (): Promise<unknown> => (isVitrinePage() ? loadVitrineProduct() : loadProductModal());
@@ -299,8 +302,11 @@ const loadCurrentReader = (): Promise<unknown> => (isVitrinePage() ? loadVitrine
 const loadCurrentSplit = (): Promise<unknown> => (isVitrinePage() ? loadVitrineSplit() : loadSplitFlyerView());
 const loadCurrentCompare = (): Promise<unknown> => (isVitrinePage() ? loadVitrineCompare() : loadCompareView());
 const loadCurrentPlanner = (): Promise<unknown> => (isVitrinePage() ? loadVitrinePlanner() : loadPlannerView());
+/** Recherche n'existe que dans Vitrine : les autres styles cherchent dans Comparer. */
+const loadCurrentSearch = (): Promise<unknown> => (isVitrinePage() ? loadVitrineSearch() : Promise.resolve());
 const LAZY_PRELOADS: Array<() => Promise<unknown>> = [
   loadCurrentReader,
+  loadCurrentSearch,
   loadCurrentCompare,
   loadCurrentProductSheet,
   loadCurrentQuickLook,
@@ -322,6 +328,8 @@ const settingsPreloadProps = {
   onPointerDown: preloadSettingsModal,
   onFocus: preloadSettingsModal,
 };
+const preloadSearch = () => void loadVitrineSearch().catch(() => undefined);
+const searchPreloadProps = { onPointerEnter: preloadSearch, onPointerDown: preloadSearch, onFocus: preloadSearch };
 
 function SettingsLoading() {
   return (
@@ -336,7 +344,7 @@ function SettingsLoading() {
 function LazyViewLoading() {
   return (
     <div role="status" className="flex min-h-[40vh] items-center justify-center text-sm font-bold text-[#535C57]">
-      Ouverture du circulaire…
+      Ouverture…
     </div>
   );
 }
@@ -352,7 +360,14 @@ export function AppShell() {
   const [profile, setProfile] = useState<UserProfileState>(defaultProfile);
   const [hydrated, setHydrated] = useState(false);
 
-  const [activeTab, setActiveTab] = useState<NavTab>("circulaires");
+  const appearance = useMemo<UserAppearanceSettings>(
+    () => normalizeAppearance(profile.appearance),
+    [profile.appearance]
+  );
+
+  const [chosenTab, setActiveTab] = useState<NavTab>("circulaires");
+  // La page Recherche appartient à Vitrine ; dans les autres styles, on cherche dans Comparer.
+  const activeTab: NavTab = chosenTab === "recherche" && appearance.designStyle !== "vitrine" ? "comparer" : chosenTab;
   // Audit déc. 2026 (PERF-1) : un onglet déjà ouvert reste en mémoire (caché par <Activity>) :
   // filtres, tri, recherche et résultats sont intacts au retour, sans squelette.
   const [visitedTabs, setVisitedTabs] = useState<ReadonlySet<NavTab>>(() => new Set<NavTab>(["circulaires"]));
@@ -373,7 +388,7 @@ export function AppShell() {
     window.scrollTo(0, tabScrollRef.current[activeTab] ?? 0);
   }, [activeTab]);
   const [showDesktopDrawer, setShowDesktopDrawer] = useState(true);
-  /** Vitrine : chaque appui sur « Recherche » remet le curseur dans le champ. */
+  /** Vitrine : chaque appui sur « Recherche » remet le curseur dans la case. */
   const [searchFocusNonce, setSearchFocusNonce] = useState(0);
   const [promosInitialAspect, setPromosInitialAspect] = useState<PromosAspectTab>("surprises");
   const [promosAspectNonce, setPromosAspectNonce] = useState(0);
@@ -500,11 +515,6 @@ export function AppShell() {
     return selectedFlyer ?? flyers[0] ?? null;
   }, [splitLeftFlyer, pendingFlyerId, splitViewActive, selectedFlyer, flyers]);
 
-  const appearance = useMemo<UserAppearanceSettings>(
-    () => normalizeAppearance(profile.appearance),
-    [profile.appearance]
-  );
-
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
@@ -547,6 +557,11 @@ export function AppShell() {
     }
     setActiveTab(tab);
   }, []);
+
+  const openSearch = useCallback(() => {
+    navigateToTab("recherche");
+    setSearchFocusNonce((n) => n + 1);
+  }, [navigateToTab]);
 
   // V3.5 (P1-17) : empreinte du contenu local pour distinguer l'écho de NOTRE propre sauvegarde
   // (même contenu, `updatedAt` serveur plus récent) d'une vraie modification venue d'un autre appareil.
@@ -2008,10 +2023,26 @@ export function AppShell() {
     setSelectedFlyer(f);
     setPendingFlyerId(f.id);
   };
-  const openFlyerFromPromos = (f: FlyerSummary) => {
+  /** Ouvre la circulaire d'un magasin depuis Aubaines ou Recherche ; la fermer y ramène. */
+  const openFlyerFromTab = (f: FlyerSummary) => {
+    const origin = captureReturnPoint();
     setSplitViewActive(false);
     openFlyerFromHome(f);
     setActiveTab("circulaires");
+    setReturnPoint(origin);
+  };
+  const compareFromSearch = (query: string) => {
+    setCompareQuery(query);
+    setCompareResetNonce((n) => n + 1);
+    navigateToTab("comparer");
+  };
+  const goFromSearch = (page: DestinationId) => {
+    if (page === "cartes") setWalletOpen(true);
+    else if (page === "scanner") setScannerOpen(true);
+    else if (page === "reglages") openSettings("theme");
+    else if (page === "secteur") openSettings("sync");
+    else if (page === "aide") setHelpOpen(true);
+    else navigateToTab(page);
   };
   const openPromosAisle = (aspect: PromosAspectTab) => {
     setPromosInitialAspect(aspect);
@@ -2045,14 +2076,30 @@ export function AppShell() {
   /** Lecteur Vitrine (une ou deux circulaires) : tout l'écran, les menus du site n'existent plus derrière. */
   const readerFillsScreen = isVitrine && (isFlyerViewerOpen || (activeTab === "circulaires" && splitViewActive));
 
+  // Vitrine : « / » ou Ctrl+K (Cmd+K sur Mac) ouvre la Recherche de partout, sauf dans un champ,
+  // dans une fenêtre ouverte ou dans le lecteur (où « / » cherche déjà dans la circulaire).
+  useEffect(() => {
+    if (!isVitrine || readerFillsScreen) return;
+    const onKey = (e: KeyboardEvent) => {
+      const combo = (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k";
+      const slash = e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey;
+      if ((!combo && !slash) || e.defaultPrevented || e.repeat) return;
+      const target = e.target as HTMLElement | null;
+      if (slash && (target?.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target?.tagName ?? ""))) return;
+      if (document.querySelector("dialog[open], [role='dialog'], [aria-modal='true']")) return;
+      e.preventDefault();
+      openSearch();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [isVitrine, readerFillsScreen, openSearch]);
+
   const vitrineNavProps: VitrineNavProps = {
     activeTab,
     onNavigate: navigateToTab,
     onHome: goHome,
-    onSearch: () => {
-      navigateToTab("comparer");
-      setSearchFocusNonce((n) => n + 1);
-    },
+    onSearch: openSearch,
+    searchPreloadProps,
     onOpenWallet: () => setWalletOpen(true),
     onOpenScanner: () => setScannerOpen(true),
     onOpenSettings: () => openSettings("theme"),
@@ -3041,7 +3088,7 @@ export function AppShell() {
                   onSelectItem={(it) => setSelectedItem(it)}
                   onToggleList={toggleInList}
                   onOpenInFlyer={(offer) => void openOfferInFlyer(offer)}
-                  onOpenFlyer={openFlyerFromPromos}
+                  onOpenFlyer={openFlyerFromTab}
                   onNavigateToFavorites={() => navigateToTab("favoris")}
                 />
               ) : (
@@ -3063,7 +3110,7 @@ export function AppShell() {
                   onOpenInFlyer={(offer) => void openOfferInFlyer(offer)}
                   onAddToList={(it) => handleAddToList(it)}
                   onToggleWatch={handleToggleWatchProduct}
-                  onOpenFlyer={openFlyerFromPromos}
+                  onOpenFlyer={openFlyerFromTab}
                   onNavigateToFavorites={() => navigateToTab("favoris")}
                 />
               )}
@@ -3076,7 +3123,6 @@ export function AppShell() {
                   postalCode={profile.postalCode}
                   initialQuery={compareQuery}
                   onQueryChange={(q) => setCompareQuery(q)}
-                  focusSearchNonce={searchFocusNonce}
                   priceMatchStore={profile.priceMatchStore}
                   defaultTimingFilter={appearance.defaultTimingFilter}
                   defaultSort={appearance.defaultCompareSort}
@@ -3099,7 +3145,6 @@ export function AppShell() {
                   postalCode={profile.postalCode}
                   initialQuery={compareQuery}
                   onQueryChange={(q) => setCompareQuery(q)}
-                  focusSearchNonce={searchFocusNonce}
                   priceMatchStore={profile.priceMatchStore}
                   defaultTimingFilter={appearance.defaultTimingFilter}
                   defaultSort={appearance.defaultCompareSort}
@@ -3318,6 +3363,24 @@ export function AppShell() {
                 }}
                 onSelectItem={(it) => setSelectedItem(it)}
                 onAddToList={handleAddToList}
+              />
+            </TabPanel>
+
+            <TabPanel tab="recherche" activeTab={activeTab} visited={visitedTabs}>
+              <VitrineSearch
+                postalCode={profile.postalCode}
+                flyers={flyers}
+                favoriteMerchants={profile.favoriteMerchants}
+                favoriteProducts={profile.favoriteProducts}
+                weightUnit={appearance.weightUnit}
+                focusNonce={searchFocusNonce}
+                isInList={isInList}
+                onSelectItem={(it) => setSelectedItem(it)}
+                onToggleList={toggleInList}
+                onToggleFavoriteMerchant={handleToggleFavoriteMerchant}
+                onOpenFlyer={openFlyerFromTab}
+                onCompare={compareFromSearch}
+                onGo={goFromSearch}
               />
             </TabPanel>
 

@@ -47,8 +47,6 @@ export interface CompareModelOptions {
   onSelectItem: (item: FlyerItem) => void;
   /** V4.3 : Aperçu d'offre (carrousel de tous les résultats, grande photo, format) */
   onPeekOffers?: (offers: OfferPeek[], index: number, title: string) => void;
-  /** Change à chaque appui sur « Recherche » (menu Vitrine) : le curseur va dans le champ. */
-  focusSearchNonce?: number;
 }
 
 export const QUICK_CHIPS: Array<{ query: string; emoji: string }> = [
@@ -111,14 +109,7 @@ export function useCompareModel({
   onSaveCustomStoreFilter,
   onSelectItem,
   onPeekOffers,
-  focusSearchNonce = 0,
 }: CompareModelOptions) {
-  const searchInputRef = useRef<HTMLInputElement | null>(null);
-  useEffect(() => {
-    if (focusSearchNonce === 0) return;
-    searchInputRef.current?.focus();
-    searchInputRef.current?.select();
-  }, [focusSearchNonce]);
   const [input, setInput] = useState(initialQuery || "Poitrine de poulet");
   const [activeQuery, setActiveQuery] = useState(initialQuery || "Poitrine de poulet");
   const searchKey = `search:v3:${activeQuery.trim().toLowerCase()}:${postalCode}`;
@@ -452,7 +443,6 @@ export function useCompareModel({
   };
 
   return {
-    searchInputRef,
     input,
     setInput,
     activeQuery,

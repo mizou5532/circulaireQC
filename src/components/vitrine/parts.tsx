@@ -414,7 +414,8 @@ export function VtChip({
   disabled,
   title,
 }: {
-  pressed: boolean;
+  /** Absent quand la pastille fait quelque chose au lieu de rester choisie. */
+  pressed?: boolean;
   onClick: () => void;
   children: ReactNode;
   disabled?: boolean;

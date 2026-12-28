@@ -1195,6 +1195,28 @@
   .vt-grid .vt-card h3 {
     font-size: 1rem;
   }
+  /* Le nom prend toute la largeur (aucun mot coupé en deux) ; la note descend à droite du format. */
+  .vt-grid .vt-card-top {
+    display: contents;
+  }
+  .vt-grid .vt-note {
+    align-self: flex-end;
+    order: 1;
+    margin: 4px 0 -28px;
+    z-index: 1;
+  }
+  .vt-grid .vt-card :is(.vt-card-format, .vt-card-reason) {
+    order: 2;
+  }
+  .vt-grid .vt-card-top + :is(.vt-card-format, .vt-card-reason) {
+    padding-right: 46px;
+  }
+  .vt-grid .vt-card-photo {
+    order: 3;
+  }
+  .vt-grid .vt-card-foot {
+    order: 4;
+  }
   .vt-grid .vt-card .vt-price {
     font-size: 1.36rem;
   }
