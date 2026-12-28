@@ -15,6 +15,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import type { NavTab } from "@/lib/url-nav";
+import { formatPostalCode } from "@/lib/vitrine-format";
 
 const ISSUES_URL = "https://github.com/mizou5532/circulaireQC/issues";
 
@@ -56,11 +57,6 @@ export interface VitrineNavProps {
   sidePanel: { open: boolean; onToggle: () => void } | null;
   moreOpen: boolean;
   onToggleMore: (open: boolean) => void;
-}
-
-function formatPostalCode(code: string): string {
-  const compact = code.replace(/\s+/g, "").toUpperCase();
-  return compact.length === 6 ? `${compact.slice(0, 3)} ${compact.slice(3)}` : code;
 }
 
 export function VitrineSideNav(props: VitrineNavProps) {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
   Check,
   ChevronDown,
@@ -11,9 +11,9 @@ import {
   Scale,
   Store,
 } from "lucide-react";
-import { getClientCache, getStaleClientCache, setClientCache } from "@/lib/client-cache";
 import { formatUnitBadge } from "@/lib/pricing";
 import type { FlyerItem, GroceryAisle, WeightDisplayUnit } from "@/lib/types";
+import { useTopDeals, type DealsDbStats } from "./flyers/useWeeklyStrips";
 
 interface TopDealsStripProps {
   postalCode: string;
@@ -22,13 +22,7 @@ interface TopDealsStripProps {
   isInList: (flyerItemId: number) => boolean;
   onSelectItem: (item: FlyerItem) => void;
   onAddToList: (item: FlyerItem) => void;
-  onStatsUpdated?: (stats: {
-    totalSnapshots: number;
-    distinctMerchants: number;
-    distinctWeeks: number;
-    lastObservedAt: string | null;
-    backend?: "supabase" | "sqlite";
-  }) => void;
+  onStatsUpdated?: (stats: DealsDbStats) => void;
 }
 
 const AISLE_TABS: Array<{ id: GroceryAisle | "Tous"; label: string }> = [
@@ -54,55 +48,7 @@ export function TopDealsStrip({
   const [aisle, setAisle] = useState<GroceryAisle | "Tous">("Tous");
   const [halalOnly, setHalalOnly] = useState<boolean>(defaultHalal);
   const [expanded, setExpanded] = useState(false);
-  const [cacheTick, setCacheTick] = useState(0);
-  const requestKey = `deals:${postalCode}:${aisle}:${halalOnly ? "1" : "0"}`;
-
-  void cacheTick;
-  // PERF-3 : dernière réponse connue affichée pendant la mise à jour.
-  const cachedDeals =
-    getClientCache<FlyerItem[]>(requestKey) ?? getStaleClientCache<FlyerItem[]>(requestKey);
-  const deals = cachedDeals ?? [];
-  const loading = cachedDeals === undefined;
-
-  useEffect(() => {
-    if (getClientCache<FlyerItem[]>(requestKey) !== undefined) return;
-    let cancelled = false;
-    fetch(
-      `/api/deals?postalCode=${encodeURIComponent(postalCode)}&aisle=${encodeURIComponent(
-        aisle
-      )}${halalOnly ? "&halal=1" : ""}&limit=24`
-    )
-      .then((r) => r.json())
-      .then(
-        (data: {
-          deals?: FlyerItem[];
-          dbStats?: {
-            totalSnapshots: number;
-            distinctMerchants: number;
-            distinctWeeks: number;
-            lastObservedAt: string | null;
-            backend?: "supabase" | "sqlite";
-          };
-        }) => {
-          if (cancelled) return;
-          setClientCache(requestKey, data.deals ?? []);
-          setCacheTick((t) => t + 1);
-          if (data.dbStats && onStatsUpdated) {
-            onStatsUpdated(data.dbStats);
-          }
-        }
-      )
-      .catch(() => {
-        if (!cancelled) {
-          setClientCache(requestKey, [], 60 * 1000);
-          setCacheTick((t) => t + 1);
-        }
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [postalCode, aisle, halalOnly, requestKey, onStatsUpdated]);
+  const { deals, loading } = useTopDeals({ postalCode, aisle, halalOnly, onStatsUpdated });
 
   const visibleDeals = expanded ? deals : deals.slice(0, 10);
   // V3.6 (QA 4) : l'en-tête nomme les bannières RÉELLEMENT présentes (plus de liste figée

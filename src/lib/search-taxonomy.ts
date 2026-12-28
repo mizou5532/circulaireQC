@@ -222,6 +222,16 @@ export function resolveHighResBannerLogo(
   return fallbackUrl ?? null;
 }
 
+/** Le logo net dit-il à lui seul le nom du commerce ? Non pour « Familiprix Santé » (logo Familiprix). */
+export function hasExactBannerLogo(merchantName: string): boolean {
+  const norm = merchantName
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim();
+  return HD_BANNER_LOGOS.some((entry) => entry.match.includes(norm));
+}
+
 export function getAisleEmoji(aisle: GroceryAisle | string): string {
   switch (aisle) {
     case "Fruits & légumes":

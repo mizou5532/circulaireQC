@@ -4,6 +4,7 @@ import { PwaRegister } from "@/components/PwaRegister";
 import { DESIGN_REV } from "@/lib/appearance";
 import "./globals.css";
 import "./vitrine.css";
+import "./vitrine-pages.css";
 
 /*
  * Aucune police n'est préchargée : Vitrine (le style par défaut) prend la police du système sur

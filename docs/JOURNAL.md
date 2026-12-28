@@ -164,3 +164,10 @@ Une entrée : `## AAAA-MM-JJ HH:MM — titre`, puis 2 à 5 lignes.
 - B : `snapshot-merchants.ts` ; les prix sont enregistrés et relus sous le nom officiel du magasin (Supabase et SQLite) ; filtre des magasins favoris et compteurs par nom officiel ; Halal en direct des Records aussi. Aucune ligne de la base modifiée.
 - F : Next 16.5.3, React 19.3.1, Tailwind 4.3.5, supabase-js 2.120.1, lucide 1.94.0, minimatch (faille faible) corrigé. zxing-wasm reste à 3.1.8 exact : `public/wasm/zxing_reader.wasm` doit être le même fichier que la bibliothèque (le test du lecteur de code-barres échoue sinon).
 - Preuves : 766/766 tests, lint 0, types OK, construction OK, captures clair/sombre à 320, 375, 390, 1280 px (0 débordement, 0 erreur), relecture 2e IA (4 points mineurs corrigés).
+
+
+## 2026-12-28 — Style Vitrine, étapes 1 et 2 (branche `claude/project-thread-x37cz9`, rien en ligne)
+- Étape 1 : style `vitrine` par défaut (`designRev` : chaque ancien profil passe une seule fois à Vitrine, puis son choix est respecté), `vitrine.css`, menu à gauche et barre flottante. Tests `design-styles` et `appearance` adaptés au nouveau style par défaut (aucun retiré).
+- Étape 2 : écrans dans `src/components/vitrine/` et `vitrine-pages.css`. La logique est sortie des anciens composants vers des hooks partagés (`useFlyerBanners`, `useWeeklyStrips`, `usePromosModel`, `useProductSheet`, `useQuickLook`) : les quatre styles font les mêmes calculs.
+- Bogues d'avant corrigés : « Enregistrer l'alerte » retirait un produit déjà suivi ; l'étoile pouvait ajouter un doublon ; l'attente sans fin quand l'analyse d'un prix échoue ; « Circulaire régulier » → « régulière ».
+- Preuves : 817/817 tests, types, lint et construction OK ; parcours cliqué de 14 étapes ; style Éditorial comparé avant/après sur 7 pages (ordi clair, téléphone sombre) : seuls deux textes corrigés changent ; code de départ 350,5 ko (349,4 avant), styles 29,4 ko (19,1 avant), aucune police préchargée (2 avant).

@@ -90,15 +90,15 @@ import {
 import { ErrorBoundary } from "./ErrorBoundary";
 import { prefetchPromos, shouldPrefetchPromos } from "@/lib/promos-prefetch";
 import { dedupeFavoriteMerchants, describeFlyerRefresh } from "@/lib/dedupe";
-import { isPriceMatchEligible, isUnpricedItem } from "@/lib/item-actions";
+import { findFavoriteProduct, isPriceMatchEligible, isUnpricedItem } from "@/lib/item-actions";
 import { merchantCanonicalKey } from "@/lib/product-matcher";
 import { BudgetView } from "./BudgetView";
 import { CompareView } from "./CompareView";
 import { resolveOfferTiming } from "@/lib/offer-timing";
 import { FavoritesView } from "./FavoritesView";
-import { FlyerGrid } from "./FlyerGrid";
+import { VitrineDeals } from "./vitrine/VitrineDeals";
+import { VitrineHome } from "./vitrine/VitrineHome";
 import type { FlyerFocusRequest } from "./FlyerViewer";
-import { OfferQuickLook } from "./OfferQuickLook";
 import {
   describeFlyerForReturn,
   describeTabForReturn,
@@ -109,7 +109,7 @@ import {
 } from "@/lib/offer-navigation";
 import { PlannerView } from "./PlannerView";
 import { PriceMatchSheet, type PriceMatchProofData } from "./PriceMatchSheet";
-import { PromosView, type PromosAspectTab } from "./PromosView";
+import type { PromosAspectTab } from "./promos/usePromosModel";
 import { RecordsStrip } from "./RecordsStrip";
 import type { SettingsSectionId } from "./SettingsModal";
 import { ShoppingListView, type ItemCouponPatch } from "./ShoppingListView";
@@ -231,20 +231,37 @@ function mergeProfileDefaults(raw: Partial<UserProfileState>): UserProfileState 
 const loadBarcodeScanner = () => import("./BarcodeScannerModal").then((m) => m.BarcodeScannerModal);
 const loadSettingsModal = () => import("./SettingsModal").then((m) => m.SettingsModal);
 const loadProductModal = () => import("./ProductModal").then((m) => m.ProductModal);
+// Aperçu d'offre : chargé à la première offre ouverte (et d'avance, comme la fiche), selon le style.
+const loadOfferQuickLook = () => import("./OfferQuickLook").then((m) => m.OfferQuickLook);
+const loadVitrineQuickLook = () => import("./vitrine/VitrineQuickLook").then((m) => m.VitrineQuickLook);
+const loadVitrineProduct = () => import("./vitrine/VitrineProduct").then((m) => m.VitrineProduct);
 const loadLoyaltyWallet = () => import("./LoyaltyWalletModal").then((m) => m.LoyaltyWalletModal);
 const loadFlyerViewer = () => import("./FlyerViewer").then((m) => m.FlyerViewer);
 const loadSplitFlyerView = () => import("./SplitFlyerView").then((m) => m.SplitFlyerView);
 const loadHelpModal = () => import("./HelpModal").then((m) => m.HelpModal);
+// Accueil et Aubaines des trois autres styles : téléchargés seulement par ceux qui les ont choisis.
+const loadFlyerGrid = () => import("./FlyerGrid").then((m) => m.FlyerGrid);
+const loadPromosView = () => import("./PromosView").then((m) => m.PromosView);
 const BarcodeScannerModal = dynamic(loadBarcodeScanner, { ssr: false });
 const SettingsModal = dynamic(loadSettingsModal, { ssr: false, loading: () => <SettingsLoading /> });
 const ProductModal = dynamic(loadProductModal, { ssr: false });
+const OfferQuickLook = dynamic(loadOfferQuickLook, { ssr: false });
+const VitrineQuickLook = dynamic(loadVitrineQuickLook, { ssr: false });
+const VitrineProduct = dynamic(loadVitrineProduct, { ssr: false });
 const LoyaltyWalletModal = dynamic(loadLoyaltyWallet, { ssr: false });
 const FlyerViewer = dynamic(loadFlyerViewer, { ssr: false, loading: () => <LazyViewLoading /> });
 const SplitFlyerView = dynamic(loadSplitFlyerView, { ssr: false, loading: () => <LazyViewLoading /> });
 const HelpModal = dynamic(loadHelpModal, { ssr: false });
-const LAZY_PRELOADS = [
+const FlyerGrid = dynamic(loadFlyerGrid, { ssr: false, loading: () => <LazyViewLoading /> });
+const PromosView = dynamic(loadPromosView, { ssr: false, loading: () => <LazyViewLoading /> });
+/** La fiche et l'aperçu du style choisi : ceux de l'autre ne sont jamais téléchargés d'avance. */
+const isVitrinePage = () => document.documentElement.dataset.design === "vitrine";
+const loadCurrentProductSheet = (): Promise<unknown> => (isVitrinePage() ? loadVitrineProduct() : loadProductModal());
+const loadCurrentQuickLook = (): Promise<unknown> => (isVitrinePage() ? loadVitrineQuickLook() : loadOfferQuickLook());
+const LAZY_PRELOADS: Array<() => Promise<unknown>> = [
   loadFlyerViewer,
-  loadProductModal,
+  loadCurrentProductSheet,
+  loadCurrentQuickLook,
   loadSettingsModal,
   loadSplitFlyerView,
   loadLoyaltyWallet,
@@ -391,6 +408,7 @@ export function AppShell() {
 
   // V4.3 — Navigation universelle des offres : Aperçu d'offre, saut précis dans le circulaire, « ↩ Retour »
   const [quickLook, setQuickLook] = useState<QuickLookSnapshot | null>(null);
+  const quickLookMounted = useLatched(quickLook !== null);
   const quickLookOriginRef = useRef<NavReturnPoint | null>(null);
   const [returnPoint, setReturnPoint] = useState<NavReturnPoint | null>(null);
   const returnPointRef = useRef<NavReturnPoint | null>(null);
@@ -1648,29 +1666,32 @@ export function AppShell() {
   );
 
   const isWatchedProduct = useCallback(
-    (name: string) => {
-      const low = name.trim().toLowerCase();
-      if (!low) return false;
-      const cleanLow = cleanProductTitle(name).trim().toLowerCase();
-      return profile.favoriteProducts.some((p) => {
-        const pLabel = p.label.toLowerCase();
-        const pQuery = p.query.toLowerCase();
-        return pLabel === low || pQuery === low || (Boolean(cleanLow) && pLabel === cleanLow);
-      });
-    },
+    (name: string) => Boolean(findFavoriteProduct(profile.favoriteProducts, name)),
     [profile.favoriteProducts]
   );
 
   const handleToggleWatchProduct = useCallback(
-    (item: FlyerItem, targetPrice: number | null) => {
+    (item: FlyerItem, targetPrice: number | null, options?: { keep?: boolean }) => {
       const lowName = item.name.trim().toLowerCase();
       const anatomy = analyzeProductAnatomy(item);
       const cleanLabel = anatomy.cleanName.trim() || item.name.trim();
       const cleanLow = cleanLabel.toLowerCase();
-      const existing = profile.favoriteProducts.find((p) => {
-        const pLabel = p.label.toLowerCase();
-        return pLabel === lowName || pLabel === cleanLow;
-      });
+      const existing =
+        findFavoriteProduct(profile.favoriteProducts, item.name) ??
+        findFavoriteProduct(profile.favoriteProducts, cleanLabel);
+      // « Enregistrer l'alerte » sur un produit déjà suivi change la cible ; avant, ça le retirait.
+      if (existing && options?.keep) {
+        commitProfileImmediately((prev) => ({
+          ...prev,
+          favoriteProducts: prev.favoriteProducts.map((p) => (p.id === existing.id ? { ...p, targetPrice } : p)),
+        }));
+        showToast(
+          targetPrice
+            ? `Alerte enregistrée : « ${existing.label} » à ${formatCAD(targetPrice)} ou moins`
+            : `« ${existing.label} » reste dans tes favoris, sans prix cible`
+        );
+        return;
+      }
       if (existing) {
         commitProfileImmediately((prev) => ({
           ...prev,
@@ -1916,6 +1937,39 @@ export function AppShell() {
   const isLiquidGlass = appearance.designStyle === "liquid_glass";
   const isFreshMarket = appearance.designStyle === "fresh_market";
   const isVitrine = appearance.designStyle === "vitrine";
+  const ProductSheet = isVitrine ? VitrineProduct : ProductModal;
+  const QuickLook = isVitrine ? VitrineQuickLook : OfferQuickLook;
+
+  // Accueil : mêmes gestes pour la grille classique et pour l'accueil Vitrine.
+  const openFlyerFromHome = (f: FlyerSummary) => {
+    setSelectedFlyer(f);
+    setPendingFlyerId(f.id);
+  };
+  const openFlyerFromPromos = (f: FlyerSummary) => {
+    setSplitViewActive(false);
+    openFlyerFromHome(f);
+    setActiveTab("circulaires");
+  };
+  const openPromosAisle = (aspect: PromosAspectTab) => {
+    setPromosInitialAspect(aspect);
+    setPromosAspectNonce((n) => n + 1);
+    navigateToTab("promos");
+  };
+  const openSplitFromHome = () => {
+    const first = flyers[0] ?? null;
+    setSplitLeftFlyer(first);
+    setPendingFlyerId(first?.id ?? null);
+    setSplitViewActive(true);
+  };
+  /** Bouton rond des cartes Vitrine : un toucher ajoute, un deuxième retire. */
+  const toggleInList = (it: FlyerItem) => {
+    if (isInList(it.id)) handleRemoveFromListByFlyerItemId(it.id);
+    else handleAddToList(it);
+  };
+  const toggleComparableInList = (offer: ComparableOffer, options?: { isPriceMatch?: boolean }) => {
+    if (isInList(offer.id)) handleRemoveFromListByFlyerItemId(offer.id);
+    else handleAddComparableToList(offer, options);
+  };
 
   const goHome = () => {
     setMobileMoreOpen(false);
@@ -2779,6 +2833,28 @@ export function AppShell() {
                   }}
                 />
               ) : (
+                isVitrine ? (
+                <VitrineHome
+                  flyers={flyers}
+                  loading={flyersLoading}
+                  postalCode={profile.postalCode}
+                  favoriteMerchants={profile.favoriteMerchants}
+                  halalPreference={Boolean(profile.halalPreference)}
+                  weightUnit={appearance.weightUnit}
+                  gridStyle={appearance.flyerGridStyle}
+                  showTopDeals={appearance.showTopDealsStrip}
+                  showRecords={appearance.showRecordsStrip}
+                  isInList={isInList}
+                  onOpenFlyer={openFlyerFromHome}
+                  onToggleFavoriteMerchant={handleToggleFavoriteMerchant}
+                  onRefresh={() => loadFlyers(profile.postalCode, true)}
+                  onSelectAisle={openPromosAisle}
+                  onOpenSplitView={openSplitFromHome}
+                  onSelectItem={(it) => setSelectedItem(it)}
+                  onToggleList={toggleInList}
+                  onStatsUpdated={setDbStats}
+                />
+                ) : (
                 <div className={densityStackClass}>
                   <FlyerGrid
                     flyers={flyers}
@@ -2788,10 +2864,7 @@ export function AppShell() {
                     designStyle={appearance.designStyle}
                     gridStyle={appearance.flyerGridStyle}
                     density={appearance.density}
-                    onOpenFlyer={(f) => {
-                      setSelectedFlyer(f);
-                      setPendingFlyerId(f.id);
-                    }}
+                    onOpenFlyer={openFlyerFromHome}
                     onToggleFavoriteMerchant={handleToggleFavoriteMerchant}
                     onRefresh={() => loadFlyers(profile.postalCode, true)}
                     onQuickSearch={(q) => {
@@ -2799,17 +2872,8 @@ export function AppShell() {
                       setCompareResetNonce((n) => n + 1);
                       setActiveTab("comparer");
                     }}
-                    onSelectAisle={(aspect) => {
-                      setPromosInitialAspect(aspect);
-                      setPromosAspectNonce((n) => n + 1);
-                      navigateToTab("promos");
-                    }}
-                    onOpenSplitView={() => {
-                      const first = flyers[0] ?? null;
-                      setSplitLeftFlyer(first);
-                      setPendingFlyerId(first?.id ?? null);
-                      setSplitViewActive(true);
-                    }}
+                    onSelectAisle={openPromosAisle}
+                    onOpenSplitView={openSplitFromHome}
                   />
                   {appearance.uiMode === "epure" ? (
                     <div className="qc-card p-4 sm:p-5 bg-white flex flex-wrap items-center justify-between gap-3">
@@ -2866,35 +2930,53 @@ export function AppShell() {
                     </>
                   )}
                 </div>
+                )
               ))}
 
             <TabPanel tab="promos" activeTab={activeTab} visited={visitedTabs}>
-              <PromosView
-                postalCode={profile.postalCode}
-                defaultHalal={profile.halalPreference}
-                defaultTimingFilter={appearance.defaultTimingFilter}
-                defaultSort={appearance.defaultPromosSort}
-                initialAspect={promosInitialAspect}
-                aspectResetKey={promosAspectNonce}
-                weightUnit={appearance.weightUnit}
-                onChangeWeightUnit={handleChangeWeightUnit}
-                favoriteMerchants={profile.favoriteMerchants}
-                favoriteProducts={profile.favoriteProducts}
-                flyers={flyers}
-                isInList={isInList}
-                isWatched={isWatchedProduct}
-                onSelectItem={(it) => setSelectedItem(it)}
-                onOpenInFlyer={(offer) => void openOfferInFlyer(offer)}
-                onAddToList={(it) => handleAddToList(it)}
-                onToggleWatch={handleToggleWatchProduct}
-                onOpenFlyer={(f) => {
-                  setSplitViewActive(false);
-                  setSelectedFlyer(f);
-                  setPendingFlyerId(f.id);
-                  setActiveTab("circulaires");
-                }}
-                onNavigateToFavorites={() => navigateToTab("favoris")}
-              />
+              {isVitrine ? (
+                <VitrineDeals
+                  postalCode={profile.postalCode}
+                  defaultHalal={profile.halalPreference}
+                  defaultTimingFilter={appearance.defaultTimingFilter}
+                  defaultSort={appearance.defaultPromosSort}
+                  initialAspect={promosInitialAspect}
+                  aspectResetKey={promosAspectNonce}
+                  weightUnit={appearance.weightUnit}
+                  onChangeWeightUnit={handleChangeWeightUnit}
+                  favoriteMerchants={profile.favoriteMerchants}
+                  favoriteProducts={profile.favoriteProducts}
+                  flyers={flyers}
+                  isInList={isInList}
+                  onSelectItem={(it) => setSelectedItem(it)}
+                  onToggleList={toggleInList}
+                  onOpenInFlyer={(offer) => void openOfferInFlyer(offer)}
+                  onOpenFlyer={openFlyerFromPromos}
+                  onNavigateToFavorites={() => navigateToTab("favoris")}
+                />
+              ) : (
+                <PromosView
+                  postalCode={profile.postalCode}
+                  defaultHalal={profile.halalPreference}
+                  defaultTimingFilter={appearance.defaultTimingFilter}
+                  defaultSort={appearance.defaultPromosSort}
+                  initialAspect={promosInitialAspect}
+                  aspectResetKey={promosAspectNonce}
+                  weightUnit={appearance.weightUnit}
+                  onChangeWeightUnit={handleChangeWeightUnit}
+                  favoriteMerchants={profile.favoriteMerchants}
+                  favoriteProducts={profile.favoriteProducts}
+                  flyers={flyers}
+                  isInList={isInList}
+                  isWatched={isWatchedProduct}
+                  onSelectItem={(it) => setSelectedItem(it)}
+                  onOpenInFlyer={(offer) => void openOfferInFlyer(offer)}
+                  onAddToList={(it) => handleAddToList(it)}
+                  onToggleWatch={handleToggleWatchProduct}
+                  onOpenFlyer={openFlyerFromPromos}
+                  onNavigateToFavorites={() => navigateToTab("favoris")}
+                />
+              )}
             </TabPanel>
 
             <TabPanel tab="comparer" activeTab={activeTab} visited={visitedTabs}>
@@ -3243,7 +3325,7 @@ export function AppShell() {
             <strong className="text-[#535C57]">CirculaireQC</strong> est un outil personnel et
             indépendant de consultation et de comparaison des circulaires d&apos;épicerie au Québec.
             Non affilié aux bannières mentionnées (Maxi, Super C, IGA, Metro, Provigo, Walmart,
-            Adonis, Costco, etc.) — marques déposées de leurs propriétaires respectifs.
+            Adonis, Costco, etc.) : ce sont les marques déposées de leurs propriétaires respectifs.
           </p>
           <p className="shrink-0 text-[#535C57] font-medium">
             Aucun mot de passe, NIP ni renseignement bancaire demandé.
@@ -3532,7 +3614,7 @@ export function AppShell() {
       {/* Product Analytics Modal */}
       {productModalMounted && (
       <ErrorBoundary label="Fiche produit" onClose={() => setSelectedItem(null)}>
-      <ProductModal
+      <ProductSheet
         key={selectedItem?.id ?? "none"}
         item={selectedItem}
         postalCode={profile.postalCode}
@@ -3542,6 +3624,7 @@ export function AppShell() {
         analyticsViewStyle={profile.analyticsViewStyle ?? "courbe"}
         onChangeAnalyticsViewStyle={(style) => {
           updateProfile((prev) => ({ ...prev, analyticsViewStyle: style }));
+          if (isVitrine) return;
           showToast(
             `Affichage stats : ${
               style === "essentiel" ? "Essentiel (/10)" : style === "expert" ? "Expert (Courbe escalier)" : "Courbe classique"
@@ -3551,8 +3634,8 @@ export function AppShell() {
         isInList={isInList}
         isWatched={isWatchedProduct}
         onClose={() => setSelectedItem(null)}
-        onAddToList={handleAddToList}
-        onAddComparableToList={handleAddComparableToList}
+        onAddToList={isVitrine ? toggleInList : handleAddToList}
+        onAddComparableToList={isVitrine ? toggleComparableInList : handleAddComparableToList}
         onToggleWatch={handleToggleWatchProduct}
         onOpenPriceMatch={(proof) => setPriceMatchProof(proof)}
         onPeekOffers={(offers, index, reference) =>
@@ -3569,8 +3652,9 @@ export function AppShell() {
       )}
 
       {/* V4.3 : Aperçu d'offre universel (photo, format, pourquoi cette suggestion, saut au circulaire) */}
+      {quickLookMounted && (
       <ErrorBoundary label="Aperçu de l'offre" onClose={() => setQuickLook(null)}>
-        <OfferQuickLook
+        <QuickLook
           state={quickLook}
           postalCode={profile.postalCode}
           weightUnit={appearance.weightUnit}
@@ -3602,6 +3686,7 @@ export function AppShell() {
           }}
         />
       </ErrorBoundary>
+      )}
 
       {/* Fullscreen Cashier Proof (Imbattable) */}
       <PriceMatchSheet

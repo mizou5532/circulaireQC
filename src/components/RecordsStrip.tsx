@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import {
   Check,
   ChevronDown,
@@ -13,15 +13,14 @@ import {
   Store,
   Trophy,
 } from "lucide-react";
-import { getClientCache, getStaleClientCache, setClientCache } from "@/lib/client-cache";
 import { formatCAD, formatUnitBadge } from "@/lib/pricing";
 import type {
   FavoriteMerchant,
   FlyerItem,
   WeeklyRecordItem,
-  WeeklyRecordsResponse,
   WeightDisplayUnit,
 } from "@/lib/types";
+import { useWeeklyRecords } from "./flyers/useWeeklyStrips";
 
 interface RecordsStripProps {
   postalCode: string;
@@ -46,7 +45,6 @@ export function RecordsStrip({
   const [halalOnly, setHalalOnly] = useState(defaultHalal);
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [expanded, setExpanded] = useState(false);
-  const [cacheTick, setCacheTick] = useState(0);
 
   const favMerchantParam = useMemo(
     () =>
@@ -59,51 +57,11 @@ export function RecordsStrip({
     [favoritesOnly, favoriteMerchants]
   );
 
-  const requestKey = `records:v1:${postalCode}:${halalOnly ? "1" : "0"}:${favMerchantParam}`;
-  void cacheTick;
-  // PERF-3 : dernière réponse connue affichée pendant la mise à jour.
-  const cached =
-    getClientCache<WeeklyRecordsResponse>(requestKey) ?? getStaleClientCache<WeeklyRecordsResponse>(requestKey);
-  const loading = cached === undefined;
-
-  useEffect(() => {
-    if (getClientCache<WeeklyRecordsResponse>(requestKey) !== undefined) return;
-    let cancelled = false;
-
-    const params = new URLSearchParams({ postalCode });
-    if (halalOnly) params.set("halal", "1");
-    if (favMerchantParam) params.set("merchants", favMerchantParam);
-
-    fetch(`/api/records?${params.toString()}`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data: WeeklyRecordsResponse | null) => {
-        if (!cancelled && data) {
-          setClientCache(requestKey, data, 10 * 60 * 1000);
-          setCacheTick((t) => t + 1);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setClientCache(
-            requestKey,
-            {
-              postalCode,
-              halalOnly,
-              historicalLows: [],
-              rareDiscounts: [],
-              totalAnalyzed: 0,
-              backend: "sqlite",
-            },
-            60 * 1000
-          );
-          setCacheTick((t) => t + 1);
-        }
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [postalCode, halalOnly, favMerchantParam, requestKey]);
+  const { records: cached, loading } = useWeeklyRecords({
+    postalCode,
+    halalOnly,
+    merchantsParam: favMerchantParam,
+  });
 
   const historicalLows = cached?.historicalLows ?? [];
   const rareDiscounts = cached?.rareDiscounts ?? [];

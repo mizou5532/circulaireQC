@@ -18,6 +18,8 @@ import {
 const srcRoot = join(__dirname, "..", "..");
 const globalsCss = readFileSync(join(srcRoot, "app", "globals.css"), "utf8");
 const vitrineCss = readFileSync(join(srcRoot, "app", "vitrine.css"), "utf8");
+/** Toutes les feuilles de style de Vitrine : `vitrine.css` (couleurs, menus) et `vitrine-pages.css` (écrans). */
+const vitrineSheets = [vitrineCss, readFileSync(join(srcRoot, "app", "vitrine-pages.css"), "utf8")];
 const layoutTsx = readFileSync(join(srcRoot, "app", "layout.tsx"), "utf8");
 const appShellTsx = readFileSync(join(srcRoot, "components", "AppShell.tsx"), "utf8");
 
@@ -256,7 +258,7 @@ describe("Vitrine : réglages et anciens styles", () => {
   });
 
   it("ne change rien aux trois autres styles", () => {
-    const withoutComments = vitrineCss.replace(/\/\*[\s\S]*?\*\//g, "");
+    const withoutComments = vitrineSheets.join("\n").replace(/\/\*[\s\S]*?\*\//g, "");
     for (const m of withoutComments.matchAll(/([^{}]+)\{/g)) {
       for (const sel of m[1].split(/,(?![^(]*\))/)) {
         const s = sel.trim();
