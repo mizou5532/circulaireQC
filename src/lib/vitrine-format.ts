@@ -186,10 +186,15 @@ export function splitPriceDisplay(display: string | null | undefined): SplitPric
   return { main, unit, note: notes.length ? notes.join(", ") : null, textOnly: false };
 }
 
+/** « 51-70 », « 2,36–7,54 » : deux nombres liés par un tiret restent sur la même ligne. */
+export function keepRanges(text: string): string {
+  return text.replace(/(\d)([-–])(?=\d)/g, "$1\u2060$2\u2060");
+}
+
 /** « 0,97 $/100g » devient « 0,97 $ / 100 g ». */
 export function prettyUnitBadge(badge: string | null | undefined): string | null {
   if (!badge) return null;
-  return badge
+  return keepRanges(badge)
     .replace(/\s*\/\s*100\s?(g|ml)\b/gi, "\u00a0/\u00a0100\u00a0$1")
     .replace(/\s*\/\s*(lb|kg|L)\b/g, "\u00a0/\u00a0$1")
     .replace(/\s*\/\s*u\.$/i, "\u00a0l’unité")
@@ -277,6 +282,13 @@ export function weekSentence(
   if (a.dayNum === b.dayNum) return `Le ${dayNumber(a.day)} ${names[a.month - 1]}`;
   const left = a.month === b.month && a.year === b.year ? dayNumber(a.day) : `${dayNumber(a.day)} ${names[a.month - 1]}`;
   return `Du ${left} au ${dayNumber(b.day)} ${names[b.month - 1]}`;
+}
+
+/** Validité écrite sur une preuve : « Valide du 24 au 30 décembre ». */
+export function proofValidity(from: string | null | undefined, to: string | null | undefined): string | null {
+  const week = weekSentence(from, to);
+  if (week) return `Valide ${week.charAt(0).toLowerCase()}${week.slice(1)}`;
+  return to ? `Valide jusqu’au ${shortDay(to)}` : null;
 }
 
 export interface ValidityLabel {

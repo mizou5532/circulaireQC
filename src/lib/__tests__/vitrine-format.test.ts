@@ -6,8 +6,10 @@ import {
   formatNote,
   formatPostalCode,
   plainLabel,
+  keepRanges,
   prettyUnitBadge,
   productHue,
+  proofValidity,
   saleMention,
   shortDay,
   splitPriceDisplay,
@@ -112,6 +114,15 @@ describe("Vitrine : notes, unités, libellés et dates", () => {
     assert.equal(formatNote(null), "—");
     assert.equal(prettyUnitBadge("0,97\u00a0$/100g"), "0,97\u00a0$\u00a0/\u00a0100\u00a0g");
     assert.equal(prettyUnitBadge(null), null);
+  });
+  it("garde sur une même ligne deux nombres liés par un tiret", () => {
+    assert.equal(prettyUnitBadge("2,36–7,54 $/100g"), "2,36\u2060–\u20607,54 $\u00a0/\u00a0100\u00a0g");
+    assert.equal(keepRanges("Crevettes 51-70/lb, arc-en-ciel"), "Crevettes 51\u2060-\u206070/lb, arc-en-ciel");
+  });
+  it("écrit la période de validité d'une preuve en toutes lettres", () => {
+    assert.equal(proofValidity("2026-12-24T00:00:00-05:00", "2026-12-30T23:59:59-05:00"), "Valide du 24 au 30 décembre");
+    assert.equal(proofValidity("2026-12-31", "2027-01-06"), "Valide du 31 décembre au 6 janvier");
+    assert.equal(proofValidity(null, null), null);
   });
   it("retire les emojis des anciens libellés", () => {
     assert.equal(plainLabel("🏆 Record historique"), "Record historique");

@@ -554,6 +554,8 @@ export function VtSheet({
   useEffect(() => {
     const el = ref.current;
     if (el && !el.open) el.showModal();
+    // La fenêtre met le focus sur « Fermer » ; un formulaire préfère son premier champ.
+    el?.querySelector<HTMLElement>("[data-autofocus]")?.focus();
     return () => el?.close();
   }, []);
   return (

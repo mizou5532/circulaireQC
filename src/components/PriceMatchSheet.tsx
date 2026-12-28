@@ -16,6 +16,8 @@ export interface PriceMatchProofData {
   validTo: string | null;
   saleStory: string | null;
   unitBadge: string | null;
+  /** Article de Ma liste d'où vient la preuve : Vitrine peut alors passer aux autres preuves. */
+  listItemId?: string;
 }
 
 interface PriceMatchSheetProps {

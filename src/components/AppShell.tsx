@@ -55,7 +55,8 @@ import { applyListReset, countAffected, resetToastMessage, restoreListItems, typ
 import { resolveFavoriteComparisonPlan } from "@/lib/favorite-filters";
 import { describePriceCondition } from "@/lib/offer-pricing";
 import { classifyAisle, formatCAD, formatUnitBadge } from "@/lib/pricing";
-import { calmText } from "@/lib/vitrine-format";
+import { afterTrip, tripBudgetEntry } from "@/lib/list-trip";
+import { calmText, displayProductName } from "@/lib/vitrine-format";
 import {
   analyzeProductAnatomy,
   cleanProductTitle,
@@ -113,7 +114,7 @@ import { PriceMatchSheet, type PriceMatchProofData } from "./PriceMatchSheet";
 import type { PromosAspectTab } from "./promos/usePromosModel";
 import { RecordsStrip } from "./RecordsStrip";
 import type { SettingsSectionId } from "./SettingsModal";
-import { ShoppingListView, type ItemCouponPatch } from "./ShoppingListView";
+import type { ItemCouponPatch } from "./ShoppingListView";
 import { TopDealsStrip } from "./TopDealsStrip";
 
 const STORAGE_KEY = "circulaireqc_profile_v1";
@@ -250,6 +251,10 @@ const loadCompareView = () => import("./CompareView").then((m) => m.CompareView)
 const loadVitrineCompare = () => import("./vitrine/VitrineCompare").then((m) => m.VitrineCompare);
 const loadPlannerView = () => import("./PlannerView").then((m) => m.PlannerView);
 const loadVitrinePlanner = () => import("./vitrine/VitrinePlanner").then((m) => m.VitrinePlanner);
+const loadVitrineList = () => import("./vitrine/VitrineList").then((m) => m.VitrineList);
+const loadVitrineListPanel = () => import("./vitrine/VitrineListPanel").then((m) => m.VitrineListPanel);
+const loadVitrineProof = () => import("./vitrine/VitrineProof").then((m) => m.VitrineProof);
+const loadShoppingListView = () => import("./ShoppingListView").then((m) => m.ShoppingListView);
 const loadVitrineSearch = () => import("./vitrine/VitrineSearch").then((m) => m.VitrineSearch);
 /** Article écrit à la main : un rappel sans prix ni circulaire. */
 function buildManualEntry(name: string, aisle: GroceryAisle): ShoppingListItem {
@@ -294,6 +299,10 @@ const VitrineCompare = dynamic(loadVitrineCompare, { ssr: false, loading: () => 
 const PlannerView = dynamic(loadPlannerView, { ssr: false, loading: () => <LazyViewLoading /> });
 const VitrinePlanner = dynamic(loadVitrinePlanner, { ssr: false, loading: () => <LazyViewLoading /> });
 const VitrineSearch = dynamic(loadVitrineSearch, { ssr: false, loading: () => <LazyViewLoading /> });
+const ShoppingListView = dynamic(loadShoppingListView, { ssr: false, loading: () => <LazyViewLoading /> });
+const VitrineList = dynamic(loadVitrineList, { ssr: false, loading: () => <LazyViewLoading /> });
+const VitrineListPanel = dynamic(loadVitrineListPanel, { ssr: false });
+const VitrineProof = dynamic(loadVitrineProof, { ssr: false });
 /** La fiche et l'aperçu du style choisi : ceux de l'autre ne sont jamais téléchargés d'avance. */
 const isVitrinePage = () => document.documentElement.dataset.design === "vitrine";
 const loadCurrentProductSheet = (): Promise<unknown> => (isVitrinePage() ? loadVitrineProduct() : loadProductModal());
@@ -304,8 +313,13 @@ const loadCurrentCompare = (): Promise<unknown> => (isVitrinePage() ? loadVitrin
 const loadCurrentPlanner = (): Promise<unknown> => (isVitrinePage() ? loadVitrinePlanner() : loadPlannerView());
 /** Recherche n'existe que dans Vitrine : les autres styles cherchent dans Comparer. */
 const loadCurrentSearch = (): Promise<unknown> => (isVitrinePage() ? loadVitrineSearch() : Promise.resolve());
+/** Ma liste et la preuve Imbattable passent en premier : elles servent en magasin, parfois sans réseau. */
+const loadCurrentList = (): Promise<unknown> => (isVitrinePage() ? loadVitrineList() : loadShoppingListView());
+const loadCurrentProof = (): Promise<unknown> => (isVitrinePage() ? loadVitrineProof() : Promise.resolve());
 const LAZY_PRELOADS: Array<() => Promise<unknown>> = [
   loadCurrentReader,
+  loadCurrentList,
+  loadCurrentProof,
   loadCurrentSearch,
   loadCurrentCompare,
   loadCurrentProductSheet,
@@ -1477,7 +1491,8 @@ export function AppShell() {
 
   const handleMoveItemToList = useCallback(
     (itemId: string, targetListId: string) => {
-      let targetName = "";
+      // Lu avant la mise à jour : la fonction passée à updateProfile peut s'exécuter plus tard.
+      const targetName = shoppingLists.find((l) => l.id === targetListId)?.name;
       updateProfile((prev) => {
         const lists = prev.shoppingLists ?? [createDefaultList(prev.shoppingList)];
         const source = lists.find((l) => l.id === activeList.id);
@@ -1485,7 +1500,6 @@ export function AppShell() {
         if (!source || !target) return prev;
         const item = source.items.find((i) => i.id === itemId);
         if (!item) return prev;
-        targetName = target.name;
 
         const nextLists = lists.map((l) => {
           if (l.id === source.id) {
@@ -1505,7 +1519,7 @@ export function AppShell() {
       });
       if (targetName) showToast(`Déplacé vers « ${targetName} »`);
     },
-    [activeList.id, updateProfile, showToast]
+    [activeList.id, shoppingLists, updateProfile, showToast]
   );
 
   // Shopping list item helpers
@@ -1555,6 +1569,7 @@ export function AppShell() {
       flyerId: item.flyerId,
       flyerItemId: item.id,
       price: item.price,
+      priceDisplay: item.priceDisplay,
       originalPrice: item.originalPrice,
       unitBadge: formatUnitBadge(item.unitInfo, weightUnit),
       quantity: 1,
@@ -1956,6 +1971,70 @@ export function AppShell() {
     onAddManualItem: (name: string, aisle: GroceryAisle) =>
       updateActiveListItems((items) => [buildManualEntry(name, aisle), ...items]),
   };
+
+  /** Vitrine : retirer un article laisse le temps de se raviser. */
+  const handleRemoveItemWithUndo = (id: string) => {
+    const listId = activeList.id;
+    const at = activeList.items.findIndex((i) => i.id === id);
+    const removed = activeList.items[at];
+    if (!removed) return;
+    listHandlers.onRemoveItem(id);
+    showUndoToast(`${displayProductName({ name: removed.name, brand: null })} : retiré de la liste`, () =>
+      updateProfile((prev) => {
+        const lists = (prev.shoppingLists ?? []).map((l) =>
+          l.id === listId && !l.items.some((i) => i.id === id)
+            ? { ...l, items: [...l.items.slice(0, at), removed, ...l.items.slice(at)] }
+            : l
+        );
+        return { ...prev, shoppingLists: lists, shoppingList: lists.find((l) => l.id === prev.activeListId)?.items ?? prev.shoppingList };
+      })
+    );
+  };
+
+  /** Vitrine : fin de l'épicerie. Le montant va dans Budget, les articles pris sortent de la liste. */
+  const handleFinishTrip = (paid: number | null, keepItems: boolean) => {
+    if (activeList.items.length === 0) return;
+    const { id: listId, items: before, name } = activeList;
+    const entry = tripBudgetEntry(before, name, paid, new Date());
+    updateProfile((prev) => {
+      const lists = (prev.shoppingLists ?? []).map((l) =>
+        l.id === listId ? { ...l, items: keepItems ? applyListReset(l.items, "uncheck") : afterTrip(l.items) } : l
+      );
+      return {
+        ...prev,
+        shoppingLists: lists,
+        shoppingList: lists.find((l) => l.id === prev.activeListId)?.items ?? prev.shoppingList,
+        budgetHistory: [entry, ...prev.budgetHistory],
+      };
+    });
+    setActiveTab("budget");
+    showUndoToast(`${formatCAD(entry.totalSpent)} ajoutés à ton budget`, () =>
+      updateProfile((prev) => {
+        const lists = restoreListItems(prev.shoppingLists ?? [], listId, before);
+        return {
+          ...prev,
+          shoppingLists: lists,
+          shoppingList: lists.find((l) => l.id === prev.activeListId)?.items ?? prev.shoppingList,
+          budgetHistory: prev.budgetHistory.filter((e) => e.id !== entry.id),
+        };
+      })
+    );
+  };
+
+  /** La preuve d'un article de la liste ; Vitrine peut ensuite passer aux autres preuves. */
+  const openListProof = (item: ShoppingListItem) =>
+    setPriceMatchProof({
+      name: item.name,
+      merchant: item.merchant,
+      price: item.price,
+      priceDisplay: item.priceDisplay ?? (item.price !== null ? formatCAD(item.price) : "Voir la circulaire"),
+      cutoutImageUrl: item.cutoutImageUrl,
+      validFrom: item.validFrom,
+      validTo: item.validTo,
+      saleStory: item.saleStory,
+      unitBadge: item.unitBadge,
+      listItemId: item.id,
+    });
 
   /** Planificateur : tout le panier d'un coup. Les articles sans offre deviennent des rappels sans prix. */
   const handleAddPlanToList = (picks: Array<{ item: FlyerItem; isPriceMatch: boolean }>, reminders: string[] = []) => {
@@ -3182,16 +3261,30 @@ export function AppShell() {
             </TabPanel>
 
             <TabPanel tab="liste" activeTab={activeTab} visited={visitedTabs}>
-              <div className="max-w-3xl mx-auto">
-                <ShoppingListView
+              {isVitrine ? (
+                <VitrineList
                   priceMatchStore={profile.priceMatchStore}
                   weightUnit={appearance.weightUnit}
                   {...listHandlers}
-                  onOpenPriceMatch={(proof) => setPriceMatchProof(proof)}
+                  onRemoveItem={handleRemoveItemWithUndo}
+                  onOpenProof={openListProof}
                   onOpenScanner={() => setScannerOpen(true)}
-                  onArchiveBasket={handleArchiveCurrentBasket}
+                  onPeek={(offer) => openQuickLook([offer], 0)}
+                  onBrowseDeals={() => navigateToTab("promos")}
+                  onFinishTrip={handleFinishTrip}
                 />
-              </div>
+              ) : (
+                <div className="max-w-3xl mx-auto">
+                  <ShoppingListView
+                    priceMatchStore={profile.priceMatchStore}
+                    weightUnit={appearance.weightUnit}
+                    {...listHandlers}
+                    onOpenPriceMatch={(proof) => setPriceMatchProof(proof)}
+                    onOpenScanner={() => setScannerOpen(true)}
+                    onArchiveBasket={handleArchiveCurrentBasket}
+                  />
+                </div>
+              )}
             </TabPanel>
 
             <TabPanel tab="favoris" activeTab={activeTab} visited={visitedTabs}>
@@ -3419,16 +3512,31 @@ export function AppShell() {
           {showSidePanel && (
             <aside
               className={`hidden ${
-                isLiquidGlass || isVitrine ? "min-[1440px]:block w-[320px] top-4" : "xl:block w-[340px] top-20"
-              } shrink-0 sticky max-h-[calc(100vh-6rem)] overflow-y-auto pr-0.5`}
+                isVitrine
+                  ? "min-[1440px]:block w-[320px] top-4"
+                  : `${isLiquidGlass ? "min-[1440px]:block w-[320px] top-4" : "xl:block w-[340px] top-20"} max-h-[calc(100vh-6rem)] overflow-y-auto pr-0.5`
+              } shrink-0 sticky`}
             >
-              <ShoppingListView
-                compact
-                priceMatchStore={profile.priceMatchStore}
-                weightUnit={appearance.weightUnit}
-                {...listHandlers}
-                onOpenPriceMatch={(proof) => setPriceMatchProof(proof)}
-              />
+              {isVitrine ? (
+                <VitrineListPanel
+                  lists={shoppingLists}
+                  activeListId={activeList.id}
+                  weightUnit={appearance.weightUnit}
+                  onSelectList={handleSelectList}
+                  onToggleChecked={listHandlers.onToggleChecked}
+                  onChangeQty={listHandlers.onChangeQty}
+                  onRemoveItem={handleRemoveItemWithUndo}
+                  onOpenList={() => navigateToTab("liste")}
+                />
+              ) : (
+                <ShoppingListView
+                  compact
+                  priceMatchStore={profile.priceMatchStore}
+                  weightUnit={appearance.weightUnit}
+                  {...listHandlers}
+                  onOpenPriceMatch={(proof) => setPriceMatchProof(proof)}
+                />
+              )}
             </aside>
           )}
         </div>
@@ -3830,12 +3938,36 @@ export function AppShell() {
       )}
 
       {/* Fullscreen Cashier Proof (Imbattable) */}
-      <PriceMatchSheet
-        proof={priceMatchProof}
-        targetStore={profile.priceMatchStore}
-        weightUnit={appearance.weightUnit}
-        onClose={() => setPriceMatchProof(null)}
-      />
+      {!isVitrine ? (
+        <PriceMatchSheet
+          proof={priceMatchProof}
+          targetStore={profile.priceMatchStore}
+          weightUnit={appearance.weightUnit}
+          onClose={() => setPriceMatchProof(null)}
+        />
+      ) : (
+        priceMatchProof && (
+          <VitrineProof
+            key={priceMatchProof.listItemId ?? priceMatchProof.name}
+            proof={priceMatchProof}
+            items={activeList.items}
+            targetStore={profile.priceMatchStore}
+            weightUnit={appearance.weightUnit}
+            onAccepted={(item) => {
+              if (!item.checked) listHandlers.onToggleChecked(item.id);
+            }}
+            onRefused={(item) => {
+              listHandlers.onTogglePriceMatch(item.id);
+              showToast(`Refusé : on le remet au prix de ${item.merchant}`);
+            }}
+            onOpenInFlyer={(offer) => {
+              setPriceMatchProof(null);
+              void openOfferInFlyer(offer);
+            }}
+            onClose={() => setPriceMatchProof(null)}
+          />
+        )
+      )}
 
       {/* Audit 16 déc. 2026 (4.D1) : Guide & aide (FAQ + signalement), atteignable partout. */}
       {helpOpen && <HelpModal open={helpOpen} onClose={() => setHelpOpen(false)} />}
