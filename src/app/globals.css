@@ -334,7 +334,8 @@
 
 /* ============================================================
    VISUAL DESIGN STYLES:
-   - editorial (défaut actuel)
+   - vitrine (défaut depuis déc. 2026) : voir vitrine.css
+   - editorial (l'ancien défaut)
    - liquid_glass (Maquette B · Style Apple Spatial / Liquid Glass)
    - fresh_market (Maquette G · Style Airbnb / Instacart / Yuka)
    ============================================================ */
@@ -572,6 +573,12 @@
   box-sizing: border-box;
 }
 
+/* La page va jusqu'aux bords de l'écran (viewport-fit) : le contenu reste hors de l'encoche en paysage. */
+body {
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+}
+
 html,
 body {
   background-color: var(--bg-paper);
@@ -704,53 +711,53 @@ body {
 }
 
 /* Surface & ink mapping (non-default light surfaces, dark/OLED, and Verre Liquide / Marché Frais designs) */
-:is(:root[data-surface]:not([data-surface="warm"]), :root[data-design="liquid_glass"], :root[data-design="fresh_market"]) .bg-\[\#F7F5F0\] {
+:is(:root[data-surface]:not([data-surface="warm"]), :root[data-design="vitrine"], :root[data-design="liquid_glass"], :root[data-design="fresh_market"]) .bg-\[\#F7F5F0\] {
   background-color: var(--bg-paper);
 }
-:is(:root[data-surface]:not([data-surface="warm"]), :root[data-design="liquid_glass"], :root[data-design="fresh_market"]) .bg-\[\#FAF8F4\] {
+:is(:root[data-surface]:not([data-surface="warm"]), :root[data-design="vitrine"], :root[data-design="liquid_glass"], :root[data-design="fresh_market"]) .bg-\[\#FAF8F4\] {
   background-color: var(--bg-input);
 }
-:is(:root[data-surface]:not([data-surface="warm"]), :root[data-design="liquid_glass"], :root[data-design="fresh_market"]) .hover\:bg-\[\#FAF8F4\]:hover {
+:is(:root[data-surface]:not([data-surface="warm"]), :root[data-design="vitrine"], :root[data-design="liquid_glass"], :root[data-design="fresh_market"]) .hover\:bg-\[\#FAF8F4\]:hover {
   background-color: var(--bg-subtle);
 }
-:is(:root[data-surface]:not([data-surface="warm"]), :root[data-design="liquid_glass"], :root[data-design="fresh_market"]) .bg-\[\#EFEAE0\] {
+:is(:root[data-surface]:not([data-surface="warm"]), :root[data-design="vitrine"], :root[data-design="liquid_glass"], :root[data-design="fresh_market"]) .bg-\[\#EFEAE0\] {
   background-color: var(--bg-subtle);
 }
-:is(:root[data-surface]:not([data-surface="warm"]), :root[data-design="liquid_glass"], :root[data-design="fresh_market"]) .hover\:bg-\[\#EFEAE0\]:hover {
+:is(:root[data-surface]:not([data-surface="warm"]), :root[data-design="vitrine"], :root[data-design="liquid_glass"], :root[data-design="fresh_market"]) .hover\:bg-\[\#EFEAE0\]:hover {
   background-color: var(--border-warm);
 }
-:is(:root[data-surface]:not([data-surface="warm"]), :root[data-design="liquid_glass"], :root[data-design="fresh_market"]) .bg-\[\#F4F1EA\]:not(.qc-keep-light):not(.qc-keep-light *) {
+:is(:root[data-surface]:not([data-surface="warm"]), :root[data-design="vitrine"], :root[data-design="liquid_glass"], :root[data-design="fresh_market"]) .bg-\[\#F4F1EA\]:not(.qc-keep-light):not(.qc-keep-light *) {
   /* Audit déc. 2026 (captures) : ce beige des pastilles restait clair en sombre, texte illisible. */
   background-color: var(--bg-subtle);
 }
-:is(:root[data-surface]:not([data-surface="warm"]), :root[data-design="liquid_glass"], :root[data-design="fresh_market"]) .hover\:bg-\[\#F4F1EA\]:hover:not(.qc-keep-light):not(.qc-keep-light *) {
+:is(:root[data-surface]:not([data-surface="warm"]), :root[data-design="vitrine"], :root[data-design="liquid_glass"], :root[data-design="fresh_market"]) .hover\:bg-\[\#F4F1EA\]:hover:not(.qc-keep-light):not(.qc-keep-light *) {
   background-color: var(--bg-subtle);
 }
-:is(:root[data-surface]:not([data-surface="warm"]), :root[data-design="liquid_glass"], :root[data-design="fresh_market"]) .hover\:bg-\[\#EAE5DA\]:hover:not(.qc-keep-light):not(.qc-keep-light *) {
+:is(:root[data-surface]:not([data-surface="warm"]), :root[data-design="vitrine"], :root[data-design="liquid_glass"], :root[data-design="fresh_market"]) .hover\:bg-\[\#EAE5DA\]:hover:not(.qc-keep-light):not(.qc-keep-light *) {
   background-color: var(--border-warm);
 }
-:is(:root[data-surface]:not([data-surface="warm"]), :root[data-design="liquid_glass"], :root[data-design="fresh_market"]) .divide-\[\#F4F1EA\] > :not(:last-child) {
+:is(:root[data-surface]:not([data-surface="warm"]), :root[data-design="vitrine"], :root[data-design="liquid_glass"], :root[data-design="fresh_market"]) .divide-\[\#F4F1EA\] > :not(:last-child) {
   border-color: var(--border-subtle);
 }
-:is(:root[data-surface]:not([data-surface="warm"]), :root[data-design="liquid_glass"], :root[data-design="fresh_market"]) .border-\[\#E5DFD3\] {
+:is(:root[data-surface]:not([data-surface="warm"]), :root[data-design="vitrine"], :root[data-design="liquid_glass"], :root[data-design="fresh_market"]) .border-\[\#E5DFD3\] {
   border-color: var(--border-warm);
 }
-:is(:root[data-surface]:not([data-surface="warm"]), :root[data-design="liquid_glass"], :root[data-design="fresh_market"]) .border-\[\#EFEAE0\] {
+:is(:root[data-surface]:not([data-surface="warm"]), :root[data-design="vitrine"], :root[data-design="liquid_glass"], :root[data-design="fresh_market"]) .border-\[\#EFEAE0\] {
   border-color: var(--border-subtle);
 }
-:is(:root[data-surface]:not([data-surface="warm"]), :root[data-design="liquid_glass"], :root[data-design="fresh_market"]) .border-\[\#D5CEC0\] {
+:is(:root[data-surface]:not([data-surface="warm"]), :root[data-design="vitrine"], :root[data-design="liquid_glass"], :root[data-design="fresh_market"]) .border-\[\#D5CEC0\] {
   border-color: var(--border-strong);
 }
-:is(:root[data-surface]:not([data-surface="warm"]), :root[data-design="liquid_glass"], :root[data-design="fresh_market"]) .text-\[\#181C1A\] {
+:is(:root[data-surface]:not([data-surface="warm"]), :root[data-design="vitrine"], :root[data-design="liquid_glass"], :root[data-design="fresh_market"]) .text-\[\#181C1A\] {
   color: var(--ink-primary);
 }
-:is(:root[data-surface]:not([data-surface="warm"]), :root[data-design="liquid_glass"], :root[data-design="fresh_market"]) .hover\:text-\[\#181C1A\]:hover {
+:is(:root[data-surface]:not([data-surface="warm"]), :root[data-design="vitrine"], :root[data-design="liquid_glass"], :root[data-design="fresh_market"]) .hover\:text-\[\#181C1A\]:hover {
   color: var(--ink-primary);
 }
-:is(:root[data-surface]:not([data-surface="warm"]), :root[data-design="liquid_glass"], :root[data-design="fresh_market"]) .text-\[\#535C57\] {
+:is(:root[data-surface]:not([data-surface="warm"]), :root[data-design="vitrine"], :root[data-design="liquid_glass"], :root[data-design="fresh_market"]) .text-\[\#535C57\] {
   color: var(--ink-secondary);
 }
-:is(:root[data-surface]:not([data-surface="warm"]), :root[data-design="liquid_glass"], :root[data-design="fresh_market"]) .text-\[\#7F8782\] {
+:is(:root[data-surface]:not([data-surface="warm"]), :root[data-design="vitrine"], :root[data-design="liquid_glass"], :root[data-design="fresh_market"]) .text-\[\#7F8782\] {
   color: var(--ink-muted);
 }
 

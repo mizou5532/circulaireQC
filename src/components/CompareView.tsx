@@ -1,7 +1,6 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useResettableState } from "@/lib/use-resettable-state";
+import { Fragment, useState } from "react";
 import {
   MapPin,
   Award,
@@ -25,9 +24,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { getClientCache, getStaleClientCache, setClientCache } from "@/lib/client-cache";
-import { filterCompareItems, queryForcesHalal, REFINEMENT_LABELS } from "@/lib/compare-view";
-import type { SearchTruncation } from "@/lib/flipp";
+import { queryForcesHalal, REFINEMENT_LABELS } from "@/lib/compare-view";
 import { resolveOfferTiming } from "@/lib/offer-timing";
 import {
   detectFlyerTraps,
@@ -40,91 +37,33 @@ import {
   formatHistoryVerdictDetail,
 } from "@/lib/price-history";
 import { analyzeProductAnatomy } from "@/lib/product-anatomy";
-import {
-  buildRefinementSteps,
-  classifyItemAttributes,
-  getAisleEmoji,
-  getFoodEmoji,
-  type RefinementSelections,
-  type RefinementStep,
-} from "@/lib/search-taxonomy";
+import { classifyItemAttributes, getAisleEmoji, getFoodEmoji } from "@/lib/search-taxonomy";
 import { getMonthlyQcHighlights } from "@/lib/seasonality-qc";
-import { readStrictRelevance, writeStrictRelevance } from "@/lib/compare-prefs";
-import { merchantCanonicalKey } from "@/lib/product-matcher";
 import { addToListLabel, isPriceMatchEligible, isUnpricedItem, defaultFavoriteTarget } from "@/lib/item-actions";
-import { buildSelectableBanners, priceVariantsLabel } from "@/lib/dedupe";
-import {
-  compareSortOptions,
-  cheapestOfferSummary,
-  unitSortGroupLabel,
-  unitSortKey,
-  bestPriceSection,
-  primaryUnitRank,
-  sortCompareItems,
-  type CompareSortKey,
-} from "@/lib/compare-sort";
+import { priceVariantsLabel } from "@/lib/dedupe";
+import { compareSortOptions, type CompareSortKey } from "@/lib/compare-sort";
 import { offerPeekFromFlyerItem, type OfferPeek } from "@/lib/offer-navigation";
-import type {
-  CustomStoreFilter,
-  DietaryTag,
-  FavoriteMerchant,
-  FlyerItem,
-  FlyerSummary,
-  LoyaltyProgram,
-  OfferTimingFilter,
-  WeightDisplayUnit,
-} from "@/lib/types";
+import type { FlyerItem, LoyaltyProgram, OfferTimingFilter, WeightDisplayUnit } from "@/lib/types";
+import {
+  DIETARY_FILTERS,
+  QUICK_CHIPS,
+  useCompareModel,
+  type CompareModelOptions,
+} from "./compare/useCompareModel";
 import { WeightUnitToggle } from "./WeightUnitToggle";
 
-interface CompareViewProps {
-  postalCode: string;
-  initialQuery?: string;
-  onQueryChange?: (query: string) => void;
+export interface CompareViewProps extends CompareModelOptions {
   priceMatchStore: string;
-  defaultTimingFilter?: OfferTimingFilter;
-  defaultSort?: CompareSortKey;
-  weightUnit?: WeightDisplayUnit;
   onChangeWeightUnit?: (unit: WeightDisplayUnit) => void;
   loyaltyCards?: LoyaltyProgram[];
-  flyers?: FlyerSummary[];
-  favoriteMerchants?: FavoriteMerchant[];
-  customStoreFilters?: CustomStoreFilter[];
-  onSaveCustomStoreFilter?: (filter: CustomStoreFilter) => void;
   onDeleteCustomStoreFilter?: (id: string) => void;
   isInList: (flyerItemId: number) => boolean;
   isWatched?: (name: string) => boolean;
-  onSelectItem: (item: FlyerItem) => void;
   onAddToList: (item: FlyerItem, options?: { isPriceMatch?: boolean }) => void;
   onToggleWatch?: (item: FlyerItem, targetPrice: number | null) => void;
-  /** V4.3 : Aperçu d'offre (carrousel de tous les résultats, grande photo, format) */
-  onPeekOffers?: (offers: OfferPeek[], index: number, title: string) => void;
   /** V4.3 : ouvre le circulaire exactement à l'endroit où l'offre est affichée */
   onOpenInFlyer?: (offer: OfferPeek) => void;
 }
-
-const QUICK_CHIPS: Array<{ query: string; emoji: string }> = [
-  { query: "Red Bull", emoji: "🐂" },
-  { query: "Poitrine de poulet", emoji: "🍗" },
-  { query: "Poulet halal", emoji: "🌙" },
-  { query: "Bœuf halal", emoji: "🥩" },
-  { query: "Beurre", emoji: "🧈" },
-  { query: "Fromage cheddar", emoji: "🧀" },
-  { query: "Café", emoji: "☕" },
-  { query: "Fraises", emoji: "🍓" },
-  { query: "Œufs", emoji: "🥚" },
-  { query: "Saumon", emoji: "🐟" },
-  { query: "Lait", emoji: "🥛" },
-  { query: "Pain", emoji: "🥖" },
-  { query: "Papier hygiénique", emoji: "🧻" },
-];
-
-const DIETARY_FILTERS: Array<{ id: DietaryTag | "all"; label: string; emoji: string }> = [
-  { id: "all", label: "Tous", emoji: "✨" },
-  { id: "halal", label: "Halal", emoji: "🌙" },
-  { id: "quebec", label: "Aliments du QC", emoji: "🍁" },
-  { id: "bio", label: "Bio", emoji: "🌿" },
-  { id: "sans_gluten", label: "Sans gluten", emoji: "🌾" },
-];
 
 const PRESET_EMOJIS = ["🏪", "🚗", "🌙", "💰", "⭐", "🏠", "🥩", "🛒"];
 
@@ -138,29 +77,6 @@ function tagToneClass(tone: "emerald" | "amber" | "slate" | "blue"): string {
       return "bg-[#EBF4FF] text-[#1D4ED8] border-[#BFDBFE]";
     default:
       return "bg-[#F3F1EC] text-[#535C57] border-[#E5DFD3]";
-  }
-}
-
-/** Réponse de /api/search gardée par l'écran. */
-interface CachedSearch {
-  items: FlyerItem[];
-  /** Faux quand une source ou des détails d'offres n'ont pas répondu (jamais gardé comme définitif). */
-  complete: boolean;
-  /** Flipp a coupé la liste à 150 articles. */
-  truncated: SearchTruncation | null;
-}
-
-/** Nouvelles tentatives automatiques quand une recherche revient incomplète. */
-const MAX_SEARCH_AUTO_RETRIES = 3;
-
-// Dernier résultat reçu par recherche : reste affiché si le cache expire pendant la visite.
-const lastSearchByKey = new Map<string, CachedSearch>();
-function rememberSearch(key: string, payload: CachedSearch): void {
-  lastSearchByKey.delete(key);
-  lastSearchByKey.set(key, payload);
-  if (lastSearchByKey.size > 30) {
-    const oldest = lastSearchByKey.keys().next().value;
-    if (oldest) lastSearchByKey.delete(oldest);
   }
 }
 
@@ -187,315 +103,85 @@ export function CompareView({
   onPeekOffers,
   onOpenInFlyer,
 }: CompareViewProps) {
-  const [input, setInput] = useState(initialQuery || "Poitrine de poulet");
-  const [activeQuery, setActiveQuery] = useState(initialQuery || "Poitrine de poulet");
-  const searchKey = `search:v3:${activeQuery.trim().toLowerCase()}:${postalCode}`;
-  const [cacheTick, setCacheTick] = useState(0);
-  const [searchError, setSearchError] = useState<{ key: string; message: string } | null>(null);
-  const [retryNonce, setRetryNonce] = useState(0);
-  const [autoRetry, setAutoRetry] = useState<{ key: string; count: number }>({ key: "", count: 0 });
-  const handledRetry = useRef(0);
-  const [sortBy, setSortBy] = useResettableState<CompareSortKey>(defaultSort);
-
-  // Store filter can be: "Tous" | "__FAVORITES__" | "preset:<id>" | "<exact merchant name>"
-  const [storeFilter, setStoreFilter] = useState<string>("Tous");
-  const [dietaryFilter, setDietaryFilter] = useState<DietaryTag | "all">("all");
-  // V4 : filtre temporel intelligent (masque automatiquement les offres limitées expirées ex. fin de semaine Pharmaprix)
-  const [timingFilter, setTimingFilter] = useResettableState<OfferTimingFilter>(defaultTimingFilter);
-  const [showExpired, setShowExpired] = useState(false);
-  // Audit déc. 2026 (§7.6) : le réglage reste tel que laissé (cet appareil).
-  const [strictRelevance, setStrictRelevance] = useState(() => readStrictRelevance());
-  const [refinements, setRefinements] = useState<RefinementSelections>({});
+  const {
+    input,
+    setInput,
+    activeQuery,
+    handleRunQuery,
+    emptySearchNotice,
+    setEmptySearchNotice,
+    searchResult,
+    rawItems,
+    searchErrorMsg,
+    loading,
+    searchIncomplete,
+    autoRetriesLeft,
+    retrySearch,
+    sortBy,
+    setSortBy,
+    storeFilter,
+    setStoreFilter,
+    stores,
+    activePreset,
+    dietaryFilter,
+    setDietaryFilter,
+    visibleWithoutDietary,
+    timingFilter,
+    setTimingFilter,
+    timingCounts,
+    showExpired,
+    setShowExpired,
+    strictRelevance,
+    toggleStrictRelevance,
+    excludedByRelevance,
+    refinementSteps,
+    setRefinements,
+    removeRefinement,
+    activeRefinementEntries,
+    hasNarrowingFilters,
+    clearFilters,
+    sortedItems,
+    sectionLabelAt,
+    cheapest,
+    openItemPeek,
+    builderOpen,
+    setBuilderOpen,
+    editingPresetId,
+    presetName,
+    setPresetName,
+    presetEmoji,
+    setPresetEmoji,
+    presetMerchants,
+    setPresetMerchants,
+    allSelectableBanners,
+    openNewPresetBuilder,
+    openEditPresetBuilder,
+    handleSavePreset,
+    toggleMerchantInPreset,
+  } = useCompareModel({
+    postalCode,
+    initialQuery,
+    onQueryChange,
+    defaultTimingFilter,
+    defaultSort,
+    weightUnit,
+    flyers,
+    favoriteMerchants,
+    customStoreFilters,
+    onSaveCustomStoreFilter,
+    onSelectItem,
+    onPeekOffers,
+  });
   const [layoutMode, setLayoutMode] = useState<"cards" | "rows">("cards");
-
-  // Custom Store Filter Builder drawer state
-  const [builderOpen, setBuilderOpen] = useState(false);
-  const [editingPresetId, setEditingPresetId] = useState<string | null>(null);
-  const [presetName, setPresetName] = useState("");
-  const [presetEmoji, setPresetEmoji] = useState("🚗");
-  const [presetMerchants, setPresetMerchants] = useState<string[]>([]);
-
-  const searchResult = useMemo(() => {
-    void cacheTick;
-    return (
-      getClientCache<CachedSearch>(searchKey) ??
-      lastSearchByKey.get(searchKey) ??
-      getStaleClientCache<CachedSearch>(searchKey) ??
-      null
-    );
-  }, [searchKey, cacheTick]);
-
-  const rawItems = useMemo(() => searchResult?.items ?? [], [searchResult]);
-  const searchErrorMsg = searchError?.key === searchKey ? searchError.message : null;
-  const loading = Boolean(activeQuery.trim()) && !searchResult && !searchErrorMsg;
-
-  useEffect(() => {
-    if (!activeQuery.trim()) return;
-    const forced = retryNonce !== handledRetry.current;
-    handledRetry.current = retryNonce;
-    const existing = getClientCache<CachedSearch>(searchKey);
-    // Un résultat incomplet n'est jamais gardé comme définitif : on redemande.
-    if (existing && existing.complete && !forced) return;
-    let cancelled = false;
-
-    fetch(
-      `/api/search?q=${encodeURIComponent(activeQuery.trim())}&postalCode=${encodeURIComponent(
-        postalCode
-      )}`
-    )
-      .then((r) => {
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        return r.json() as Promise<{
-          items?: FlyerItem[];
-          complete?: boolean;
-          truncated?: SearchTruncation | null;
-        }>;
-      })
-      .then((data) => {
-        if (cancelled) return;
-        const payload: CachedSearch = {
-          items: data.items ?? [],
-          complete: data.complete !== false,
-          truncated: data.truncated ?? null,
-        };
-        setClientCache(searchKey, payload, payload.complete ? undefined : 60 * 1000);
-        rememberSearch(searchKey, payload);
-        setSearchError(null);
-        setCacheTick((t) => t + 1);
-      })
-      .catch(() => {
-        // Audit déc. 2026 (§3.1, PERF-6) : un échec n'est JAMAIS gardé comme « 0 résultat ».
-        if (!cancelled) {
-          setSearchError({
-            key: searchKey,
-            message: "La recherche n'a pas pu se terminer : les circulaires n'ont pas répondu.",
-          });
-        }
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [activeQuery, postalCode, searchKey, retryNonce]);
-
-  // Résultat incomplet : jusqu'à 3 nouvelles tentatives automatiques, puis un bouton.
-  const searchIncomplete = Boolean(searchResult && !searchResult.complete);
-  const autoRetriesDone = autoRetry.key === searchKey ? autoRetry.count : 0;
-  const autoRetriesLeft = autoRetriesDone < MAX_SEARCH_AUTO_RETRIES;
-  useEffect(() => {
-    if (!searchIncomplete || !autoRetriesLeft) return;
-    const timer = setTimeout(() => {
-      setAutoRetry({ key: searchKey, count: autoRetriesDone + 1 });
-      setRetryNonce((n) => n + 1);
-    }, 6000 * (autoRetriesDone + 1));
-    return () => clearTimeout(timer);
-  }, [searchIncomplete, autoRetriesLeft, autoRetriesDone, searchKey, searchResult]);
-
-  // Audit 16 déc. 2026 (5.D3) : une recherche vide n'est plus silencieuse — message explicite.
-  const [emptySearchNotice, setEmptySearchNotice] = useState(false);
-
-  const handleRunQuery = (q: string) => {
-    const trimmed = q.trim();
-    if (!trimmed) {
-      setEmptySearchNotice(true);
-      return;
-    }
-    setEmptySearchNotice(false);
-    setInput(trimmed);
-    setActiveQuery(trimmed);
-    setRefinements({});
-    onQueryChange?.(trimmed);
-    // V3.5 (P1-12) : un filtre diététique ne survit plus silencieusement à une nouvelle recherche
-    // (sauf si la requête elle-même demande « halal »).
-    setDietaryFilter(/\bhalal\b/i.test(trimmed) ? "halal" : "all");
-    // Keep "Mes favoris" or custom preset active across searches! Only reset if it was a single store name
-    if (
-      storeFilter !== "Tous" &&
-      storeFilter !== "__FAVORITES__" &&
-      !storeFilter.startsWith("preset:")
-    ) {
-      setStoreFilter("Tous");
-    }
-  };
-
-  // All selectable Quebec banners for the custom filter creator (flyers + current results + favorites)
-  const allSelectableBanners = useMemo(
-    () => buildSelectableBanners(flyers, favoriteMerchants, rawItems),
-    [flyers, favoriteMerchants, rawItems]
-  );
-
-  const favoriteMerchantNamesSet = useMemo(
-    () => new Set(favoriteMerchants.map((m) => merchantCanonicalKey(m.merchantName))),
-    [favoriteMerchants]
-  );
-
-  const activePreset = useMemo(() => {
-    if (!storeFilter.startsWith("preset:")) return null;
-    const id = storeFilter.slice("preset:".length);
-    return customStoreFilters.find((f) => f.id === id) ?? null;
-  }, [storeFilter, customStoreFilters]);
-
-  const activePresetSet = useMemo(
-    () => new Set((activePreset?.merchants ?? []).map((m) => merchantCanonicalKey(m))),
-    [activePreset]
-  );
-
-  // Audit déc. 2026 (§3.2, §7.4) : UN seul calcul pour les cartes, les pastilles de validité, le
-  // bandeau du régime et le menu des bannières (chaque compteur applique tous les autres filtres).
-  const storeMatches = useCallback(
-    (merchant: string) => {
-      if (storeFilter === "__FAVORITES__") {
-        return favoriteMerchantNamesSet.has(merchantCanonicalKey(merchant));
-      }
-      if (storeFilter.startsWith("preset:")) {
-        return !activePreset || activePresetSet.has(merchantCanonicalKey(merchant));
-      }
-      return storeFilter === "Tous" || merchant === storeFilter;
-    },
-    [storeFilter, favoriteMerchantNamesSet, activePreset, activePresetSet]
-  );
-
-  const compare = useMemo(
-    () =>
-      filterCompareItems(rawItems, {
-        query: activeQuery,
-        strictRelevance,
-        storeMatches,
-        dietary: dietaryFilter,
-        refinements,
-        timingFilter,
-        showExpired,
-      }),
-    [rawItems, activeQuery, strictRelevance, storeMatches, dietaryFilter, refinements, timingFilter, showExpired]
-  );
-  const timingCounts = compare.timingCounts;
-  const excludedByRelevance = compare.excludedByRelevance;
-  const refinedItems = compare.visible;
-
-  // Step 3: Dynamically compute the NEXT contextual refinement questions
-  const refinementSteps: RefinementStep[] = useMemo(
-    () => buildRefinementSteps(refinedItems, refinements),
-    [refinedItems, refinements]
-  );
-
-  const activeRefinementEntries = useMemo(
-    () =>
-      Object.entries(refinements).filter(([, v]) => Boolean(v)) as Array<
-        [RefinementStep["key"], string]
-      >,
-    [refinements]
-  );
-
-  // Menu « Par bannière » : seulement les bannières qui ont des cartes (§7.4) ; la bannière choisie
-  // y reste même si un autre filtre la vide, pour pouvoir la retirer.
-  const stores = useMemo(() => {
-    const isSingleStore =
-      storeFilter !== "Tous" && storeFilter !== "__FAVORITES__" && !storeFilter.startsWith("preset:");
-    if (!isSingleStore || compare.stores.includes(storeFilter)) return compare.stores;
-    return [...compare.stores, storeFilter].sort((a, b) => a.localeCompare(b, "fr-CA"));
-  }, [compare.stores, storeFilter]);
-
-  // V3.5 (P0-2) : tri sans mélange d'unités ($/lb vs $/100 g vs emballage) + tri par note /10
-  const sortedItems = useMemo(() => sortCompareItems(refinedItems, sortBy), [refinedItems, sortBy]);
-
-  // V4.3 : clic sur un résultat = Aperçu d'offre (← → pour comparer tous les magasins), fiche via 📊
-  const openItemPeek = (idx: number) => {
-    const target = sortedItems[idx];
-    if (!target) return;
-    if (onPeekOffers) {
-      onPeekOffers(
-        sortedItems.map(offerPeekFromFlyerItem),
-        idx,
-        `Comparer « ${activeQuery.trim()} » · ${sortedItems.length} offres`
-      );
-    } else {
-      onSelectItem(target);
-    }
-  };
-
-  // Audit déc. 2026 (§6.2) : sections du tri « Meilleur prix » (format le plus courant d'abord).
-  const primaryRank = useMemo(() => primaryUnitRank(refinedItems), [refinedItems]);
-  const bestPriceSections = useMemo(
-    () => (sortBy === "price" ? sortedItems.map((it) => bestPriceSection(it, primaryRank, weightUnit)) : []),
-    [sortBy, sortedItems, primaryRank, weightUnit]
-  );
-  const showBestPriceSections = useMemo(
-    () => new Set(bestPriceSections.map((sec) => sec.order)).size > 1,
-    [bestPriceSections]
-  );
-
-  // V3.6 (QA 6) : en tri unitaire, un intertitre sépare chaque dimension (poids, volume,
-  // unité, sans format) pour que les offres sans prix unitaire ne semblent pas « les plus chères ».
-  const unitGroupHeader = (i: number) => {
-    if (sortBy === "price") {
-      if (!showBestPriceSections) return null;
-      const sec = bestPriceSections[i];
-      if (!sec || (i > 0 && bestPriceSections[i - 1]?.order === sec.order)) return null;
-      return (
-        <div className="col-span-full pt-1 text-[11px] font-extrabold uppercase tracking-wide text-[#7F8782]">
-          {sec.label}
-        </div>
-      );
-    }
-    if (sortBy !== "unit") return null;
-    const rank = unitSortKey(sortedItems[i]?.unitInfo).rank;
-    const prevRank = i > 0 ? unitSortKey(sortedItems[i - 1]?.unitInfo).rank : -1;
-    if (rank === prevRank) return null;
-    return (
-      <div className="col-span-full pt-1 text-[11px] font-extrabold uppercase tracking-wide text-[#7F8782]">
-        {unitSortGroupLabel(rank, weightUnit)}
-      </div>
-    );
-  };
-
-  // V3.6 (QA 2) : jamais un prix /lb présenté comme un prix total.
-  // Audit déc. 2026 (§6.2) : = la 1re carte du tri par défaut, quel que soit le tri choisi.
-  const cheapest = useMemo(
-    () => cheapestOfferSummary(refinedItems, weightUnit),
-    [refinedItems, weightUnit]
-  );
-
   const activeQueryEmoji = getFoodEmoji(activeQuery);
 
-  const openNewPresetBuilder = () => {
-    setEditingPresetId(null);
-    setPresetName("");
-    setPresetEmoji("🚗");
-    // Pre-tick favorite merchants if user has any, otherwise empty
-    setPresetMerchants(favoriteMerchants.map((m) => m.merchantName));
-    setBuilderOpen(true);
-  };
-
-  const openEditPresetBuilder = (preset: CustomStoreFilter) => {
-    setEditingPresetId(preset.id);
-    setPresetName(preset.name);
-    setPresetEmoji(preset.emoji || "🏪");
-    setPresetMerchants(preset.merchants);
-    setBuilderOpen(true);
-  };
-
-  const handleSavePreset = (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = presetName.trim();
-    if (!trimmed || presetMerchants.length === 0 || !onSaveCustomStoreFilter) return;
-    const id = editingPresetId ?? `sf-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    onSaveCustomStoreFilter({
-      id,
-      name: trimmed,
-      emoji: presetEmoji,
-      merchants: presetMerchants,
-      createdAt: new Date().toISOString(),
-    });
-    setStoreFilter(`preset:${id}`);
-    setBuilderOpen(false);
-    setEditingPresetId(null);
-  };
-
-  const toggleMerchantInPreset = (merchantName: string) => {
-    setPresetMerchants((prev) =>
-      prev.includes(merchantName)
-        ? prev.filter((m) => m !== merchantName)
-        : [...prev, merchantName]
+  const unitGroupHeader = (i: number) => {
+    const label = sectionLabelAt(i);
+    if (!label) return null;
+    return (
+      <div className="col-span-full pt-1 text-[11px] font-extrabold uppercase tracking-wide text-[#7F8782]">
+        {label}
+      </div>
     );
   };
 
@@ -525,6 +211,7 @@ export function CompareView({
             <Search className="absolute left-3.5 top-3 h-4 w-4 text-[#7F8782]" />
             <input
               type="text"
+              aria-label="Produit à comparer"
               value={input}
               onChange={(e) => {
                 setInput(e.target.value);
@@ -990,11 +677,7 @@ export function CompareView({
           {rawItems.length > 0 && (
             <button
               type="button"
-              onClick={() => {
-                const next = !strictRelevance;
-                setStrictRelevance(next);
-                writeStrictRelevance(next);
-              }}
+              onClick={toggleStrictRelevance}
               aria-pressed={strictRelevance}
               className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
                 strictRelevance
@@ -1049,13 +732,7 @@ export function CompareView({
                     <button
                       aria-label="Cliquer pour retirer ce filtre"
                       type="button"
-                      onClick={() =>
-                        setRefinements((prev) => {
-                          const next = { ...prev };
-                          delete next[key];
-                          return next;
-                        })
-                      }
+                      onClick={() => removeRefinement(key)}
                       className="inline-flex items-center gap-1 rounded-full bg-[#114B3C] px-2.5 py-1 text-[11px] font-bold text-white hover:bg-[#D94E28] transition cursor-pointer"
                       title="Cliquer pour retirer ce filtre"
                     >
@@ -1218,8 +895,8 @@ export function CompareView({
           <span className="text-[#535C57]">
             — {sortedItems.length} résultat{sortedItems.length > 1 ? "s" : ""} affiché
             {sortedItems.length > 1 ? "s" : ""}
-            {compare.visibleWithoutDietary !== null
-              ? ` sur ${compare.visibleWithoutDietary} sans ce filtre`
+            {visibleWithoutDietary !== null
+              ? ` sur ${visibleWithoutDietary} sans ce filtre`
               : ""}
           </span>
           <button
@@ -1260,7 +937,7 @@ export function CompareView({
           </span>
           <button
             type="button"
-            onClick={() => setRetryNonce((n) => n + 1)}
+            onClick={retrySearch}
             className="rounded-lg bg-[#D94E28] px-3 py-1 font-extrabold text-white hover:bg-[#B93F1F] cursor-pointer"
           >
             Réessayer maintenant
@@ -1277,10 +954,7 @@ export function CompareView({
           </span>
           <button
             type="button"
-            onClick={() => {
-              setSearchError(null);
-              setRetryNonce((n) => n + 1);
-            }}
+            onClick={retrySearch}
             className="rounded-lg bg-[#D94E28] px-3 py-1 font-extrabold text-white hover:bg-[#B93F1F] cursor-pointer"
           >
             Réessayer
@@ -1328,10 +1002,7 @@ export function CompareView({
           </p>
           <button
             type="button"
-            onClick={() => {
-              setSearchError(null);
-              setRetryNonce((n) => n + 1);
-            }}
+            onClick={retrySearch}
             className="rounded-xl bg-[#114B3C] px-4 py-2 text-xs font-bold text-white hover:bg-[#0C392D] cursor-pointer"
           >
             Réessayer
@@ -1343,18 +1014,10 @@ export function CompareView({
             Aucun article trouvé pour « <strong>{activeQuery}</strong> » avec ces filtres cette
             semaine.
           </p>
-          {(activeRefinementEntries.length > 0 ||
-            dietaryFilter !== "all" ||
-            storeFilter !== "Tous" ||
-            timingFilter !== "all") && (
+          {hasNarrowingFilters && (
             <button
               type="button"
-              onClick={() => {
-                setRefinements({});
-                setDietaryFilter("all");
-                setStoreFilter("Tous");
-                setTimingFilter("all");
-              }}
+              onClick={clearFilters}
               className="rounded-xl bg-[#114B3C] px-4 py-2 text-xs font-bold text-white hover:bg-[#0C392D] cursor-pointer"
             >
               Afficher toutes les offres

@@ -726,12 +726,12 @@ export function classifyFlyerSchedule(
   } else if (isThematic) {
     kind = "seasonal_catalog";
     kindLabel = `📖 Cahier spécial (${durationDays} j)`;
-    kindExplanation = "Catalogue thématique ou saisonnier valide plus longtemps que le circulaire hebdo.";
+    kindExplanation = "Catalogue thématique ou saisonnier valide plus longtemps que la circulaire hebdo.";
     sortRank = 3;
   } else {
     kind = "regular_weekly";
-    kindLabel = "⭐ Circulaire régulier";
-    kindExplanation = `Circulaire hebdomadaire principal en vigueur cette semaine (${durationDays} j).`;
+    kindLabel = "⭐ Circulaire régulière";
+    kindExplanation = `Circulaire hebdomadaire principale en vigueur cette semaine (${durationDays} j).`;
     sortRank = 0;
   }
 

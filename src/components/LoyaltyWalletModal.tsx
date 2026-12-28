@@ -1,8 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import QRCode from "qrcode";
 import {
   ArrowLeft,
   Camera,
@@ -14,8 +13,12 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { formatCardNumberDisplay, generateBarcodeSvg } from "@/lib/barcode-svg";
+import { formatCardNumberDisplay } from "@/lib/barcode-svg";
 import type { LoyaltyWalletCard, LoyaltyWalletProgramId } from "@/lib/types";
+import type { CardFormat } from "@/lib/wallet-card";
+import { getPresetById, QC_PROGRAM_PRESETS, type ProgramPreset } from "./wallet/programs";
+import { useCardCamera } from "./wallet/useCardCamera";
+import { useCardCode } from "./wallet/useCardCode";
 
 interface LoyaltyWalletModalProps {
   open: boolean;
@@ -25,86 +28,6 @@ interface LoyaltyWalletModalProps {
   onDeleteCard: (cardId: string) => void;
   /** V3.5 (P1-17) : n'affirmer « synchronisé » que si un autre appareil est réellement lié. */
   syncLinked?: boolean;
-}
-
-interface ProgramPreset {
-  id: LoyaltyWalletProgramId;
-  label: string;
-  banners: string;
-  color: string;
-  defaultFormat: "CODE128" | "EAN13" | "QR";
-  emoji: string;
-}
-
-const QC_PROGRAM_PRESETS: readonly ProgramPreset[] = [
-  {
-    id: "pc_optimum",
-    label: "PC Optimum",
-    banners: "Maxi · Provigo · Pharmaprix",
-    color: "#181C1A",
-    defaultFormat: "CODE128",
-    emoji: "🛒",
-  },
-  {
-    id: "scene_plus",
-    label: "Scène+",
-    banners: "IGA · Rachelle Béry · Tradition",
-    color: "#0F5132",
-    defaultFormat: "CODE128",
-    emoji: "🧺",
-  },
-  {
-    id: "moi",
-    label: "Programme Moi",
-    banners: "Metro · Super C · Jean Coutu · Adonis",
-    color: "#B91C1C",
-    defaultFormat: "CODE128",
-    emoji: "🔥",
-  },
-  {
-    id: "costco",
-    label: "Costco",
-    banners: "Entrepôt Costco Québec",
-    color: "#005DAA",
-    defaultFormat: "CODE128",
-    emoji: "📦",
-  },
-  {
-    id: "jean_coutu",
-    label: "Jean Coutu",
-    banners: "Pharmacie Jean Coutu",
-    color: "#00698F",
-    defaultFormat: "CODE128",
-    emoji: "💊",
-  },
-  {
-    id: "adonis",
-    label: "Adonis",
-    banners: "Marché Adonis",
-    color: "#0F6A4A",
-    defaultFormat: "CODE128",
-    emoji: "🌙",
-  },
-  {
-    id: "air_miles",
-    label: "AIR MILES",
-    banners: "Partenaires Québec",
-    color: "#1D5D9B",
-    defaultFormat: "CODE128",
-    emoji: "✈️",
-  },
-  {
-    id: "custom",
-    label: "Autre carte",
-    banners: "Carte magasin personnalisée",
-    color: "#6B4E71",
-    defaultFormat: "CODE128",
-    emoji: "💳",
-  },
-];
-
-function getPresetById(id: LoyaltyWalletProgramId): ProgramPreset {
-  return QC_PROGRAM_PRESETS.find((p) => p.id === id) ?? QC_PROGRAM_PRESETS[QC_PROGRAM_PRESETS.length - 1];
 }
 
 export function LoyaltyWalletModal({
@@ -122,25 +45,16 @@ export function LoyaltyWalletModal({
   const [programId, setProgramId] = useState<LoyaltyWalletProgramId>("pc_optimum");
   const [label, setLabel] = useState("PC Optimum");
   const [cardNumber, setCardNumber] = useState("");
-  const [barcodeFormat, setBarcodeFormat] = useState<"CODE128" | "EAN13" | "QR">("CODE128");
+  const [barcodeFormat, setBarcodeFormat] = useState<CardFormat>("CODE128");
   const [color, setColor] = useState("#181C1A");
 
   // Camera scan state for physical card addition
-  const videoRef = useRef<HTMLVideoElement | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
-  const [cameraActive, setCameraActive] = useState(false);
-  const [cameraError, setCameraError] = useState<string | null>(null);
-
-  // QR data URL cache for cards displayed in QR format
-  const [qrState, setQrState] = useState<{ key: string; url: string }>({ key: "", url: "" });
-
-  const stopCamera = useCallback(() => {
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((t) => t.stop());
-      streamRef.current = null;
-    }
-    setCameraActive(false);
+  const onCardFound = useCallback((number: string, format: CardFormat) => {
+    setCardNumber(number);
+    setBarcodeFormat(format);
   }, []);
+  const [videoRef, camera] = useCardCamera(onCardFound);
+  const { active: cameraActive, error: cameraError, start: startCameraScan, stop: stopCamera } = camera;
 
   const handleClose = useCallback(() => {
     stopCamera();
@@ -153,27 +67,6 @@ export function LoyaltyWalletModal({
     () => (selectedCardId ? cards.find((c) => c.id === selectedCardId) ?? null : null),
     [cards, selectedCardId]
   );
-
-  // Generate QR data URL asynchronously when an active card uses QR format
-  useEffect(() => {
-    if (!open || !activeCard || activeCard.barcodeFormat !== "QR") return;
-    const key = `${activeCard.id}:${activeCard.cardNumber}`;
-    let cancelled = false;
-
-    QRCode.toDataURL(activeCard.cardNumber.trim(), {
-      width: 320,
-      margin: 2,
-      color: { dark: "#000000", light: "#FFFFFF" },
-    })
-      .then((url) => {
-        if (!cancelled) setQrState({ key, url });
-      })
-      .catch(() => {});
-
-    return () => {
-      cancelled = true;
-    };
-  }, [open, activeCard]);
 
   // Escape key handling
   useEffect(() => {
@@ -188,90 +81,7 @@ export function LoyaltyWalletModal({
     return () => window.removeEventListener("keydown", onKey);
   }, [open, selectedCardId, handleClose]);
 
-  const startCameraScan = useCallback(async () => {
-    setCameraError(null);
-    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
-      setCameraError("Caméra non accessible sur cet appareil. Entre le numéro de carte ci-dessous.");
-      return;
-    }
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: "environment" },
-      });
-      streamRef.current = stream;
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        await videoRef.current.play();
-      }
-      setCameraActive(true);
-    } catch {
-      setCameraError("Permission caméra refusée ou indisponible. Saisis le numéro manuellement.");
-    }
-  }, []);
-
-  // Poll BarcodeDetector while scanning physical loyalty card
-  useEffect(() => {
-    if (!cameraActive || !open) return;
-    const win = window as unknown as {
-      BarcodeDetector?: new (opts: { formats: string[] }) => {
-        detect: (el: HTMLVideoElement) => Promise<Array<{ rawValue?: string; format?: string }>>;
-      };
-    };
-    if (!win.BarcodeDetector) return;
-
-    const detector = new win.BarcodeDetector({
-      formats: ["code_128", "ean_13", "ean_8", "upc_a", "code_39", "qr_code"],
-    });
-    let active = true;
-
-    const tick = async () => {
-      if (!active || !videoRef.current) return;
-      try {
-        const hits = await detector.detect(videoRef.current);
-        const found = hits.find((h) => h.rawValue && h.rawValue.trim().length >= 4);
-        if (found?.rawValue) {
-          setCardNumber(found.rawValue.trim());
-          if (found.format === "qr_code") setBarcodeFormat("QR");
-          else if (found.format === "ean_13") setBarcodeFormat("EAN13");
-          else setBarcodeFormat("CODE128");
-          stopCamera();
-          return;
-        }
-      } catch {
-        // ignore single frame error
-      }
-      if (active) setTimeout(tick, 320);
-    };
-
-    const timer = setTimeout(tick, 350);
-    return () => {
-      active = false;
-      clearTimeout(timer);
-    };
-  }, [cameraActive, open, stopCamera]);
-
-  useEffect(() => {
-    return () => {
-      if (streamRef.current) {
-        streamRef.current.getTracks().forEach((t) => t.stop());
-        streamRef.current = null;
-      }
-    };
-  }, []);
-
-  const barcodeSvgDataUrl = useMemo(() => {
-    if (!activeCard || activeCard.barcodeFormat === "QR") return null;
-    try {
-      const res = generateBarcodeSvg(activeCard.cardNumber, activeCard.barcodeFormat, 110);
-      return {
-        dataUrl: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(res.svg)}`,
-        formatUsed: res.formatUsed,
-        encodedValue: res.encodedValue,
-      };
-    } catch {
-      return null;
-    }
-  }, [activeCard]);
+  const code = useCardCode(open ? activeCard : null);
 
   if (!open || typeof document === "undefined") return null;
   const portalTarget = document.fullscreenElement ?? document.body;
@@ -308,8 +118,8 @@ export function LoyaltyWalletModal({
   // FULLSCREEN BRIGHT CASHIER SCANNER VIEW when a card is tapped
   if (activeCard) {
     const preset = getPresetById(activeCard.programId);
-    const activeQrKey = `${activeCard.id}:${activeCard.cardNumber}`;
-    const qrDataUrl = qrState.key === activeQrKey ? qrState.url : null;
+    const qrDataUrl = code?.kind === "qr" ? code.src : null;
+    const barcode = code?.kind === "barcode" ? code : null;
 
     return createPortal(
       <div
@@ -357,7 +167,7 @@ export function LoyaltyWalletModal({
             <div className="text-xs font-extrabold uppercase tracking-widest text-[#7F8782]">
               {activeCard.barcodeFormat === "QR"
                 ? "Code QR Fidélité"
-                : `Code-barres ${barcodeSvgDataUrl?.formatUsed ?? activeCard.barcodeFormat}`}
+                : `Code-barres ${barcode?.formatUsed ?? activeCard.barcodeFormat}`}
             </div>
 
             {activeCard.barcodeFormat === "QR" ? (
@@ -375,13 +185,13 @@ export function LoyaltyWalletModal({
                   Génération du code QR…
                 </div>
               )
-            ) : barcodeSvgDataUrl ? (
+            ) : barcode ? (
               <div className="w-full bg-white py-2">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   loading="lazy"
                   decoding="async"
-                  src={barcodeSvgDataUrl.dataUrl}
+                  src={barcode.src}
                   alt={`Code-barres ${activeCard.label}`}
                   className="w-full h-28 sm:h-36 object-fill bg-white"
                 />

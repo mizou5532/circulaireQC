@@ -1,0 +1,397 @@
+/* ============================================================
+   VITRINE : Scanner
+   1. Caméra   2. Chiffres, derniers scans   3. Réponse   4. Téléphone
+   Chargé avec cette page seulement.
+   ============================================================ */
+
+/* ---------- 1. Caméra ---------- */
+
+.vt-scanner-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: 56px;
+  align-items: start;
+  margin-top: 26px;
+}
+/* Pendant la réponse : hors de vue, mais jamais « display: none », qui fige la vidéo sur iPhone. */
+.vt-scanner-cols[data-away="true"] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+.vt-scanner-cam {
+  position: relative;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  border-radius: calc(36px * var(--vt-k));
+  background: #101216;
+  color: #fff;
+}
+.vt-scanner-cam video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+}
+.vt-scanner-cam[data-on="true"] video {
+  opacity: 1;
+}
+/* Quatre coins qui disent où viser. */
+.vt-scanner-frame {
+  position: absolute;
+  inset: 20% 14%;
+  pointer-events: none;
+}
+.vt-scanner-frame i {
+  position: absolute;
+  width: 34px;
+  height: 34px;
+  border: 0 solid rgba(255, 255, 255, 0.92);
+  transition: border-color 0.15s;
+}
+.vt-scanner-frame i:nth-child(1) {
+  top: 0;
+  left: 0;
+  border-width: 4px 0 0 4px;
+  border-top-left-radius: 18px;
+}
+.vt-scanner-frame i:nth-child(2) {
+  top: 0;
+  right: 0;
+  border-width: 4px 4px 0 0;
+  border-top-right-radius: 18px;
+}
+.vt-scanner-frame i:nth-child(3) {
+  bottom: 0;
+  left: 0;
+  border-width: 0 0 4px 4px;
+  border-bottom-left-radius: 18px;
+}
+.vt-scanner-frame i:nth-child(4) {
+  right: 0;
+  bottom: 0;
+  border-width: 0 4px 4px 0;
+  border-bottom-right-radius: 18px;
+}
+.vt-scanner-cam[data-read="true"] .vt-scanner-frame i {
+  border-color: #4ade80;
+}
+.vt-scanner-idle {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 20px;
+  padding: 24px;
+  text-align: center;
+}
+.vt-scanner-idle > svg {
+  width: 64px;
+  height: 64px;
+  stroke-width: 1.4;
+}
+.vt-scanner-idle p {
+  font-weight: 560;
+}
+.vt-scanner-state {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  max-width: calc(100% - 28px);
+  padding: 8px 16px;
+  border-radius: 99px;
+  background: rgba(16, 18, 22, 0.78);
+  font-size: 0.94rem;
+  font-weight: 580;
+  line-height: 1.3;
+  text-align: center;
+  width: max-content;
+  transform: translateX(-50%);
+}
+.vt-scanner-tools {
+  position: absolute;
+  bottom: 14px;
+  left: 0;
+  right: 0;
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+}
+.vt-scanner-tools .vt-round {
+  background: rgba(16, 18, 22, 0.78);
+  color: #fff;
+  font-weight: 640;
+}
+.vt-scanner-tools .vt-round[aria-pressed="true"] {
+  background: #fff;
+  color: #101216;
+}
+.vt-scanner-trouble,
+.vt-scanner-caution {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  color: var(--vt-warn);
+  font-weight: 540;
+  line-height: 1.4;
+}
+.vt-scanner-trouble {
+  margin-top: 16px;
+}
+.vt-scanner-trouble svg,
+.vt-scanner-caution svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-top: 0.14em;
+}
+.vt-scanner-ways {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 18px;
+}
+.vt-scanner-ways .vt-btn[aria-pressed="true"] svg {
+  fill: currentColor;
+}
+
+/* ---------- 2. Chiffres, derniers scans ---------- */
+
+.vt-scanner-side .vt-form,
+.vt-scanner-answer .vt-form {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
+  margin-top: 0;
+}
+.vt-scanner .vt-form label {
+  font-weight: 620;
+}
+.vt-scanner-type {
+  display: flex;
+  gap: 10px;
+}
+.vt-scanner-type input {
+  flex: 1;
+  min-width: 0;
+  height: 48px;
+  padding: 0 16px;
+  border-radius: calc(16px * var(--vt-k));
+  background: var(--bg-subtle);
+  color: var(--ink-primary);
+  font-size: 1.06rem;
+  font-variant-numeric: tabular-nums;
+}
+.vt-scanner-type input::placeholder {
+  color: var(--ink-muted);
+  opacity: 1;
+}
+.vt-scanner-type .vt-btn {
+  min-height: 48px;
+}
+.vt-scanner .vt-help:empty {
+  display: none;
+}
+.vt-scanner-group {
+  margin-top: 34px;
+}
+.vt-scanner-group h2 {
+  margin-bottom: 8px;
+  font-size: 1.16rem;
+  font-weight: 680;
+  letter-spacing: -0.014em;
+}
+.vt-scanner-recent {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+  min-height: 60px;
+  padding: 9px 0;
+  text-align: left;
+  cursor: pointer;
+}
+.vt-scanner-recent + .vt-scanner-recent {
+  border-top: 1px solid var(--border-warm);
+}
+.vt-scanner-recent b {
+  display: block;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.vt-scanner-recent small {
+  font-size: 0.92rem;
+  color: var(--ink-muted);
+}
+.vt-scanner-recent svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  color: var(--ink-muted);
+}
+
+/* ---------- 3. Réponse ---------- */
+
+.vt-scanner-found {
+  display: grid;
+  grid-template-columns: minmax(0, 340px) minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
+  gap: 16px 56px;
+  margin-top: 22px;
+}
+.vt-scanner-item {
+  --vt-h: 220;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  padding: 34px;
+  border-radius: calc(36px * var(--vt-k));
+  background: linear-gradient(170deg, hsl(var(--vt-h) var(--vt-ss) var(--vt-l1)), hsl(var(--vt-h) var(--vt-ss) var(--vt-l2)));
+}
+.vt-scanner-item .vt-photo {
+  max-width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+.vt-scanner-item .vt-photo-emoji {
+  font-size: 7rem;
+}
+.vt-scanner-item > svg {
+  width: 84px;
+  height: 84px;
+  stroke-width: 1.3;
+}
+.vt-scanner-answer {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  min-width: 0;
+}
+.vt-scanner-again {
+  align-self: start;
+}
+.vt-scanner-name {
+  line-height: 1.35;
+}
+.vt-scanner-name b {
+  display: block;
+  font-size: 1.16rem;
+  font-weight: 660;
+}
+.vt-scanner-name span {
+  color: var(--ink-muted);
+}
+.vt-scanner .vt-scanner-answer h1 {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.3em;
+  margin: 16px 0 10px;
+  font-size: clamp(2rem, 5vw, 3.1rem);
+  line-height: 1.06;
+  text-wrap: balance;
+  outline: none;
+}
+/* Une icône et des mots, jamais la couleur seule. */
+.vt-scanner-answer h1 i {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 1.06em;
+  height: 1.06em;
+  border-radius: 99px;
+  background: var(--bg-subtle);
+  color: var(--ink-secondary);
+}
+.vt-scanner-answer h1 svg {
+  width: 0.62em;
+  height: 0.62em;
+  stroke-width: 3;
+}
+.vt-scanner-answer h1[data-tone="yes"] i {
+  background: var(--vt-ok);
+  color: var(--bg-paper);
+}
+.vt-scanner-answer h1[data-tone="soon"] i,
+.vt-scanner-answer h1[data-tone="warn"] i {
+  background: var(--vt-warn);
+  color: var(--bg-paper);
+}
+.vt-scanner-line {
+  max-width: 54ch;
+  color: var(--ink-secondary);
+}
+.vt-scanner-answer > .vt-note-box,
+.vt-scanner-answer > .vt-help,
+.vt-scanner-answer > .vt-form,
+.vt-scanner-answer > .vt-btn {
+  margin-top: 18px;
+}
+.vt-scanner-offers > li {
+  padding-bottom: 14px;
+}
+.vt-scanner-offers > li + li {
+  border-top: 1px solid var(--border-warm);
+}
+.vt-scanner-offers .vt-row {
+  padding-bottom: 8px;
+}
+.vt-scanner-caution {
+  margin-bottom: 10px;
+  font-size: 0.94rem;
+}
+.vt-scanner-do {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* ---------- 4. Téléphone ---------- */
+
+@media (max-width: 859px) {
+  .vt-scanner-cols {
+    display: block;
+    margin-top: 20px;
+  }
+  .vt-scanner-side {
+    margin-top: 30px;
+  }
+  .vt-scanner-cam {
+    /* Presque tout l'écran à viser, mais les boutons restent sous le pouce. */
+    aspect-ratio: auto;
+    height: clamp(230px, 46dvh, 420px);
+  }
+  .vt-scanner-found {
+    display: block;
+    margin-top: 14px;
+  }
+  .vt-scanner-item {
+    aspect-ratio: auto;
+    height: 148px;
+    margin-bottom: 18px;
+    padding: 14px;
+    border-radius: calc(30px * var(--vt-k));
+  }
+  .vt-scanner-item .vt-photo-emoji {
+    font-size: 4.6rem;
+  }
+  /* Produit après produit : le bouton ne quitte pas le bas de l'écran. */
+  .vt-scanner-again {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    margin: 20px -20px calc(max(40px, env(safe-area-inset-bottom)) * -1);
+    padding: 12px 20px max(16px, env(safe-area-inset-bottom));
+    background: var(--bg-paper);
+  }
+}
+@media (max-width: 599px) {
+  .vt-scanner-cols .vt-scanner-ways .vt-btn {
+    flex: 1 1 auto;
+    padding: 0 6px;
+  }
+}

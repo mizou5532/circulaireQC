@@ -3,7 +3,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { keepScrollTop } from "@/lib/keep-scroll";
 import { createPortal } from "react-dom";
-import QRCode from "qrcode";
 import {
   BarChart3,
   BookOpen,
@@ -40,12 +39,13 @@ import {
   X,
   Zap,
 } from "lucide-react";
+import { aiConnectGuide, testAiConnection } from "@/lib/ai-connect";
 import { createDefaultAiAccess, generateAiApiKey, isMaskedAiApiKey, maskAiApiKey } from "@/lib/ai-key";
 import {
-  ACCENT_OPTIONS,
   DEFAULT_APPEARANCE,
   DESIGN_STYLE_OPTIONS,
-  SURFACE_OPTIONS,
+  getAccentOptionsForDesign,
+  getSurfaceOptionsForDesign,
   type ContainerWidthId,
   type CornerStyleId,
   type DefaultCompareSortId,
@@ -77,6 +77,7 @@ import type {
   LoyaltyProgram,
   UserProfileState,
 } from "@/lib/types";
+import { downloadBackup, syncLink, useRegularPriceStats, useSyncQr } from "./settings/useSettingsData";
 
 export type SettingsSectionId = "theme" | "layout" | "grocery" | "sync" | "ai" | "data";
 
@@ -232,10 +233,6 @@ export function SettingsModal({
   const [linkInput, setLinkInput] = useState("");
   const [copied, setCopied] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
-  const [qrState, setQrState] = useState<{ code: string; url: string | null }>({
-    code: "",
-    url: null,
-  });
   const [linkStatus, setLinkStatus] = useState<string | null>(null);
   const [linking, setLinking] = useState(false);
   const [syncingFlyers, setSyncingFlyers] = useState(false);
@@ -247,12 +244,8 @@ export function SettingsModal({
   const [aiSaving, setAiSaving] = useState(false);
   const [aiTesting, setAiTesting] = useState(false);
   const [aiTestResult, setAiTestResult] = useState<{ ok: boolean; text: string } | null>(null);
-  const [regularPriceStats, setRegularPriceStats] = useState<{
-    totalRegularSnapshots: number;
-    distinctProducts: number;
-    distinctMerchants: number;
-    lastObservedAt: string | null;
-  } | null>(null);
+  const regularPriceStats = useRegularPriceStats(open && section === "data");
+  const qrDataUrl = useSyncQr(profile.syncCode, open);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   // Audit 11 déc. 2026 (C4) : changer le mode (ex. Nuit) ne fait plus sauter la fenêtre.
   const contentRef = useRef<HTMLDivElement | null>(null);
@@ -270,36 +263,6 @@ export function SettingsModal({
   }, [appearance]);
 
   useEffect(() => {
-    if (!open || section !== "data") return;
-    let cancelled = false;
-    fetch("/api/regular-prices")
-      .then((r) => (r.ok ? r.json() : null))
-      .then(
-        (
-          data: {
-            totalRegularSnapshots?: number;
-            distinctProducts?: number;
-            distinctMerchants?: number;
-            lastObservedAt?: string | null;
-          } | null
-        ) => {
-          if (!cancelled && data && typeof data.totalRegularSnapshots === "number") {
-            setRegularPriceStats({
-              totalRegularSnapshots: data.totalRegularSnapshots,
-              distinctProducts: data.distinctProducts ?? 0,
-              distinctMerchants: data.distinctMerchants ?? 0,
-              lastObservedAt: data.lastObservedAt ?? null,
-            });
-          }
-        }
-      )
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [open, section]);
-
-  useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
@@ -308,45 +271,10 @@ export function SettingsModal({
     return () => window.removeEventListener("keydown", onKey);
   }, [open, onClose]);
 
-  useEffect(() => {
-    if (!open || !profile.syncCode || typeof window === "undefined") return;
-    let cancelled = false;
-    const syncUrl = `${window.location.origin}/?sync=${encodeURIComponent(profile.syncCode)}`;
-    QRCode.toDataURL(syncUrl, {
-      width: 180,
-      margin: 1,
-      color: { dark: "#114B3C", light: "#FFFFFF" },
-    })
-      .then((url) => {
-        if (!cancelled) setQrState({ code: profile.syncCode, url });
-      })
-      .catch(() => {});
-
-    return () => {
-      cancelled = true;
-    };
-  }, [open, profile.syncCode]);
-
   if (!open || typeof document === "undefined") return null;
 
   const portalTarget = document.fullscreenElement ?? document.body;
-  const qrDataUrl = qrState.code === profile.syncCode ? qrState.url : null;
-  const syncUrl =
-    typeof window !== "undefined"
-      ? `${window.location.origin}/?sync=${encodeURIComponent(profile.syncCode)}`
-      : `/?sync=${encodeURIComponent(profile.syncCode)}`;
-
-  const handleExportProfile = () => {
-    const payload = JSON.stringify(profile, null, 2);
-    const blob = new Blob([payload], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    const stamp = new Date().toISOString().slice(0, 10);
-    a.href = url;
-    a.download = `circulaireqc-sauvegarde-${stamp}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
+  const syncUrl = syncLink(profile.syncCode);
 
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -489,7 +417,7 @@ export function SettingsModal({
                       <span>Aperçu instantané du thème actif</span>
                       <span className="rounded-full bg-[#E6F2EE] px-2.5 py-0.5 text-[10px] font-extrabold text-[#114B3C]">
                         {DESIGN_STYLE_OPTIONS.find((d) => d.id === appearance.designStyle)?.label ??
-                          "Éditorial QC"}
+                          "Vitrine"}
                       </span>
                     </div>
                     {!isDefaultAppearance && (
@@ -540,7 +468,7 @@ export function SettingsModal({
                   </div>
                 </div>
 
-                {/* Style visuel / Design global (Éditorial QC | Verre Liquide | Marché Frais) */}
+                {/* Style visuel / Design global (Vitrine | Éditorial QC | Verre Liquide | Marché Frais) */}
                 <div className="qc-card p-4 space-y-3" data-testid="design-style-picker">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2 font-extrabold text-sm text-[#181C1A]">
@@ -555,7 +483,7 @@ export function SettingsModal({
                     Choisis l&apos;habillage et la disposition que tu préfères. Toute la logique,
                     tes favoris, tes listes et tes prix restent identiques.
                   </p>
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     {DESIGN_STYLE_OPTIONS.map((opt) => {
                       const active = appearance.designStyle === opt.id;
                       return (
@@ -577,7 +505,31 @@ export function SettingsModal({
                             style={{ background: opt.previewBg }}
                             aria-hidden="true"
                           >
-                            {opt.id === "liquid_glass" ? (
+                            {opt.id === "vitrine" ? (
+                              <div className="flex h-full gap-2">
+                                <div className="w-1/4 flex flex-col gap-1.5 pt-0.5">
+                                  <span className="h-2 w-full rounded-full bg-[#1D1D1F]" />
+                                  <span className="h-2 w-4/5 rounded-full bg-[#C4C4CB]" />
+                                  <span className="h-2 w-11/12 rounded-full bg-[#C4C4CB]" />
+                                  <span
+                                    className="mt-auto h-1.5 w-1/2 rounded-full"
+                                    style={{ backgroundColor: opt.previewPrimary }}
+                                  />
+                                </div>
+                                <div className="flex-1 grid grid-cols-3 gap-1.5">
+                                  {["#E3F5EA", "#F1E4F9", "#FBE6E3"].map((scene) => (
+                                    <div
+                                      key={scene}
+                                      className="rounded-lg p-1 flex flex-col justify-between"
+                                      style={{ backgroundColor: scene }}
+                                    >
+                                      <span className="h-1.5 w-3/4 rounded-full bg-[#1D1D1F]/75" />
+                                      <span className="h-2.5 w-2.5 self-end rounded-full bg-[#1D1D1F]" />
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            ) : opt.id === "liquid_glass" ? (
                               <div className="flex h-full gap-1.5">
                                 <div
                                   className="w-1/3 h-full rounded-lg border border-white/80 p-1 flex flex-col gap-1 shadow-xs"
@@ -700,28 +652,8 @@ export function SettingsModal({
                     restent automatiquement sur fond blanc brillant pour la caisse.
                   </p>
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                    {SURFACE_OPTIONS.map((opt) => {
+                    {getSurfaceOptionsForDesign(appearance.designStyle).map((opt) => {
                       const active = appearance.surface === opt.id;
-                      const displayOpt =
-                        opt.id === "warm" && appearance.designStyle === "liquid_glass"
-                          ? {
-                              ...opt,
-                              label: "Clair Apple",
-                              desc: "Fond perle translucide (défaut)",
-                              previewBg: "linear-gradient(135deg, #EEF3FA 0%, #F5F2FB 100%)",
-                              previewCard: "#FFFFFF",
-                              previewBorder: "#D2D9E5",
-                            }
-                          : opt.id === "warm" && appearance.designStyle === "fresh_market"
-                            ? {
-                                ...opt,
-                                label: "Blanc marché",
-                                desc: "Fond blanc lumineux (défaut)",
-                                previewBg: "#FFFFFF",
-                                previewCard: "#F4F8F4",
-                                previewBorder: "#DFE7E1",
-                              }
-                            : opt;
                       return (
                         <button
                           key={opt.id}
@@ -739,18 +671,18 @@ export function SettingsModal({
                           <div
                             className="h-12 w-full rounded-lg border p-1.5 flex flex-col justify-between mb-2"
                             style={{
-                              background: displayOpt.previewBg,
-                              borderColor: displayOpt.previewBorder,
+                              background: opt.previewBg,
+                              borderColor: opt.previewBorder,
                             }}
                           >
                             <div className="flex items-center justify-between">
                               <span
                                 className="h-2 w-8 rounded-full"
-                                style={{ backgroundColor: displayOpt.previewInk, opacity: 0.75 }}
+                                style={{ backgroundColor: opt.previewInk, opacity: 0.75 }}
                               />
-                              {displayOpt.id === "auto" ? (
+                              {opt.id === "auto" ? (
                                 <Monitor className="h-3 w-3 text-[#535C57]" />
-                              ) : displayOpt.isDark ? (
+                              ) : opt.isDark ? (
                                 <Moon className="h-3 w-3 text-amber-300" />
                               ) : (
                                 <Sun className="h-3 w-3 text-amber-500" />
@@ -759,8 +691,8 @@ export function SettingsModal({
                             <div
                               className="h-4 w-full rounded-md border flex items-center px-1.5 gap-1"
                               style={{
-                                backgroundColor: displayOpt.previewCard,
-                                borderColor: displayOpt.previewBorder,
+                                backgroundColor: opt.previewCard,
+                                borderColor: opt.previewBorder,
                               }}
                             >
                               <span className="h-1.5 w-4 rounded-full bg-[#114B3C]" />
@@ -770,12 +702,12 @@ export function SettingsModal({
 
                           <div className="flex items-center justify-between gap-1">
                             <span className="text-xs font-extrabold text-[#181C1A]">
-                              {displayOpt.label}
+                              {opt.label}
                             </span>
                             {active && <Check className="h-3.5 w-3.5 text-[#114B3C] shrink-0" />}
                           </div>
                           <div className="text-[10px] text-[#535C57] mt-0.5 leading-tight">
-                            {displayOpt.desc}
+                            {opt.desc}
                           </div>
                         </button>
                       );
@@ -790,28 +722,8 @@ export function SettingsModal({
                     Palette de couleurs d&apos;accentuation
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {ACCENT_OPTIONS.map((pal) => {
+                    {getAccentOptionsForDesign(appearance.designStyle).map((pal) => {
                       const active = appearance.accent === pal.id;
-                      const displayPal =
-                        pal.id === "foret" && appearance.designStyle === "liquid_glass"
-                          ? {
-                              ...pal,
-                              label: "Couleur du design (Bleu Apple)",
-                              tagline: "Palette d'origine Verre Liquide",
-                              primary: "#0066CC",
-                              accent: "#BF3626",
-                              soft: "#E8F3FF",
-                            }
-                          : pal.id === "foret" && appearance.designStyle === "fresh_market"
-                            ? {
-                                ...pal,
-                                label: "Couleur du design (Basilic & corail)",
-                                tagline: "Palette d'origine Marché Frais",
-                                primary: "#147546",
-                                accent: "#BD3827",
-                                soft: "#E6F7EE",
-                              }
-                            : pal;
                       return (
                         <button
                           key={pal.id}
@@ -827,23 +739,23 @@ export function SettingsModal({
                             <div className="flex items-center -space-x-1.5 shrink-0">
                               <span
                                 className="h-6 w-6 rounded-full border-2 border-white shadow-xs"
-                                style={{ backgroundColor: displayPal.primary }}
+                                style={{ backgroundColor: pal.primary }}
                               />
                               <span
                                 className="h-6 w-6 rounded-full border-2 border-white shadow-xs"
-                                style={{ backgroundColor: displayPal.accent }}
+                                style={{ backgroundColor: pal.accent }}
                               />
                               <span
                                 className="h-5 w-5 rounded-full border-2 border-white shadow-xs"
-                                style={{ backgroundColor: displayPal.soft }}
+                                style={{ backgroundColor: pal.soft }}
                               />
                             </div>
                             <div className="min-w-0">
                               <div className="text-xs font-extrabold text-[#181C1A] truncate">
-                                {displayPal.label}
+                                {pal.label}
                               </div>
                               <div className="text-[10px] text-[#535C57] truncate">
-                                {displayPal.tagline}
+                                {pal.tagline}
                               </div>
                             </div>
                           </div>
@@ -2102,14 +2014,17 @@ export function SettingsModal({
                   typeof window !== "undefined"
                     ? window.location.origin
                     : "https://circulaire-qc.vercel.app";
-                const mcpUrl = `${origin}/api/mcp`;
-                const openApiUrl = `${origin}/api/ai/openapi.json`;
-                const restUrl = `${origin}/api/ai/execute`;
-                const llmsUrl = `${origin}/llms.txt`;
                 const ai = profile.aiAccess;
-                // Audit 11 déc. (B2) : sur un appareil lié, le serveur ne renvoie que la clé masquée.
                 const keyIsMasked = isMaskedAiApiKey(ai?.apiKey);
-                const activeKey = keyIsMasked ? "" : ai?.apiKey ?? "";
+                const {
+                  mcpUrl,
+                  openApiUrl,
+                  restUrl,
+                  llmsUrl,
+                  mcpJson: mcpJsonConfig,
+                  claudeCommand: claudeCliCmd,
+                  prompt: universalPrompt,
+                } = aiConnectGuide(origin, ai?.apiKey);
 
                 const copySnippet = (id: string, value: string) => {
                   navigator.clipboard?.writeText(value);
@@ -2118,36 +2033,6 @@ export function SettingsModal({
                     setAiCopiedId((curr) => (curr === id ? null : curr));
                   }, 1800);
                 };
-
-                const mcpJsonConfig = JSON.stringify(
-                  {
-                    mcpServers: {
-                      circulaireqc: {
-                        type: "http",
-                        url: mcpUrl,
-                        headers: {
-                          Authorization: `Bearer ${activeKey || "<TA_CLE_API_CIRCULAIREQC>"}`,
-                        },
-                      },
-                    },
-                  },
-                  null,
-                  2
-                );
-
-                const claudeCliCmd = `claude mcp add --transport http circulaireqc "${mcpUrl}" --header "Authorization: Bearer ${
-                  activeKey || "<TA_CLE_API>"
-                }"`;
-
-                const universalPrompt = `Tu as un accès direct à mon compte CirculaireQC (circulaires d'épicerie du Québec, prix au 100g, listes d'épicerie, favoris, listes de magasins favoris et budget) sans passer par l'interface web.
-
-- Serveur MCP (HTTP JSON-RPC 2.0) : ${mcpUrl}
-- Passerelle REST : POST ${restUrl} (body: { "tool": "...", "arguments": { ... } })
-- Schéma OpenAPI 3.1 : ${openApiUrl}
-- Documentation IA : ${llmsUrl}
-- En-tête d'authentification : Authorization: Bearer ${activeKey || "<TA_CLE_API>"}
-
-Commence par appeler \`get_profile\` pour connaître ma région, mes listes et mes favoris, puis dis-moi comment tu peux m'aider pour mon épicerie cette semaine !`;
 
                 const handleSaveAi = async (next: AiAccessConfig) => {
                   setAiSaving(true);
@@ -2163,75 +2048,18 @@ Commence par appeler \`get_profile\` pour connaître ma région, mes listes et m
                   if (!ai?.apiKey || isMaskedAiApiKey(ai.apiKey)) return;
                   setAiTesting(true);
                   setAiTestResult(null);
-                  try {
-                    const res = await fetch("/api/mcp", {
-                      method: "POST",
-                      headers: {
-                        "Content-Type": "application/json",
-                        Authorization: `Bearer ${ai.apiKey}`,
-                        "X-Agent-Name": "Test CirculaireQC UI",
-                      },
-                      body: JSON.stringify({
-                        jsonrpc: "2.0",
-                        id: 1,
-                        method: "tools/call",
-                        params: { name: "get_profile", arguments: {} },
-                      }),
-                    });
-                    const payload = (await res.json()) as {
-                      result?: {
-                        isError?: boolean;
-                        structuredContent?: {
-                          ok?: boolean;
-                          data?: {
-                            profile?: {
-                              syncCode: string;
-                              postalCode: string;
-                              shoppingLists?: unknown[];
-                              favoriteMerchants?: unknown[];
-                            };
-                          };
-                        };
-                        content?: Array<{ text?: string }>;
-                      };
-                      error?: { message?: string };
-                    };
-
-                    if (payload.error) {
-                      setAiTestResult({
-                        ok: false,
-                        text: payload.error.message || "Erreur JSON-RPC",
-                      });
-                    } else if (payload.result?.isError) {
-                      let errMsg = "Accès refusé";
-                      try {
-                        const parsed = JSON.parse(payload.result.content?.[0]?.text || "{}") as {
-                          error?: string;
-                        };
-                        if (parsed.error) errMsg = parsed.error;
-                      } catch {
-                        // keep fallback
-                      }
-                      setAiTestResult({ ok: false, text: errMsg });
-                    } else {
-                      const p = payload.result?.structuredContent?.data?.profile;
-                      setAiTestResult({
-                        ok: true,
-                        text: p
-                          ? `Connexion MCP vérifiée ✓ · Profil ${p.syncCode} (${p.postalCode}) · ${
-                              p.shoppingLists?.length ?? 0
-                            } liste(s), ${p.favoriteMerchants?.length ?? 0} magasin(s) favori(s).`
-                          : "Connexion MCP vérifiée avec succès ✓",
-                      });
-                    }
-                  } catch {
-                    setAiTestResult({
-                      ok: false,
-                      text: "Impossible de joindre /api/mcp pour le moment.",
-                    });
-                  } finally {
-                    setAiTesting(false);
-                  }
+                  const res = await testAiConnection(ai.apiKey);
+                  setAiTesting(false);
+                  setAiTestResult(
+                    !res.ok
+                      ? { ok: false, text: res.message }
+                      : {
+                          ok: true,
+                          text: res.profile
+                            ? `Connexion MCP vérifiée ✓ · Profil ${res.profile.syncCode} (${res.profile.postalCode}) · ${res.profile.lists} liste(s), ${res.profile.stores} magasin(s) favori(s).`
+                            : "Connexion MCP vérifiée avec succès ✓",
+                        }
+                  );
                 };
 
                 return (
@@ -2793,7 +2621,7 @@ Commence par appeler \`get_profile\` pour connaître ma région, mes listes et m
                   <div className="flex flex-wrap gap-2">
                     <button
                       type="button"
-                      onClick={handleExportProfile}
+                      onClick={() => downloadBackup(profile)}
                       className="inline-flex items-center gap-1.5 rounded-xl bg-[#114B3C] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#0C392D] cursor-pointer"
                     >
                       <Download className="h-3.5 w-3.5" />

@@ -355,7 +355,10 @@ describe("V4.3 — Garde-fous d'intégration", () => {
   });
 
   it("le lecteur et la fiche cèdent ← → Échap à l'Aperçu d'offre", () => {
-    assert.match(read("FlyerViewer.tsx"), /isOfferQuickLookOpen\(\)/);
+    // Le garde-fou du lecteur est dans le code commun aux deux écrans (classique et Vitrine).
+    assert.match(read("reader/useFlyerReader.ts"), /isOfferQuickLookOpen\(\)/);
+    assert.match(read("FlyerViewer.tsx"), /useFlyerReader\(/);
+    assert.match(read("vitrine/VitrineReader.tsx"), /useFlyerReader\(/);
     assert.match(read("ProductModal.tsx"), /isOfferQuickLookOpen\(\)/);
   });
 

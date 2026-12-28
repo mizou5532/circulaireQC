@@ -346,6 +346,30 @@ export function getUnitMetricValue(offer: WatchOfferCandidate): number | null {
   return null;
 }
 
+type UnitDimension = "ml" | "g" | "unit";
+
+/** Échelle du prix unitaire d'une offre : au volume, au poids ou à l'unité (même ordre que `getUnitMetricValue`). */
+function unitDimension(offer: WatchOfferCandidate): UnitDimension | null {
+  const ui = offer.item.unitInfo;
+  if (ui?.per100ml != null) return "ml";
+  if (ui?.per100g != null || ui?.perLb != null) return "g";
+  return ui?.perUnit != null ? "unit" : null;
+}
+
+/**
+ * Rang de chaque échelle, la plus répandue d'abord. Des dollars au 100 ml et au 100 g ne se comparent
+ * pas : sans ce rang, un café glacé en bouteille passait devant tous les cafés moulus.
+ */
+function unitDimensionRanks(offers: WatchOfferCandidate[]): Record<UnitDimension, number> {
+  const count: Record<UnitDimension, number> = { g: 0, ml: 0, unit: 0 };
+  for (const o of offers) {
+    const dim = unitDimension(o);
+    if (dim) count[dim] += 1;
+  }
+  const order = (["g", "ml", "unit"] as UnitDimension[]).sort((a, b) => count[b] - count[a]);
+  return { g: order.indexOf("g"), ml: order.indexOf("ml"), unit: order.indexOf("unit") };
+}
+
 /**
  * Comparable per-container metric ($/canette, $/bouteille, $/unité).
  * Falls back to single-item price if packCount === 1 (e.g., 1 canette at 2.49 $ vs 4-pack at 7.49 $ = 1.87 $/can.).
@@ -371,6 +395,7 @@ export function sortFavoriteOffers<T extends WatchOfferCandidate>(
   offers: T[],
   sortBy: FavoriteOfferSort
 ): T[] {
+  const dimensionRank = sortBy === "unit" ? unitDimensionRanks(offers) : null;
   return [...offers].sort((a, b) => {
     // Active offers always precede upcoming preview offers
     if (a.timing.isActiveNow !== b.timing.isActiveNow) {
@@ -384,6 +409,9 @@ export function sortFavoriteOffers<T extends WatchOfferCandidate>(
       if (ca !== null && cb === null) return -1;
       if (ca === null && cb !== null) return 1;
     } else if (sortBy === "unit") {
+      const da = unitDimension(a);
+      const db = unitDimension(b);
+      if (dimensionRank && da && db && da !== db) return dimensionRank[da] - dimensionRank[db];
       const ua = getUnitMetricValue(a);
       const ub = getUnitMetricValue(b);
       if (ua !== null && ub !== null && Math.abs(ua - ub) > 0.005) return ua - ub;

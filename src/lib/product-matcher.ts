@@ -800,9 +800,10 @@ function classifyFamilyCore(input: ProductMatchInput): FamilyCore {
     family = "vegetable_oil";
   } else if (
     /\bcafe\b/.test(full) &&
-    !/\b(creme|cremier|cremiers|colorant|coffee mate|biscuit|gateau|glace|glaces|yogourt|filtre|filtres|tasse|cafetiere|liqueur|gobelets?|lait|latte frappe)\b/.test(full) &&
-    // Audit déc. 2026 : « bûche pralinée au café », « chocolat au café » ne sont pas du café.
-    !/\b(buches?|pralinee?s?|chocolats?|gateaux|muffins?|biscottis?|barres?|bonbons?|truffes?|tiramisu)\b/.test(title) &&
+    !/\b(creme|cremier|cremiers|colorants?|rehausseurs?|blanchisseurs?|creamers?|international delight|coffee mate|biscuit|gateau|glace|glaces|yogourt|filtre|filtres|tasse|cafetiere|liqueur|gobelets?|lait|latte frappe)\b/.test(full) &&
+    // Audit déc. 2026 : « bûche pralinée au café », « chocolat au café » ne sont pas du café ; ni les
+    // boissons protéinées ou infusées à froid, ni les « champignons café ».
+    !/\b(proteines?|proteinee?s?|boissons?|infusee?s? a froid|champignons?|buches?|pralinee?s?|chocolats?|gateaux|muffins?|biscottis?|barres?|bonbons?|truffes?|tiramisu)\b/.test(title) &&
     !/\b(?:au|aux|a la|saveurs?(?: de)?|aromes?(?: de)?)\s+cafe\b/.test(title)
   ) {
     if (attrs.coffeeForm === "pods") family = "coffee_pods";

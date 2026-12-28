@@ -1,6 +1,6 @@
 import type { WeightDisplayUnit } from "./types";
 
-export type DesignStyleId = "editorial" | "liquid_glass" | "fresh_market";
+export type DesignStyleId = "vitrine" | "editorial" | "liquid_glass" | "fresh_market";
 
 export type SurfaceThemeId = "warm" | "mist" | "crisp" | "sand" | "dark" | "oled" | "auto";
 
@@ -69,12 +69,17 @@ export interface UserAppearanceSettings {
   defaultCompareSort: DefaultCompareSortId;
   /** Unité de comparaison au poids partout dans l'appli : $/100g (défaut) ou $/lb */
   weightUnit: WeightUnitDisplayId;
+  /** Version du passage de style déjà faite sur ce profil (voir migrateAppearance). */
+  designRev: number;
 }
+
+/** 1 = refonte Vitrine (déc. 2026). À augmenter seulement si un nouveau style doit s'imposer une fois. */
+export const DESIGN_REV = 1;
 
 export const APPEARANCE_STORAGE_KEY = "circulaireqc_appearance_v1";
 
 export const DEFAULT_APPEARANCE: UserAppearanceSettings = {
-  designStyle: "editorial",
+  designStyle: "vitrine",
   uiMode: "epure",
   surface: "warm",
   accent: "foret",
@@ -101,6 +106,7 @@ export const DEFAULT_APPEARANCE: UserAppearanceSettings = {
   defaultPromosSort: "score",
   defaultCompareSort: "price",
   weightUnit: "100g",
+  designRev: DESIGN_REV,
 };
 
 export interface DesignStyleOption {
@@ -117,9 +123,20 @@ export interface DesignStyleOption {
 
 export const DESIGN_STYLE_OPTIONS: DesignStyleOption[] = [
   {
+    id: "vitrine",
+    label: "Vitrine",
+    badge: "Nouveau",
+    tagline: "Grand, blanc et arrondi",
+    desc: "Chaque produit sur sa scène de couleur, de gros titres, un menu simple à gauche et une barre flottante au téléphone.",
+    previewBg: "#FFFFFF",
+    previewSurface: "#F0F0F3",
+    previewPrimary: "#0066D6",
+    previewSecondary: "#BD3B27",
+  },
+  {
     id: "editorial",
     label: "Éditorial QC",
-    badge: "Actuel",
+    badge: "Classique",
     tagline: "Papier chaud & vert forêt",
     desc: "Le visuel d'origine : barre supérieure classique, tons chauds apaisants et cartes sobres.",
     previewBg: "#F7F5F0",
@@ -230,6 +247,93 @@ export const SURFACE_OPTIONS: SurfaceOption[] = [
   },
 ];
 
+/** Fonds montrés dans les Réglages : mêmes choix pour tous les styles, avec les vraies teintes de chacun. */
+const SURFACE_OVERRIDES: Partial<
+  Record<DesignStyleId, Partial<Record<SurfaceThemeId, Partial<SurfaceOption>>>>
+> = {
+  vitrine: {
+    warm: {
+      label: "Blanc pur",
+      desc: "Le fond de Vitrine (défaut)",
+      previewBg: "#FFFFFF",
+      previewCard: "#FFFFFF",
+      previewBorder: "#E4E4E9",
+      previewInk: "#1D1D1F",
+    },
+    mist: {
+      label: "Brume",
+      desc: "Vert très pâle",
+      previewBg: "#EEF5F1",
+      previewCard: "#FFFFFF",
+      previewBorder: "#D9E5DF",
+      previewInk: "#17211C",
+    },
+    crisp: {
+      label: "Gris perle",
+      desc: "Cartes blanches sur gris doux",
+      previewBg: "#F5F5F7",
+      previewCard: "#FFFFFF",
+      previewBorder: "#DDDDE3",
+      previewInk: "#1D1D1F",
+    },
+    sand: {
+      label: "Sable",
+      desc: "Doux pour les yeux",
+      previewBg: "#F5EFE3",
+      previewCard: "#FDFAF4",
+      previewBorder: "#E0D5BF",
+      previewInk: "#221E17",
+    },
+    dark: {
+      label: "Nuit",
+      desc: "Gris très foncé",
+      previewBg: "#0E0E10",
+      previewCard: "#1B1B1E",
+      previewBorder: "#2F2F34",
+      previewInk: "#F5F5F7",
+    },
+    oled: {
+      label: "Noir pur",
+      desc: "Idéal sur téléphone",
+      previewBg: "#000000",
+      previewCard: "#161618",
+      previewBorder: "#2A2A2E",
+      previewInk: "#F5F5F7",
+    },
+    auto: {
+      label: "Automatique",
+      desc: "Suit ton appareil, jour et nuit",
+      previewBg: "linear-gradient(135deg, #FFFFFF 50%, #0E0E10 50%)",
+      previewBorder: "#D2D2D8",
+      previewInk: "#8A8A90",
+    },
+  },
+  liquid_glass: {
+    warm: {
+      label: "Clair Apple",
+      desc: "Fond perle translucide (défaut)",
+      previewBg: "linear-gradient(135deg, #EEF3FA 0%, #F5F2FB 100%)",
+      previewCard: "#FFFFFF",
+      previewBorder: "#D2D9E5",
+    },
+  },
+  fresh_market: {
+    warm: {
+      label: "Blanc marché",
+      desc: "Fond blanc lumineux (défaut)",
+      previewBg: "#FFFFFF",
+      previewCard: "#F4F8F4",
+      previewBorder: "#DFE7E1",
+    },
+  },
+};
+
+export function getSurfaceOptionsForDesign(design: DesignStyleId): SurfaceOption[] {
+  const overrides = SURFACE_OVERRIDES[design];
+  if (!overrides) return SURFACE_OPTIONS;
+  return SURFACE_OPTIONS.map((opt) => ({ ...opt, ...overrides[opt.id] }));
+}
+
 export interface AccentOption {
   id: AccentPaletteId;
   label: string;
@@ -306,7 +410,100 @@ export const ACCENT_OPTIONS: AccentOption[] = [
   },
 ];
 
-const VALID_DESIGN_STYLES = new Set<DesignStyleId>(["editorial", "liquid_glass", "fresh_market"]);
+/** Couleurs d'accent montrées dans les Réglages, avec les vraies teintes du style actif. */
+const ACCENT_OVERRIDES: Partial<
+  Record<DesignStyleId, Partial<Record<AccentPaletteId, Partial<AccentOption>>>>
+> = {
+  vitrine: {
+    foret: {
+      label: "Bleu",
+      tagline: "La couleur de Vitrine",
+      primary: "#0066D6",
+      primaryDarkMode: "#5AA9FF",
+      accent: "#BD3B27",
+      soft: "#E8F2FE",
+    },
+    laurent: {
+      label: "Bleu roi",
+      tagline: "Plus profond",
+      primary: "#1D4ED8",
+      primaryDarkMode: "#8CAEFF",
+      accent: "#BD3B27",
+      soft: "#E9EEFD",
+    },
+    erable: {
+      label: "Corail",
+      tagline: "Chaud et vif",
+      primary: "#BD3B27",
+      primaryDarkMode: "#FF9A87",
+      accent: "#8A5A00",
+      soft: "#FCEDEA",
+    },
+    bleuet: {
+      label: "Indigo",
+      tagline: "Entre bleu et violet",
+      primary: "#4338CA",
+      primaryDarkMode: "#B0ADFF",
+      accent: "#BD3B27",
+      soft: "#EEEDFD",
+    },
+    prune: {
+      label: "Prune",
+      tagline: "Violet doux",
+      primary: "#7A3E9D",
+      primaryDarkMode: "#D6A5F2",
+      accent: "#BD3B27",
+      soft: "#F5ECFA",
+    },
+    sauge: {
+      label: "Vert",
+      tagline: "Frais comme le marché",
+      primary: "#0B7A4B",
+      primaryDarkMode: "#4FD093",
+      accent: "#BD3B27",
+      soft: "#E5F5ED",
+    },
+    charbon: {
+      label: "Encre",
+      tagline: "Noir et blanc",
+      primary: "#1D1D1F",
+      primaryDarkMode: "#F5F5F7",
+      accent: "#BD3B27",
+      soft: "#EDEDF0",
+    },
+  },
+  liquid_glass: {
+    foret: {
+      label: "Couleur du design (Bleu Apple)",
+      tagline: "Palette d'origine Verre Liquide",
+      primary: "#0066CC",
+      accent: "#BF3626",
+      soft: "#E8F3FF",
+    },
+  },
+  fresh_market: {
+    foret: {
+      label: "Couleur du design (Basilic & corail)",
+      tagline: "Palette d'origine Marché Frais",
+      primary: "#147546",
+      accent: "#BD3827",
+      soft: "#E6F7EE",
+    },
+  },
+};
+
+export function getAccentOptionsForDesign(design: DesignStyleId): AccentOption[] {
+  const overrides = ACCENT_OVERRIDES[design];
+  if (!overrides) return ACCENT_OPTIONS;
+  return ACCENT_OPTIONS.map((opt) => ({ ...opt, ...overrides[opt.id] }));
+}
+
+const VALID_DESIGN_STYLES = new Set<DesignStyleId>([
+  "vitrine",
+  "editorial",
+  "liquid_glass",
+  "fresh_market",
+]);
 const VALID_UI_MODES = new Set<UiModeId>(["epure", "complet"]);
 const VALID_SURFACES = new Set<SurfaceThemeId>([
   "warm",
@@ -457,7 +654,22 @@ export function normalizeAppearance(
       raw.weightUnit && VALID_WEIGHT_UNITS.has(raw.weightUnit)
         ? raw.weightUnit
         : DEFAULT_APPEARANCE.weightUnit,
+    designRev: DESIGN_REV,
   };
+}
+
+/**
+ * Relecture d'un profil enregistré. La refonte Vitrine (déc. 2026) devient le style de tout le
+ * monde une seule fois : un profil d'avant (sans `designRev`) passe à Vitrine en gardant ses autres
+ * réglages, puis le style choisi ensuite dans les Réglages est respecté.
+ * Le script de départ de layout.tsx applique la même règle avant l'affichage.
+ */
+export function migrateAppearance(
+  raw?: Partial<UserAppearanceSettings> | null
+): UserAppearanceSettings {
+  const appearance = normalizeAppearance(raw);
+  if (raw && typeof raw === "object" && (raw.designRev ?? 0) >= DESIGN_REV) return appearance;
+  return { ...appearance, designStyle: DEFAULT_APPEARANCE.designStyle };
 }
 
 export function resolveEffectiveSurface(
@@ -474,11 +686,24 @@ export function isDarkSurface(effectiveSurface: Exclude<SurfaceThemeId, "auto">)
   return effectiveSurface === "dark" || effectiveSurface === "oled";
 }
 
+const VITRINE_PAPER: Record<Exclude<SurfaceThemeId, "auto">, string> = {
+  warm: "#FFFFFF",
+  mist: "#EEF5F1",
+  crisp: "#F5F5F7",
+  sand: "#F5EFE3",
+  dark: "#0E0E10",
+  oled: "#000000",
+};
+
 export function getThemeColorForAppearance(
   appearance: UserAppearanceSettings,
   systemPrefersDark = false
 ): string {
   const effective = resolveEffectiveSurface(appearance.surface, systemPrefersDark);
+  if (appearance.designStyle === "vitrine") {
+    // Vitrine : la barre du téléphone se fond dans la page.
+    return VITRINE_PAPER[effective];
+  }
   if (effective === "oled") return "#050706";
   if (effective === "dark") {
     if (appearance.designStyle === "liquid_glass") return "#0E0F12";

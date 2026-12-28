@@ -2,7 +2,7 @@ import { matchesQueryIntent, passesFoodGuard } from "./query-relevance";
 import { filterPlannerOffers, isPlannerHalalOffer, plannerHalalScope } from "./planner-engine";
 import { resolveOfferTiming } from "./offer-timing";
 import { buildProductAnalytics } from "./analytics";
-import { normalizeAppearance, type UserAppearanceSettings } from "./appearance";
+import { migrateAppearance, normalizeAppearance, type UserAppearanceSettings } from "./appearance";
 import { lookupBarcodeAndPromos } from "./barcode-service";
 import {
   enrichFlyerItemsWithDetails,
@@ -171,7 +171,7 @@ export function ensureNormalizedProfile(profile: UserProfileState): UserProfileS
     weeklyBudgetTarget: Number(profile.weeklyBudgetTarget ?? 150),
     familySyncEnabled: profile.familySyncEnabled ?? true,
     analyticsViewStyle: profile.analyticsViewStyle ?? "courbe",
-    appearance: normalizeAppearance(profile.appearance),
+    appearance: migrateAppearance(profile.appearance),
     customStoreFilters: Array.isArray(profile.customStoreFilters) ? profile.customStoreFilters : [],
     favoriteMerchants: Array.isArray(profile.favoriteMerchants) ? profile.favoriteMerchants : [],
     favoriteProducts: Array.isArray(profile.favoriteProducts) ? profile.favoriteProducts : [],

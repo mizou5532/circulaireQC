@@ -5,7 +5,9 @@ export type NavTab =
   | "planificateur"
   | "liste"
   | "favoris"
-  | "budget";
+  | "budget"
+  /** Page « Recherche » du style Vitrine ; les autres styles cherchent dans Comparer. */
+  | "recherche";
 
 export const VALID_NAV_TABS = new Set<NavTab>([
   "circulaires",
@@ -15,6 +17,7 @@ export const VALID_NAV_TABS = new Set<NavTab>([
   "liste",
   "favoris",
   "budget",
+  "recherche",
 ]);
 
 export interface ParsedNavState {

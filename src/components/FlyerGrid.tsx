@@ -1,7 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
-import { bannerRelevanceRank, isGroceryBanner, isPharmacyBanner } from "@/lib/banner-kind";
+import { useState } from "react";
 import {
   ArrowRight,
   Calendar,
@@ -15,12 +14,11 @@ import {
 } from "lucide-react";
 import type { DensityId, DesignStyleId, FlyerGridStyleId } from "@/lib/appearance";
 import { formatQuebecFlyerTitle } from "@/lib/flyer-title";
-import {
-  classifyFlyerSchedule,
-  type FlyerScheduleInfo,
-} from "@/lib/offer-timing";
+import type { FlyerCategory } from "@/lib/flyer-groups";
+import type { FlyerScheduleInfo } from "@/lib/offer-timing";
 import { merchantCanonicalKey } from "@/lib/product-matcher";
 import type { FavoriteMerchant, FlyerSummary, OfferTimingFilter } from "@/lib/types";
+import { useFlyerBanners } from "./flyers/useFlyerBanners";
 import type { PromosAspectTab } from "./PromosView";
 
 interface FlyerGridProps {
@@ -38,53 +36,6 @@ interface FlyerGridProps {
   onSelectAisle?: (aspect: PromosAspectTab) => void;
   onOpenSplitView?: () => void;
 }
-
-type CategoryTab =
-  | "epicerie"
-  | "halal_special"
-  | "favoris"
-  | "pharmacie"
-  | "tous";
-
-interface ScheduledFlyer {
-  flyer: FlyerSummary;
-  schedule: FlyerScheduleInfo;
-}
-
-interface MerchantGroup {
-  key: string;
-  merchantId: number;
-  merchant: string;
-  merchantLogo: string | null;
-  scheduledFlyers: ScheduledFlyer[];
-  primary: ScheduledFlyer;
-  activeCount: number;
-  upcomingCount: number;
-  hasEndingSoon: boolean;
-  hasNew: boolean;
-  isMajorQuebecGrocery: boolean;
-  isPharmacy: boolean;
-  isHalalSpecialty: boolean;
-}
-
-const HALAL_OR_SPECIALTY_BANNERS = [
-  "adonis",
-  "aurès",
-  "aures",
-  "al-kheir",
-  "al-amine",
-  "mayrand",
-  "kim phat",
-  "t&t",
-  "marché c & t",
-  "marche c & t",
-  "sami fruits",
-  "pasquier",
-  "fu tai",
-  "orient",
-  "istanbul",
-  "avril",
-];
 
 function schedulePillStyle(schedule: FlyerScheduleInfo): string {
   if (schedule.isExpired) return "bg-[#FCECE7] text-[#B83B19] border-[#F2C3B5]";
@@ -120,10 +71,33 @@ export function FlyerGrid({
   onSelectAisle,
   onOpenSplitView,
 }: FlyerGridProps) {
-  const [category, setCategory] = useState<CategoryTab>("epicerie");
   // V4 : filtre temporel clair partout (🟢 En cours | 🟣 Semaine prochaine | 📋 Tous)
-  const [timingFilter, setTimingFilter] = useState<OfferTimingFilter>("all");
-  const [groupSort, setGroupSort] = useState<"pertinence" | "az" | "nouveaux">("pertinence");
+  const {
+    category,
+    setCategory,
+    timingFilter,
+    setTimingFilter,
+    groupSort,
+    setGroupSort,
+    filterText,
+    setFilterText,
+    favKeys,
+    allScheduled,
+    timingCounts,
+    totalBannerCount,
+    merchantGroups,
+    displayedGroups,
+    openGroup: handleGroupClick,
+    pickingGroup,
+    setPickingGroup,
+    pickerSections,
+  } = useFlyerBanners({
+    flyers,
+    favoriteMerchants,
+    initialCategory: "epicerie",
+    initialTiming: "all",
+    onOpenFlyer,
+  });
   // Un logo que le serveur d'images refuse (ex. United Seafood) laisse place aux initiales, jamais
   // à une image cassée.
   const [failedLogos, setFailedLogos] = useState<ReadonlySet<string>>(() => new Set());
@@ -131,100 +105,7 @@ export function FlyerGrid({
     if (!url) return;
     setFailedLogos((prev) => (prev.has(url) ? prev : new Set(prev).add(url)));
   };
-  const [filterText, setFilterText] = useState("");
   const [quickProductQuery, setQuickProductQuery] = useState("");
-  const [pickingGroup, setPickingGroup] = useState<MerchantGroup | null>(null);
-
-  const favKeys = useMemo(
-    () => new Set(favoriteMerchants.map((m) => merchantCanonicalKey(m.merchantName))),
-    [favoriteMerchants]
-  );
-
-  // Classify every circular once with Québec calendar logic
-  const allScheduled = useMemo<ScheduledFlyer[]>(() => {
-    return flyers.map((flyer) => ({
-      flyer,
-      schedule: classifyFlyerSchedule(flyer),
-    }));
-  }, [flyers]);
-
-  // Audit déc. 2026 (§3.2) : profil de chaque bannière calculé sur TOUS ses circulaires non expirés,
-  // pour que l'onglet (Épiceries, Halal…) et le filtre texte gardent les mêmes bannières quelle que
-  // soit la pastille de validité choisie.
-  const bannerProfiles = useMemo(() => {
-    const map = new Map<
-      string,
-      { merchant: string; texts: string[]; isMajor: boolean; isPharmacy: boolean; isHalalSpecialty: boolean }
-    >();
-    for (const sf of allScheduled) {
-      if (sf.schedule.isExpired) continue;
-      const f = sf.flyer;
-      const key = merchantCanonicalKey(f.merchant);
-      const low = f.merchant.toLowerCase();
-      // Audit 11 déc. 2026 (I6) : par le nom (Flipp range Avril et Rachelle-Béry sous « Pharmacy »).
-      const isPharmacy = isPharmacyBanner(f.merchant);
-      const isHalalSpecialty = HALAL_OR_SPECIALTY_BANNERS.some((b) => low.includes(b));
-      const p = map.get(key);
-      if (!p) {
-        map.set(key, {
-          merchant: f.merchant,
-          texts: [low, f.name.toLowerCase()],
-          // Audit 11 déc. 2026 (I6) : l'onglet « Épiceries QC » exclut pharmacies, Canadian Tire, dépanneurs et restos.
-          isMajor: isGroceryBanner(f.merchant, f.isMajorQuebecGrocery),
-          isPharmacy,
-          isHalalSpecialty,
-        });
-      } else {
-        p.texts.push(low, f.name.toLowerCase());
-        p.isMajor ||= isGroceryBanner(f.merchant, f.isMajorQuebecGrocery);
-        p.isPharmacy ||= isPharmacy;
-        p.isHalalSpecialty ||= isHalalSpecialty;
-      }
-    }
-    return map;
-  }, [allScheduled]);
-
-  /** La bannière fait-elle partie de la vue (onglet + filtre texte) ? */
-  const bannerInView = useCallback(
-    (merchant: string) => {
-      const key = merchantCanonicalKey(merchant);
-      const p = bannerProfiles.get(key);
-      if (!p) return false;
-      if (category === "epicerie" && !p.isMajor) return false;
-      if (category === "halal_special" && !p.isHalalSpecialty) return false;
-      if (category === "favoris" && !favKeys.has(key)) return false;
-      if (category === "pharmacie" && !p.isPharmacy) return false;
-      const q = filterText.trim().toLowerCase();
-      return !q || p.texts.some((t) => t.includes(q));
-    },
-    [bannerProfiles, category, favKeys, filterText]
-  );
-
-  // Audit déc. 2026 (§3.2) : les pastilles comptent les CIRCULAIRES de la vue affichée (chacun est
-  // soit en cours, soit à venir), donc « En cours » + « Semaine prochaine » = « Tous », et chaque
-  // nombre = la somme des cahiers des cartes affichées sous cette pastille.
-  const timingCounts = useMemo(() => {
-    let active = 0;
-    let upcoming = 0;
-    for (const sf of allScheduled) {
-      if (sf.schedule.isExpired || !bannerInView(sf.flyer.merchant)) continue;
-      if (sf.schedule.isUpcoming) upcoming += 1;
-      else if (sf.schedule.isActiveNow) active += 1;
-    }
-    return { active, upcoming, all: active + upcoming };
-  }, [allScheduled, bannerInView]);
-
-  // Audit 16 déc. 2026 (4.D2) : le compteur de l'onglet « Toutes » est le total des bannières
-  // du site (circulaires non expirés), INDÉPENDANT de la pastille de validité active — avant,
-  // il diminuait en silence dès qu'on choisissait « En cours » ou « Semaine prochaine ».
-  const totalBannerCount = useMemo(() => {
-    const keys = new Set<string>();
-    for (const sf of allScheduled) {
-      if (sf.schedule.isExpired) continue;
-      keys.add(merchantCanonicalKey(sf.flyer.merchant));
-    }
-    return keys.size;
-  }, [allScheduled]);
 
   // Libellé de portée des pastilles de validité (4.D2) : leurs chiffres comptent la catégorie active.
   const categoryScopeLabel =
@@ -237,109 +118,6 @@ export function FlyerGrid({
           : category === "pharmacie"
             ? "Pharmacies"
             : "Toutes les bannières";
-
-  // Filter flyers by the chosen temporal mode, then group cleanly by canonical banner
-  const merchantGroups = useMemo(() => {
-    const map = new Map<string, MerchantGroup>();
-
-    for (const sf of allScheduled) {
-      if (sf.schedule.isExpired) continue;
-      if (timingFilter === "active" && !sf.schedule.isActiveNow) continue;
-      if (timingFilter === "upcoming" && !sf.schedule.isUpcoming) continue;
-
-      const f = sf.flyer;
-      const key = `name:${merchantCanonicalKey(f.merchant)}`;
-      const low = f.merchant.toLowerCase();
-      // Audit 11 déc. 2026 (I6) : par le nom (Flipp range Avril et Rachelle-Béry sous « Pharmacy »).
-      const isPharmacy = isPharmacyBanner(f.merchant);
-      const isHalalSpecialty = HALAL_OR_SPECIALTY_BANNERS.some((b) => low.includes(b));
-
-      const existing = map.get(key);
-      if (!existing) {
-        map.set(key, {
-          key,
-          merchantId: f.merchantId,
-          merchant: f.merchant,
-          merchantLogo: f.merchantLogo,
-          scheduledFlyers: [sf],
-          primary: sf,
-          activeCount: sf.schedule.isActiveNow ? 1 : 0,
-          upcomingCount: sf.schedule.isUpcoming ? 1 : 0,
-          hasEndingSoon: sf.schedule.temporalStatus === "ending_soon",
-          hasNew: f.status === "new",
-          isMajorQuebecGrocery: f.isMajorQuebecGrocery,
-          isPharmacy,
-          isHalalSpecialty,
-        });
-      } else {
-        existing.scheduledFlyers.push(sf);
-        if (!existing.merchantLogo && f.merchantLogo) existing.merchantLogo = f.merchantLogo;
-        if (sf.schedule.isActiveNow) existing.activeCount += 1;
-        if (sf.schedule.isUpcoming) existing.upcomingCount += 1;
-        if (sf.schedule.temporalStatus === "ending_soon") existing.hasEndingSoon = true;
-        if (f.status === "new") existing.hasNew = true;
-        if (f.isMajorQuebecGrocery) existing.isMajorQuebecGrocery = true;
-        if (isPharmacy) existing.isPharmacy = true;
-      }
-    }
-
-    // Sort inside each banner: regular active weekly first -> flash -> next week -> thematic
-    for (const g of map.values()) {
-      g.scheduledFlyers.sort((a, b) => {
-        if (a.schedule.sortRank !== b.schedule.sortRank) {
-          return a.schedule.sortRank - b.schedule.sortRank;
-        }
-        return a.flyer.name.localeCompare(b.flyer.name, "fr-CA");
-      });
-      g.primary = g.scheduledFlyers[0];
-    }
-
-    return Array.from(map.values());
-  }, [allScheduled, timingFilter]);
-
-  const displayedGroups = useMemo(() => {
-    return merchantGroups
-      .filter((g) => bannerInView(g.merchant))
-      .sort((a, b) => {
-        if (groupSort === "az") return a.merchant.localeCompare(b.merchant, "fr-CA");
-        if (groupSort === "nouveaux") {
-          const an = a.upcomingCount > 0 || a.hasNew ? 0 : 1;
-          const bn = b.upcomingCount > 0 || b.hasNew ? 0 : 1;
-          if (an !== bn) return an - bn;
-          const latest = (g: MerchantGroup) =>
-            Math.max(...g.scheduledFlyers.map((sf) => Date.parse(sf.flyer.validFrom) || 0));
-          return latest(b) - latest(a);
-        }
-        const aFav = favKeys.has(merchantCanonicalKey(a.merchant)) ? 0 : 1;
-        const bFav = favKeys.has(merchantCanonicalKey(b.merchant)) ? 0 : 1;
-        if (aFav !== bFav) return aFav - bFav;
-        return (
-          bannerRelevanceRank(a.merchant, a.isMajorQuebecGrocery) -
-          bannerRelevanceRank(b.merchant, b.isMajorQuebecGrocery)
-        );
-      });
-  }, [merchantGroups, bannerInView, favKeys, groupSort]);
-
-  const handleGroupClick = (group: MerchantGroup) => {
-    if (group.scheduledFlyers.length === 1) {
-      onOpenFlyer(group.scheduledFlyers[0].flyer);
-    } else {
-      setPickingGroup(group);
-    }
-  };
-
-  // Grouping inside the Multi-Flyer Picker modal
-  const pickerSections = useMemo(() => {
-    if (!pickingGroup) return null;
-    const activeMain = pickingGroup.scheduledFlyers.filter(
-      (sf) => sf.schedule.isActiveNow && (sf.schedule.kind === "regular_weekly" || sf.schedule.kind === "flash_short")
-    );
-    const upcoming = pickingGroup.scheduledFlyers.filter((sf) => sf.schedule.isUpcoming);
-    const specials = pickingGroup.scheduledFlyers.filter(
-      (sf) => sf.schedule.isActiveNow && sf.schedule.kind === "seasonal_catalog"
-    );
-    return { activeMain, upcoming, specials };
-  }, [pickingGroup]);
 
   const isFreshMarket = designStyle === "fresh_market";
   const isLiquidGlass = designStyle === "liquid_glass";
@@ -573,7 +351,7 @@ export function FlyerGrid({
                       ? "Toutes (…)"
                       : `Toutes (${totalBannerCount} bannière${totalBannerCount > 1 ? "s" : ""})`,
                 },
-              ] as Array<{ id: CategoryTab; label: string }>
+              ] as Array<{ id: FlyerCategory; label: string }>
             ).map((tab) => (
               <button
                 key={tab.id}

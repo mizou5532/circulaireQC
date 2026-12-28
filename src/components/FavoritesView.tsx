@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useResettableState } from "@/lib/use-resettable-state";
 import {
   ArrowRight,
@@ -30,27 +30,12 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { parseAlertInput, selectAlertMatches } from "@/lib/alert-matching";
-import { getClientCache, getStaleClientCache, setClientCache } from "@/lib/client-cache";
+import { parseAlertInput } from "@/lib/alert-matching";
 import { dedupeFavoriteMerchants } from "@/lib/dedupe";
-import {
-  applyFavoriteProductFilters,
-  extractAvailableOfferFacets,
-  getSmartExclusionPresets,
-  isPlantBasedExcludedForFavorite,
-  resolveFavoriteComparisonPlan,
-  sortFavoriteOffers,
-  summarizeFavoriteFilters,
-  type AvailableOfferFacets,
-  type FavoriteComparisonPlan,
-} from "@/lib/favorite-filters";
+import { getSmartExclusionPresets, isPlantBasedExcludedForFavorite } from "@/lib/favorite-filters";
 import { formatQuebecFlyerTitle } from "@/lib/flyer-title";
 import { isPriceMatchEligible } from "@/lib/item-actions";
-import {
-  classifyFlyerSchedule,
-  resolveOfferTiming,
-  type OfferTimingInfo,
-} from "@/lib/offer-timing";
+import { classifyFlyerSchedule } from "@/lib/offer-timing";
 import {
   convertWeightBadgeText,
   formatCAD,
@@ -59,20 +44,15 @@ import {
   normalizeSearchText,
 } from "@/lib/pricing";
 import { listedComparableRange, summaryForShownOffers } from "@/lib/listed-offers";
-import { analyticsCacheKey, analyticsRequestParams } from "@/lib/analytics-request";
-import { offerScore10, offerScoreText } from "@/lib/offer-score";
-import { favoriteSignal, signalGaugePct, type RadarSignal } from "@/lib/favorite-signal";
+import { offerScoreText } from "@/lib/offer-score";
+import { signalGaugePct } from "@/lib/favorite-signal";
+import type { EvaluatedWatchRow } from "@/lib/favorite-watch";
 import {
   formatHistoryVerdictBadge,
   formatHistoryVerdictDetail,
   projectHistoryForDisplay,
 } from "@/lib/price-history";
-import {
-  analyzeProductAnatomy,
-  suggestFavoriteCategory,
-  type ProductAnatomy,
-  type ProductFormatBucket,
-} from "@/lib/product-anatomy";
+import { suggestFavoriteCategory, type ProductFormatBucket } from "@/lib/product-anatomy";
 import { merchantCanonicalKey } from "@/lib/product-matcher";
 import { offerPeekFromFlyerItem, type OfferPeek } from "@/lib/offer-navigation";
 import { getBannerTheme, resolveHighResBannerLogo } from "@/lib/search-taxonomy";
@@ -86,15 +66,16 @@ import type {
   FlyerItem,
   FlyerSummary,
   OfferTimingFilter,
-  ProductAnalyticsResponse,
   WeightDisplayUnit,
 } from "@/lib/types";
+import { PANTRY_CATEGORIES, QUICK_STARTERS } from "./favorites/starters";
+import { useFavoriteWatch, useOfferAnalytics } from "./favorites/useFavoriteWatch";
 import { FavoritePhotoPickerModal } from "./FavoritePhotoPickerModal";
 import { ProductReferenceImage } from "./ProductReferenceImage";
 import { StoreListsManager } from "./StoreListsManager";
 import { WeightUnitToggle } from "./WeightUnitToggle";
 
-interface FavoritesViewProps {
+export interface FavoritesViewProps {
   postalCode: string;
   priceMatchStore?: string;
   defaultTimingFilter?: OfferTimingFilter;
@@ -124,6 +105,10 @@ interface FavoritesViewProps {
   onSaveCustomStoreFilter?: (filter: CustomStoreFilter) => void;
   onDeleteCustomStoreFilter?: (id: string) => void;
   onAddToList: (item: FlyerItem, options?: { isPriceMatch?: boolean }) => void;
+  /** Page Vitrine : ajoute l'offre à la liste, ou l'en retire si elle y est déjà. */
+  onToggleList?: (item: FlyerItem, options?: { isPriceMatch?: boolean }) => void;
+  /** Page Vitrine : plusieurs offres d'un coup, avec un seul message. */
+  onAddAllToList?: (items: FlyerItem[]) => void;
   /** V4.3 : favori à rouvrir directement (retour depuis un circulaire) */
   focusFavoriteId?: string | null;
   /** V4.3 : Aperçu d'offre (grande photo, format, carrousel des magasins) */
@@ -134,210 +119,6 @@ interface FavoritesViewProps {
   ) => void;
   /** V4.3 : ouvre le circulaire exactement à l'endroit où l'offre est affichée */
   onOpenInFlyer?: (offer: OfferPeek, context: { favoriteId: string; label: string }) => void;
-}
-
-const QUICK_STARTERS: Array<{
-  query: string;
-  label: string;
-  target: number;
-  emoji: string;
-  category: FavoriteProductCategory;
-}> = [
-  { query: "Red Bull", label: "Red Bull", target: 7.49, emoji: "🐂", category: "Boissons" },
-  { query: "Lait", label: "Lait (2 L / 4 L)", target: 4.49, emoji: "🥛", category: "Essentiels" },
-  { query: "Beurre", label: "Beurre 454 g", target: 4.99, emoji: "🧈", category: "Essentiels" },
-  { query: "Poulet halal", label: "Poulet halal", target: 6.49, emoji: "🍗", category: "Protéines" },
-  { query: "Fromage cheddar", label: "Fromage cheddar", target: 4.99, emoji: "🧀", category: "Essentiels" },
-  { query: "Café", label: "Café moulu / grains", target: 11.99, emoji: "☕", category: "Boissons" },
-  { query: "Œufs", label: "Œufs (12 un.)", target: 3.49, emoji: "🥚", category: "Protéines" },
-  { query: "Fraises", label: "Fraises fraîches", target: 2.99, emoji: "🍓", category: "Fruits & légumes" },
-];
-
-const PANTRY_CATEGORIES: Array<{ id: FavoriteProductCategory; emoji: string }> = [
-  { id: "Boissons", emoji: "🥤" },
-  { id: "Protéines", emoji: "🥩" },
-  { id: "Essentiels", emoji: "🧈" },
-  { id: "Fruits & légumes", emoji: "🥬" },
-  { id: "Garde-manger", emoji: "🥫" },
-  { id: "Maison", emoji: "🧴" },
-  { id: "Autres", emoji: "🏷️" },
-];
-
-
-interface EnrichedWatchOffer {
-  item: FlyerItem;
-  anatomy: ProductAnatomy;
-  timing: OfferTimingInfo;
-  score10: number;
-}
-
-interface EvaluatedWatchRow {
-  fav: FavoriteProduct;
-  plan: FavoriteComparisonPlan;
-  category: FavoriteProductCategory;
-  /** All timing-matched offers before per-product personalization filters (used to discover brands/variants!) */
-  allOffers: EnrichedWatchOffer[];
-  /** Filtered & sorted offers according to fav.filters and fav.offerSort */
-  offers: EnrichedWatchOffer[];
-  /** Upcoming next-week offers ready as an automatic bridge when En cours has 0–2 offers */
-  upcomingPreviewOffers: EnrichedWatchOffer[];
-  facets: AvailableOfferFacets;
-  effectiveSort: FavoriteOfferSort;
-  filterPills: string[];
-  best: EnrichedWatchOffer | null;
-  signal: RadarSignal;
-  signalBadge: string;
-  signalReason: string;
-  gaugePct: number;
-  hitTarget: boolean;
-  urgencyRank: number;
-}
-
-function evaluateWatchProduct(
-  fav: FavoriteProduct,
-  rawOffers: FlyerItem[],
-  timingFilter: OfferTimingFilter,
-  defaultSort: FavoriteOfferSort,
-  now: Date,
-  /** Audit déc. 2026 (§9.3) : la recherche de ce favori n'a pas encore répondu. */
-  pending = false,
-  weightUnit: WeightDisplayUnit = "100g"
-): EvaluatedWatchRow {
-  const category: FavoriteProductCategory =
-    fav.category ?? suggestFavoriteCategory(fav.label || fav.query);
-  const plan = resolveFavoriteComparisonPlan(fav);
-
-  const matched = selectAlertMatches(rawOffers, plan.intentQuery, 40, {
-    timingFilter,
-    now,
-    includeExpired: false,
-  });
-
-  const allOffers: EnrichedWatchOffer[] = matched.map((item) => ({
-    item,
-    anatomy: analyzeProductAnatomy(item),
-    timing: resolveOfferTiming(item, now),
-    score10: offerScore10(item),
-  }));
-
-  const effectiveSort: FavoriteOfferSort = fav.offerSort ?? defaultSort;
-
-  // Smart bridge: when viewing "En cours", also inspect "Semaine prochaine" so Wednesday evening / preview deals are never hidden!
-  let upcomingPreviewOffers: EnrichedWatchOffer[] = [];
-  if (timingFilter === "active") {
-    const upRaw = selectAlertMatches(rawOffers, plan.intentQuery, 24, {
-      timingFilter: "upcoming",
-      now,
-      includeExpired: false,
-    });
-    const activeIds = new Set(allOffers.map((o) => o.item.id));
-    const upEnriched: EnrichedWatchOffer[] = upRaw
-      .filter((it) => !activeIds.has(it.id))
-      .map((item) => ({
-        item,
-        anatomy: analyzeProductAnatomy(item),
-        timing: resolveOfferTiming(item, now),
-        score10: offerScore10(item),
-      }));
-    upcomingPreviewOffers = sortFavoriteOffers(
-      applyFavoriteProductFilters(upEnriched, fav),
-      effectiveSort
-    );
-  }
-
-  // Facets include both active and upcoming offers when active is empty so brand/variant chips are always populated
-  const facets = extractAvailableOfferFacets(
-    allOffers.length > 0 ? allOffers : upcomingPreviewOffers
-  );
-  const filtered = applyFavoriteProductFilters(allOffers, fav);
-  const enriched = sortFavoriteOffers(filtered, effectiveSort);
-  const filterPills = summarizeFavoriteFilters(fav);
-
-  const best = enriched[0] ?? null;
-
-  if (!best || best.item.price === null) {
-    const filteredOutCount = allOffers.length - enriched.length;
-    const bestUp = upcomingPreviewOffers[0] ?? null;
-    return {
-      fav,
-      plan,
-      category,
-      allOffers,
-      offers: enriched,
-      upcomingPreviewOffers,
-      facets,
-      effectiveSort,
-      filterPills,
-      best: null,
-      signal: "none",
-      signalBadge: pending
-        ? "⏳ Recherche…"
-        : filteredOutCount > 0
-          ? "🎛️ Filtré (0 exact)"
-          : bestUp
-            ? `🟣 Sem. proc. (${upcomingPreviewOffers.length})`
-            : timingFilter === "upcoming"
-              ? "⚪ Pas en avant-première"
-              : "⚪ Hors circulaire",
-      signalReason: pending
-        ? "Recherche dans les circulaires du Québec en cours…"
-        : filteredOutCount > 0
-          ? `${filteredOutCount} offre${filteredOutCount > 1 ? "s" : ""} masquée${filteredOutCount > 1 ? "s" : ""} par tes filtres personnalisés — élargis en mode Général si besoin.`
-          : bestUp
-            ? `Pas en spécial aujourd'hui, mais ${upcomingPreviewOffers.length} offre${upcomingPreviewOffers.length > 1 ? "s" : ""} dès la semaine prochaine (${bestUp.item.priceDisplay} chez ${bestUp.item.merchant}) !`
-            : timingFilter === "upcoming"
-              ? "Pas encore annoncé dans les circulaires de la semaine prochaine."
-              : "Aucun spécial actif repéré dans les circulaires cette semaine.",
-      gaugePct: 60,
-      hitTarget: false,
-      urgencyRank: bestUp ? 2 : fav.pantryStatus === "low" ? 3 : 4,
-    };
-  }
-
-  const bestPrice = best.item.price;
-  // Audit déc. 2026 (§9.3) : au-dessus de ta cible, jamais « Fais le plein ! » ni « En aubaine ».
-  const {
-    signal,
-    badge: signalBadge,
-    reason: signalReason,
-    hitTarget,
-  } = favoriteSignal({
-    targetPrice: fav.targetPrice,
-    bestPrice,
-    perContainerPrice: best.anatomy.perContainerPrice,
-    score10: best.score10,
-    merchant: best.item.merchant,
-  });
-  // Même jauge que la fiche (§9.1) : position comparable (au $/100g, $/lb ou $/100ml si formats mélangés).
-  const comparableRange = listedComparableRange(
-    enriched.map((o) => o.item),
-    { weightUnit, currentOffer: best.item }
-  );
-  const gaugePct =
-    comparableRange.gaugePct ??
-    (signal === "buy" ? 14 : signal === "ok" ? 46 : 78);
-
-  const urgencyRank =
-    signal === "buy" ? 0 : fav.pantryStatus === "low" ? 1 : signal === "ok" ? 2 : 3;
-
-  return {
-    fav,
-    plan,
-    category,
-    allOffers,
-    offers: enriched,
-    upcomingPreviewOffers,
-    facets,
-    effectiveSort,
-    filterPills,
-    best,
-    signal,
-    signalBadge,
-    signalReason,
-    gaugePct,
-    hitTarget,
-    urgencyRank,
-  };
 }
 
 function renderMiniSparkline(points: Array<{ price: number }>): React.ReactNode {
@@ -445,98 +226,14 @@ export function FavoritesView({
     flyers: FlyerSummary[];
   } | null>(null);
 
-  // Fetch broad multi-store search results for every watched product (cached 15 min)
-  const favSignature = `favs:v42:${postalCode}:${favoriteProducts
-    .map((f) => `${f.id}:${f.query}:${f.label}`)
-    .join(",")}`;
-  const [cacheTick, setCacheTick] = useState(0);
   const [nowMs] = useState<number>(() => Date.now());
-
-  const cachedRawByFavId = useMemo(() => {
-    void cacheTick;
-    return favoriteProducts.length
-      ? // PERF-3 : dernier résultat connu (gardé sur l'appareil) pendant la mise à jour.
-        getClientCache<Record<string, FlyerItem[]>>(favSignature) ??
-          getStaleClientCache<Record<string, FlyerItem[]>>(favSignature)
-      : {};
-  }, [favoriteProducts.length, favSignature, cacheTick]);
-  const rawByFavId = useMemo(() => cachedRawByFavId ?? {}, [cachedRawByFavId]);
-  const checking = favoriteProducts.length > 0 && cachedRawByFavId === undefined;
-
-  useEffect(() => {
-    if (!favoriteProducts.length) return;
-    if (getClientCache<Record<string, FlyerItem[]>>(favSignature) !== undefined) return;
-    let cancelled = false;
-
-    // Audit déc. 2026 (§3.1, PERF-6) : un échec ou un résultat incomplet n'est jamais gardé
-    // 15 minutes comme « aucune offre » ; il est redemandé au prochain passage (1 minute au plus).
-    let anyFailure = false;
-    Promise.all(
-      favoriteProducts.map(async (fav) => {
-        const searchKey = `search:broad:v43:${fav.query.trim().toLowerCase()}:${fav.label.trim().toLowerCase()}:${postalCode}`;
-        const existing = getClientCache<FlyerItem[]>(searchKey);
-        if (existing) {
-          return [fav.id, existing] as const;
-        }
-        try {
-          const r = await fetch(
-            `/api/search?q=${encodeURIComponent(fav.query)}&label=${encodeURIComponent(
-              fav.label
-            )}&broad=1&postalCode=${encodeURIComponent(postalCode)}`
-          );
-          if (!r.ok) throw new Error(`HTTP ${r.status}`);
-          const data = (await r.json()) as { items?: FlyerItem[]; complete?: boolean };
-          const all = data.items ?? [];
-          if (data.complete === false) anyFailure = true;
-          else setClientCache(searchKey, all);
-          return [fav.id, all] as const;
-        } catch {
-          anyFailure = true;
-          return [fav.id, []] as const;
-        }
-      })
-    ).then((entries) => {
-      if (!cancelled) {
-        setClientCache(favSignature, Object.fromEntries(entries), anyFailure ? 60 * 1000 : undefined);
-        setCacheTick((t) => t + 1);
-      }
-    });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [favoriteProducts, postalCode, favSignature]);
-
-  // Evaluate all watched products against timing filter + per-product filters + sort
-  const evaluatedRows = useMemo(() => {
-    const now = new Date();
-    return favoriteProducts
-      .map((fav) =>
-        evaluateWatchProduct(
-          fav,
-          rawByFavId[fav.id] ?? [],
-          timingFilter,
-          defaultOfferSort,
-          now,
-          checking && rawByFavId[fav.id] === undefined,
-          weightUnit
-        )
-      )
-      .sort((a, b) => a.urgencyRank - b.urgencyRank);
-  }, [favoriteProducts, rawByFavId, timingFilter, defaultOfferSort, checking, weightUnit]);
-
-  const buyCount = useMemo(
-    () => evaluatedRows.filter((r) => r.signal === "buy").length,
-    [evaluatedRows]
-  );
-  const targetCount = useMemo(
-    () => evaluatedRows.filter((r) => r.hitTarget).length,
-    [evaluatedRows]
-  );
-  const lowPantryCount = useMemo(
-    () => evaluatedRows.filter((r) => r.fav.pantryStatus === "low").length,
-    [evaluatedRows]
-  );
+  const { rows: evaluatedRows, checking, buyCount, targetCount, lowCount: lowPantryCount } = useFavoriteWatch({
+    postalCode,
+    favoriteProducts,
+    timingFilter,
+    defaultOfferSort,
+    weightUnit,
+  });
 
   // Filter rows by active Pantry collection pill
   const filteredRows = useMemo(() => {
@@ -556,36 +253,7 @@ export function FavoritesView({
 
   // Fetch deep 90d historical analytics for the currently selected product card (#1)
   const bestSelectedOffer = activeRow?.best?.item ?? null;
-  const analyticsKey = bestSelectedOffer
-    ? analyticsCacheKey(bestSelectedOffer.id, postalCode, "90d")
-    : "";
-  const [analyticsTick, setAnalyticsTick] = useState(0);
-  void analyticsTick;
-  const selectedAnalytics = analyticsKey
-    ? getClientCache<ProductAnalyticsResponse>(analyticsKey) ?? null
-    : null;
-
-  useEffect(() => {
-    if (!bestSelectedOffer || !analyticsKey) return;
-    if (getClientCache<ProductAnalyticsResponse>(analyticsKey) !== undefined) return;
-    let cancelled = false;
-    // Même demande et même clé que la fiche produit et l'inspecteur (audit déc. 2026, §6.1).
-    const params = analyticsRequestParams(bestSelectedOffer, postalCode, "90d");
-
-    fetch(`/api/analytics?${params.toString()}`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data: ProductAnalyticsResponse | null) => {
-        if (!cancelled && data) {
-          setClientCache(analyticsKey, data, 15 * 60 * 1000);
-          setAnalyticsTick((t) => t + 1);
-        }
-      })
-      .catch(() => {});
-
-    return () => {
-      cancelled = true;
-    };
-  }, [bestSelectedOffer, analyticsKey, postalCode]);
+  const selectedAnalytics = useOfferAnalytics(bestSelectedOffer, postalCode);
 
   // Dynamic format buckets for the selected product (e.g. Red Bull -> Pack 4 / Pack 12 / Caisse 24 / Unitaire)
   const availableFormatBuckets = useMemo(() => {
@@ -2739,7 +2407,6 @@ export function FavoritesView({
       {photoPickerFav && onUpdateFavoriteProduct && (
         <FavoritePhotoPickerModal
           key={photoPickerFav.id}
-          open={Boolean(photoPickerFav)}
           productLabel={photoPickerFav.label}
           initialQuery={photoPickerFav.query || photoPickerFav.label}
           currentImageUrl={photoPickerFav.referenceImageUrl}

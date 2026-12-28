@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import {
   Camera,
@@ -17,288 +17,55 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import type { ProductPhotoCandidate } from "@/app/api/product-image/route";
-import { normalizeSearchText } from "@/lib/pricing";
-import { BUILTIN_STAPLE_PHOTOS, findBuiltInStaplePhoto } from "@/lib/staple-images";
+import { BUILTIN_STAPLE_PHOTOS } from "@/lib/staple-images";
+import { usePhotoPicker, type PhotoNotice, type PhotoPickerProps } from "./favorites/usePhotoPicker";
 
-interface FavoritePhotoPickerModalProps {
-  open: boolean;
-  productLabel: string;
-  initialQuery: string;
-  currentImageUrl?: string | null;
-  isLocked?: boolean;
-  /** Optional cutout URLs from current circular offers so user can also lock a circular image if desired */
-  offerImageCandidates?: Array<{ url: string; label: string }>;
-  onSelectImage: (imageUrl: string | null) => void;
-  onClose: () => void;
-}
+const NOTICES: Record<PhotoNotice, string> = {
+  reading: "Récupération et sauvegarde de l'image…",
+  ready: "Aperçu prêt et gardé dans ton profil. Clique sur « Verrouiller cette photo ».",
+  "ready-link": "Aperçu prêt, mais ce site refuse la copie : la photo y reste et pourrait disparaître un jour.",
+  unreadable: "Impossible de lire cette image. Essaie un PNG, JPG ou WebP.",
+  "none-found":
+    "Aucune photo trouvée sur Open Food Facts pour ce terme — utilise la banque d'images ci-dessous ou colle une image d'Internet avec Ctrl+V !",
+  "search-failed":
+    "Suggestions en ligne momentanément indisponibles — la banque d'images de base et le collage Ctrl+V fonctionnent immédiatement !",
+};
 
-/**
- * Compresses any uploaded, pasted, or proxied image blob via an offscreen canvas (max 340×340)
- * into a lightweight, permanent self-contained WebP/JPEG data URL (~16–32 KB) so external
- * websites can NEVER break, hotlink-block, or delete the user's chosen photo!
- */
-async function compressImageBlobToDataUrl(blob: Blob): Promise<string> {
-  const objectUrl = URL.createObjectURL(blob);
-  try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const el = new Image();
-      el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error("Image illisible"));
-      el.src = objectUrl;
-    });
-
-    const maxSide = 340;
-    const scale = Math.min(1, maxSide / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
-    const w = Math.max(32, Math.round((img.naturalWidth || maxSide) * scale));
-    const h = Math.max(32, Math.round((img.naturalHeight || maxSide) * scale));
-
-    const canvas = document.createElement("canvas");
-    canvas.width = w;
-    canvas.height = h;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) throw new Error("Canvas indisponible");
-    ctx.fillStyle = "#FFFFFF";
-    ctx.fillRect(0, 0, w, h);
-    ctx.drawImage(img, 0, 0, w, h);
-
-    const webp = canvas.toDataURL("image/webp", 0.82);
-    if (webp.startsWith("data:image/webp") && webp.length < 110_000) {
-      return webp;
-    }
-    return canvas.toDataURL("image/jpeg", 0.82);
-  } finally {
-    URL.revokeObjectURL(objectUrl);
-  }
-}
-
-/**
- * Fetches an external https:// image through our SSRF-safe /api/image-proxy and embeds its pixels
- * permanently as a compressed data:image/webp URL so it survives forever across all devices.
- */
-async function embedExternalImagePermanently(rawUrl: string): Promise<string> {
-  const trimmed = rawUrl.trim();
-  if (trimmed.startsWith("data:image/")) {
-    // Re-compress large raw base64 strings if needed so Supabase/localStorage stay fast
-    if (trimmed.length > 90_000 && !trimmed.startsWith("data:image/svg")) {
-      try {
-        const res = await fetch(trimmed);
-        const blob = await res.blob();
-        return await compressImageBlobToDataUrl(blob);
-      } catch {
-        return trimmed;
-      }
-    }
-    return trimmed;
-  }
-
-  if (/^https:\/\//i.test(trimmed)) {
-    try {
-      const proxyRes = await fetch(`/api/image-proxy?url=${encodeURIComponent(trimmed)}`);
-      if (proxyRes.ok) {
-        const blob = await proxyRes.blob();
-        if (blob.size > 0) {
-          return await compressImageBlobToDataUrl(blob);
-        }
-      }
-    } catch {
-      // Fallback to direct URL if proxy fails
-    }
-  }
-
-  return trimmed;
-}
-
-/**
- * Extracts `<img src="...">` from HTML clipboard data when a user right-clicks "Copy image"
- * or drags/copies an image element from Google Images, Metro, IGA, Walmart, or Amazon.
- */
-function extractImgSrcFromHtml(html: string): string | null {
-  if (!html) return null;
-  const match = html.match(/<img[^>]+src=["']([^"']+)["']/i);
-  if (!match?.[1]) return null;
-  const src = match[1].replace(/&amp;/g, "&").trim();
-  if (src.startsWith("data:image/") || /^https?:\/\//i.test(src)) {
-    return src.replace(/^http:\/\//i, "https://");
-  }
-  return null;
-}
-
-export function FavoritePhotoPickerModal({
-  open,
-  productLabel,
-  initialQuery,
-  currentImageUrl,
-  isLocked = false,
-  offerImageCandidates = [],
-  onSelectImage,
-  onClose,
-}: FavoritePhotoPickerModalProps) {
-  const [searchQuery, setSearchQuery] = useState(productLabel || initialQuery);
-  const [candidates, setCandidates] = useState<ProductPhotoCandidate[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [savingUrl, setSavingUrl] = useState<string | null>(null);
-  const [showAllBuiltIn, setShowAllBuiltIn] = useState(false);
-  const [urlInput, setUrlInput] = useState(
-    currentImageUrl && currentImageUrl.startsWith("http") ? currentImageUrl : ""
-  );
-  const [pastedPreview, setPastedPreview] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState<string | null>(null);
-  const [dragOver, setDragOver] = useState(false);
+export function FavoritePhotoPickerModal(props: PhotoPickerProps) {
+  const { productLabel, currentImageUrl, isLocked = false, offerImageCandidates = [], onClose } = props;
+  const {
+    searchQuery,
+    setSearchQuery,
+    runPhotoSearch,
+    candidates,
+    loading,
+    savingUrl,
+    builtInChoices,
+    showAllBuiltIn,
+    setShowAllBuiltIn,
+    urlInput,
+    setUrlInput,
+    preview,
+    previewUrl,
+    previewFile,
+    cancelPreview,
+    notice,
+    dragOver,
+    dropZone,
+    choose,
+    commitChosenUrl,
+  } = usePhotoPicker(props);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Relevant built-in studio illustrations first, expandable to all 24
-  const builtInChoices = useMemo(() => {
-    const best = findBuiltInStaplePhoto(`${productLabel} ${initialQuery}`);
-    const norm = normalizeSearchText(`${productLabel} ${initialQuery}`);
-    const rest = BUILTIN_STAPLE_PHOTOS.filter((p) => p.id !== best?.id);
-    const ranked = [
-      ...(best ? [best] : []),
-      ...rest.sort((a, b) => Number(b.keywords.test(norm)) - Number(a.keywords.test(norm))),
-    ];
-    return showAllBuiltIn ? ranked : ranked.slice(0, 8);
-  }, [productLabel, initialQuery, showAllBuiltIn]);
-
-  const commitChosenUrl = useCallback(
-    async (rawUrl: string) => {
-      setSavingUrl(rawUrl);
-      setFeedback(null);
-      try {
-        const permanentUrl = await embedExternalImagePermanently(rawUrl);
-        onSelectImage(permanentUrl);
-        onClose();
-      } catch {
-        onSelectImage(rawUrl);
-        onClose();
-      } finally {
-        setSavingUrl(null);
-      }
-    },
-    [onSelectImage, onClose]
-  );
-
-  const runPhotoSearch = useCallback(async (q: string) => {
-    const trimmed = q.trim();
-    if (trimmed.length < 2) return;
-    setLoading(true);
-    setFeedback(null);
-    try {
-      const res = await fetch(
-        `/api/product-image?q=${encodeURIComponent(trimmed)}&limit=12`
-      );
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = (await res.json()) as { candidates?: ProductPhotoCandidate[] };
-      setCandidates(data.candidates ?? []);
-      if ((data.candidates ?? []).length === 0) {
-        setFeedback(
-          "Aucune photo trouvée sur Open Food Facts pour ce terme — utilise la banque d'images ci-dessous ou colle une image d'Internet avec Ctrl+V !"
-        );
-      }
-    } catch {
-      setCandidates([]);
-      setFeedback(
-        "Suggestions en ligne momentanément indisponibles — la banque d'images de base et le collage Ctrl+V fonctionnent immédiatement !"
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
   useEffect(() => {
-    if (!open) return;
-    const base = (productLabel || initialQuery).trim();
-    if (base.length < 2) return;
-    let cancelled = false;
-    fetch(`/api/product-image?q=${encodeURIComponent(base)}&limit=12`)
-      .then((res) => (res.ok ? res.json() : { candidates: [] }))
-      .then((data: { candidates?: ProductPhotoCandidate[] }) => {
-        if (!cancelled) {
-          setCandidates(data.candidates ?? []);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setCandidates([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [open, initialQuery, productLabel]);
-
-  const handleImageFile = useCallback(async (file: File | Blob) => {
-    setFeedback(null);
-    try {
-      const dataUrl = await compressImageBlobToDataUrl(file);
-      setPastedPreview(dataUrl);
-      setFeedback(
-        "Image copiée et enregistrée localement en haute qualité ! Clique sur « Verrouiller cette photo »."
-      );
-    } catch {
-      setFeedback("Impossible de lire ce fichier image. Essaie un PNG, JPG ou WebP.");
-    }
-  }, []);
-
-  const handlePastedUrlOrData = useCallback(async (rawSrc: string) => {
-    setFeedback("Récupération et sauvegarde permanente de l'image…");
-    const embedded = await embedExternalImagePermanently(rawSrc);
-    setPastedPreview(embedded);
-    if (rawSrc.startsWith("http")) setUrlInput(rawSrc);
-    setFeedback(
-      "Aperçu prêt et converti de façon permanente (ne disparaîtra jamais) ! Clique sur « Verrouiller cette photo »."
-    );
-  }, []);
-
-  // Global Ctrl+V / ⌘V clipboard paste support (works for copied pixels, HTML <img>, data:image, AND URLs!)
-  useEffect(() => {
-    if (!open) return;
-
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
-
-    const onPaste = (e: ClipboardEvent) => {
-      const items = e.clipboardData?.items;
-      if (items) {
-        for (const item of Array.from(items)) {
-          if (item.type.startsWith("image/")) {
-            const blob = item.getAsFile();
-            if (blob) {
-              e.preventDefault();
-              void handleImageFile(blob);
-              return;
-            }
-          }
-        }
-      }
-
-      const html = e.clipboardData?.getData("text/html") ?? "";
-      const htmlImg = extractImgSrcFromHtml(html);
-      if (htmlImg) {
-        e.preventDefault();
-        void handlePastedUrlOrData(htmlImg);
-        return;
-      }
-
-      const activeEl = document.activeElement;
-      const inSearchInput =
-        activeEl instanceof HTMLInputElement && activeEl.dataset.photoSearch === "true";
-      if (!inSearchInput) {
-        const text = e.clipboardData?.getData("text")?.trim() ?? "";
-        if (text.startsWith("data:image/") || /^https?:\/\//i.test(text)) {
-          e.preventDefault();
-          void handlePastedUrlOrData(text.replace(/^http:\/\//i, "https://"));
-        }
-      }
-    };
-
     window.addEventListener("keydown", onKeyDown);
-    window.addEventListener("paste", onPaste);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-      window.removeEventListener("paste", onPaste);
-    };
-  }, [open, onClose, handleImageFile, handlePastedUrlOrData]);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
 
-  if (!open || typeof document === "undefined") return null;
+  if (typeof document === "undefined") return null;
 
   const portalTarget = document.fullscreenElement ?? document.body;
 
@@ -363,29 +130,11 @@ export function FavoritePhotoPickerModal({
             </div>
 
             <div
-              onDragOver={(e) => {
-                e.preventDefault();
-                setDragOver(true);
-              }}
-              onDragLeave={() => setDragOver(false)}
-              onDrop={(e) => {
-                e.preventDefault();
-                setDragOver(false);
-                const file = e.dataTransfer.files?.[0];
-                if (file && file.type.startsWith("image/")) {
-                  void handleImageFile(file);
-                  return;
-                }
-                const html = e.dataTransfer.getData("text/html");
-                const htmlImg = extractImgSrcFromHtml(html);
-                if (htmlImg) {
-                  void handlePastedUrlOrData(htmlImg);
-                }
-              }}
+              {...dropZone}
               className={`rounded-xl border-2 border-dashed p-3.5 text-center transition ${
                 dragOver
                   ? "border-[#114B3C] bg-[#F3FAF7]"
-                  : pastedPreview
+                  : preview
                     ? "border-[#114B3C] bg-[#F3FAF7]"
                     : "border-[#D5CEC0] bg-[#FAF8F4]"
               }`}
@@ -397,19 +146,19 @@ export function FavoritePhotoPickerModal({
                 className="hidden"
                 onChange={(e) => {
                   const f = e.target.files?.[0];
-                  if (f) void handleImageFile(f);
+                  if (f) void previewFile(f);
                   if (fileInputRef.current) fileInputRef.current.value = "";
                 }}
               />
 
-              {pastedPreview ? (
+              {preview ? (
                 <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
                   <div className="qc-keep-light h-24 w-24 rounded-xl border border-[#E5DFD3] bg-white p-1.5 flex items-center justify-center shrink-0">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       loading="lazy"
                       decoding="async"
-                      src={pastedPreview}
+                      src={preview}
                       alt="Aperçu importé"
                       className="max-h-full max-w-full object-contain"
                     />
@@ -425,7 +174,7 @@ export function FavoritePhotoPickerModal({
                       <button
                         type="button"
                         disabled={Boolean(savingUrl)}
-                        onClick={() => void commitChosenUrl(pastedPreview)}
+                        onClick={() => void commitChosenUrl(preview)}
                         className="inline-flex items-center gap-1.5 rounded-xl bg-[#114B3C] px-3.5 py-2 text-xs font-extrabold text-white hover:bg-[#0C392D] cursor-pointer disabled:opacity-50"
                       >
                         <Check className="h-3.5 w-3.5" />
@@ -433,7 +182,7 @@ export function FavoritePhotoPickerModal({
                       </button>
                       <button
                         type="button"
-                        onClick={() => setPastedPreview(null)}
+                        onClick={cancelPreview}
                         className="rounded-xl border border-[#E5DFD3] bg-white px-3 py-2 text-xs font-bold text-[#535C57] cursor-pointer"
                       >
                         Annuler
@@ -475,7 +224,7 @@ export function FavoritePhotoPickerModal({
                 e.preventDefault();
                 const clean = urlInput.trim();
                 if (!clean) return;
-                void commitChosenUrl(clean.replace(/^http:\/\//i, "https://"));
+                void previewUrl(clean);
               }}
               className="flex gap-2"
             >
@@ -495,13 +244,13 @@ export function FavoritePhotoPickerModal({
                 disabled={!urlInput.trim() || Boolean(savingUrl)}
                 className="rounded-xl border border-[#114B3C] bg-[#F3FAF7] px-3 py-2 text-xs font-extrabold text-[#114B3C] hover:bg-[#114B3C] hover:text-white transition cursor-pointer disabled:opacity-45 shrink-0"
               >
-                {savingUrl ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Verrouiller URL"}
+                {savingUrl ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Voir l'aperçu"}
               </button>
             </form>
 
-            {feedback && (
+            {notice && (
               <p className="text-[11px] font-semibold text-[#114B3C] bg-[#F3FAF7] border border-[#B6DDD0] rounded-lg px-3 py-1.5">
-                {feedback}
+                {NOTICES[notice]}
               </p>
             )}
           </div>
@@ -532,8 +281,7 @@ export function FavoritePhotoPickerModal({
                     key={item.id}
                     type="button"
                     onClick={() => {
-                      onSelectImage(item.dataUrl);
-                      onClose();
+                      choose(item.dataUrl);
                     }}
                     className={`group relative flex flex-col items-center rounded-xl border p-2 text-center transition cursor-pointer ${
                       isSelected
@@ -688,10 +436,7 @@ export function FavoritePhotoPickerModal({
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E5DFD3] bg-white px-4 sm:px-5 py-3 shrink-0">
           <button
             type="button"
-            onClick={() => {
-              onSelectImage(null);
-              onClose();
-            }}
+            onClick={() => choose(null)}
             className="inline-flex items-center gap-1.5 rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] px-3 py-1.5 text-xs font-bold text-[#535C57] hover:border-[#114B3C] hover:text-[#114B3C] cursor-pointer"
           >
             <RotateCcw className="h-3.5 w-3.5" />

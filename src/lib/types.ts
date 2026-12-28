@@ -479,6 +479,8 @@ export interface ShoppingListItem {
   cashbackDiscount?: number | null;
   loyaltyBonusDollars?: number | null;
   couponNote?: string | null;
+  /** Prix tel qu'écrit à la circulaire, avec son unité (« 4,99 $/lb »). Absent des anciennes listes. */
+  priceDisplay?: string | null;
   createdAt: string;
 }
 

@@ -61,6 +61,8 @@ export function formatCardNumberDisplay(raw: string): string {
   if (/^\d{13}$/.test(clean)) {
     return `${clean[0]} ${clean.slice(1, 7)} ${clean.slice(7)}`;
   }
+  // Une adresse ou un code avec des lettres se lit mieux d'un seul morceau.
+  if (!/^\d+$/.test(clean)) return clean;
   return clean.replace(/(.{4})(?=.)/g, "$1 ");
 }
 

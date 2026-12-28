@@ -1,0 +1,846 @@
+/* ============================================================
+   VITRINE : Comparer, Planificateur et Recherche
+   1. Recherche et aliments    2. Colonnes    3. Classement    4. Groupes de magasins
+   5. Planificateur    6. Page Recherche
+   Chargé avec ces écrans seulement.
+   ============================================================ */
+
+/* ---------- 1. Recherche et aliments ---------- */
+
+.vt-search {
+  display: flex;
+  gap: 10px;
+  flex: 0 1 500px;
+  min-width: min(100%, 300px);
+}
+.vt-search .vt-field {
+  flex: 1 1 auto;
+}
+.vt-search .vt-field input,
+.vt-search .vt-btn {
+  height: 52px;
+}
+.vt-search-help {
+  margin: -8px 0 18px;
+  color: var(--vt-warn);
+  font-weight: 600;
+}
+
+.vt-rail.vt-foods {
+  gap: 10px;
+}
+.vt-food {
+  /* Un nom sur deux lignes ne remonte pas son image. */
+  align-self: flex-start;
+  width: 108px;
+  text-align: center;
+  font-weight: 600;
+  font-size: 0.88rem;
+  line-height: 1.25;
+  color: var(--ink-secondary);
+  cursor: pointer;
+}
+.vt-food > span {
+  display: grid;
+  place-items: center;
+  height: 92px;
+  margin-bottom: 8px;
+  border-radius: calc(26px * var(--vt-k));
+  background: hsl(var(--vt-h) var(--vt-ss) var(--vt-l1));
+  font-size: 2.7rem;
+  line-height: 1;
+  transition: box-shadow 0.15s;
+}
+.vt-food:hover > span {
+  background: hsl(var(--vt-h) var(--vt-ss) var(--vt-l2));
+}
+.vt-food[aria-pressed="true"] {
+  color: var(--ink-primary);
+}
+.vt-food[aria-pressed="true"] > span {
+  box-shadow: inset 0 0 0 3px var(--brand-solid);
+}
+
+.vt-refine {
+  display: grid;
+  gap: 14px;
+  margin-bottom: 26px;
+}
+.vt-refine > [role="group"]:has(p) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+.vt-refine > * {
+  min-width: 0;
+}
+.vt-refine p {
+  font-weight: 620;
+}
+.vt-compare-note {
+  color: var(--ink-muted);
+  max-width: 70ch;
+}
+.vt-compare > .vt-compare-note {
+  margin-bottom: 22px;
+}
+.vt-compare > .vt-note-box {
+  margin-bottom: 26px;
+}
+
+/* ---------- 2. Colonnes ---------- */
+
+.vt-cols {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: clamp(14px, 2.4vw, 36px);
+}
+/* Une ou deux colonnes ne s'étirent pas sur toute la page. */
+.vt-cols > .vt-col {
+  max-width: 420px;
+}
+.vt-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  min-width: 0;
+}
+.vt-col.vt-ghost {
+  height: 520px;
+  border-radius: calc(var(--qc-radius-card) * 1.1);
+}
+.vt-col > .vt-select {
+  width: 100%;
+  flex: none;
+}
+.vt-col-scene {
+  position: relative;
+  width: 100%;
+  height: clamp(150px, 20vw, 232px);
+  margin: 14px 0 18px;
+  display: grid;
+  place-items: center;
+  border-radius: calc(32px * var(--vt-k));
+  background: linear-gradient(180deg, hsl(var(--vt-h) var(--vt-ss) var(--vt-l1)), hsl(var(--vt-h) var(--vt-ss) var(--vt-l2)));
+  cursor: pointer;
+}
+.vt-col-scene .vt-photo {
+  max-width: 76%;
+  max-height: calc(100% - 52px);
+}
+.vt-col-scene .vt-photo-emoji {
+  font-size: 5rem;
+}
+.vt-col-best {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 5px 13px;
+  border-radius: 99px;
+  background: var(--vt-ok);
+  color: var(--vt-ok-on);
+  font-size: 0.86rem;
+  font-weight: 640;
+  white-space: nowrap;
+}
+.vt-col > .vt-logo {
+  height: 28px;
+  margin-inline: auto;
+}
+.vt-col > .vt-logo-tall {
+  height: 34px;
+  margin-block: -3px;
+}
+.vt-col > .vt-wordmark {
+  min-height: 28px;
+}
+.vt-col h3 {
+  margin-top: 14px;
+  min-height: 2.6em;
+  font-size: 1rem;
+  font-weight: 620;
+  line-height: 1.3;
+  letter-spacing: 0;
+  color: var(--ink-secondary);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.vt-col .vt-price {
+  margin-top: 8px;
+  font-size: clamp(1.9rem, 3vw, 2.7rem);
+  min-height: 1.25em;
+  justify-content: center;
+}
+.vt-col .vt-price-text {
+  font-size: clamp(1.2rem, 2vw, 1.6rem);
+}
+.vt-col dl {
+  width: 100%;
+  margin: 14px 0 0;
+}
+.vt-col dl > div {
+  padding: 12px 0;
+  border-top: 1px solid var(--vt-line);
+}
+.vt-col dt {
+  color: var(--ink-muted);
+  font-size: 0.86rem;
+}
+.vt-col dd {
+  margin: 2px 0 0;
+  min-height: 1.4em;
+  font-weight: 620;
+}
+.vt-col > .vt-btn {
+  width: 100%;
+  margin-top: auto;
+}
+.vt-col > .vt-link {
+  margin-top: 4px;
+  white-space: normal;
+  justify-content: center;
+  line-height: 1.25;
+}
+
+/* ---------- 3. Classement ---------- */
+
+.vt-rank-group + .vt-rank-group {
+  margin-top: 34px;
+}
+.vt-rank-group > h3 {
+  margin-bottom: 8px;
+  font-size: 1rem;
+  font-weight: 620;
+  letter-spacing: 0;
+  color: var(--ink-muted);
+}
+.vt-ranking {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.vt-rank {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.vt-rank + .vt-rank {
+  border-top: 1px solid var(--vt-line);
+}
+.vt-rank-open {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 116px 60px minmax(0, 1fr) 190px;
+  align-items: center;
+  gap: 20px;
+  padding: 12px 0;
+  text-align: left;
+  cursor: pointer;
+}
+.vt-rank-open .vt-row-photo {
+  width: 60px;
+  height: 60px;
+}
+.vt-rank-logo .vt-logo {
+  height: 22px;
+  max-width: 108px;
+}
+.vt-rank-logo .vt-logo-tall {
+  height: 32px;
+}
+.vt-rank-text {
+  min-width: 0;
+}
+.vt-rank-text b {
+  display: block;
+  font-weight: 620;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vt-rank-text i {
+  display: block;
+  height: 10px;
+  margin: 7px 0 5px;
+  border-radius: 0 5px 5px 0;
+  background: var(--brand-solid);
+  opacity: 0.36;
+}
+:root[data-color-mode="dark"] .vt-rank-text i {
+  opacity: 0.6;
+}
+.vt-rank-best .vt-rank-text i,
+:root[data-color-mode="dark"] .vt-rank-best .vt-rank-text i {
+  background: var(--vt-ok);
+  opacity: 1;
+}
+.vt-rank-text small {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  font-size: 0.86rem;
+  color: var(--ink-muted);
+}
+.vt-rank-store {
+  display: none;
+  font-weight: 620;
+  color: var(--ink-secondary);
+}
+.vt-rank-price {
+  text-align: right;
+}
+.vt-rank-price .vt-price {
+  justify-content: flex-end;
+  font-size: 1.28rem;
+}
+.vt-rank-price .vt-price-text {
+  font-size: 1rem;
+}
+.vt-rank-price > small {
+  display: block;
+  font-size: 0.88rem;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+/* ---------- 4. Groupes de magasins ---------- */
+
+.vt-groups {
+  list-style: none;
+  margin: 10px 0 18px;
+  padding: 0;
+}
+.vt-groups li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.vt-groups li + li {
+  border-top: 1px solid var(--vt-line);
+}
+.vt-groups li > button:first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 60px;
+  padding: 10px 0;
+  text-align: left;
+  cursor: pointer;
+}
+.vt-groups b,
+.vt-groups small {
+  display: block;
+}
+.vt-groups b {
+  font-weight: 640;
+}
+.vt-groups li > button[aria-pressed="true"] b {
+  color: var(--brand-ink);
+}
+.vt-groups small {
+  color: var(--ink-muted);
+}
+.vt-group-edit {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.vt-group-edit > svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  color: var(--ink-muted);
+}
+.vt-group-form {
+  display: grid;
+  gap: 22px;
+  margin-top: 16px;
+}
+.vt-group-form > label,
+.vt-group-form legend {
+  display: block;
+  font-weight: 620;
+}
+.vt-group-form .vt-field {
+  display: flex;
+  margin-top: 8px;
+}
+.vt-group-form .vt-field input {
+  padding-left: 18px;
+}
+.vt-group-form fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.vt-group-stores {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+/* Toujours sous le pouce, même avec 60 magasins dans la liste. */
+.vt-group-buttons {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 14px 0 max(14px, env(safe-area-inset-bottom));
+  background: var(--bg-card);
+}
+
+/* ---------- 5. Planificateur ---------- */
+
+.vt-packs {
+  margin-bottom: 18px;
+}
+.vt-chips-wrap {
+  flex-wrap: wrap;
+}
+.vt-plan-note {
+  margin-bottom: 20px;
+}
+.vt-ways {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--vt-gap);
+  transition: opacity 0.2s;
+}
+.vt-ways[aria-busy="true"] > button {
+  opacity: 0.6;
+}
+.vt-way {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-height: 312px;
+  padding: 26px 26px 24px;
+  border-radius: calc(34px * var(--vt-k));
+  background: var(--bg-subtle);
+  color: var(--ink-primary);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.15s, opacity 0.2s;
+}
+.vt-way:hover:not([aria-pressed="true"], .vt-ghost) {
+  background: var(--border-warm);
+}
+.vt-way-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+.vt-way-head b {
+  font-size: 1.5rem;
+  font-weight: 680;
+  letter-spacing: -0.025em;
+  line-height: 1.15;
+}
+.vt-way-best {
+  padding: 4px 11px;
+  border-radius: 99px;
+  background: var(--vt-ok);
+  color: var(--vt-ok-on);
+  font-size: 0.84rem;
+  font-weight: 640;
+  white-space: nowrap;
+}
+.vt-way-text {
+  margin-top: 6px;
+  color: var(--ink-muted);
+}
+.vt-way-logos {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 18px;
+  margin: 18px 0;
+}
+.vt-way-logos .vt-logo {
+  height: 28px;
+  max-width: 130px;
+}
+.vt-way-logos .vt-wordmark {
+  font-size: 1.15rem;
+  line-height: 28px;
+}
+.vt-way .vt-price {
+  margin-top: auto;
+  font-size: clamp(2.3rem, 3.6vw, 3rem);
+}
+.vt-way > small {
+  margin-top: 6px;
+  font-size: 0.94rem;
+  color: var(--ink-muted);
+}
+.vt-way[aria-pressed="true"] {
+  background: var(--ink-primary);
+  color: var(--bg-paper);
+}
+.vt-way[aria-pressed="true"] :is(.vt-price, .vt-wordmark) {
+  color: inherit;
+}
+.vt-way[aria-pressed="true"] :is(.vt-way-text, small) {
+  color: inherit;
+  opacity: 0.8;
+}
+/* La carte choisie est à l'envers du thème : ses logos aussi. */
+.vt-way[aria-pressed="true"] .vt-logo-ink {
+  filter: brightness(0) invert(1);
+}
+:root[data-color-mode="dark"] .vt-way[aria-pressed="true"] .vt-logo-ink {
+  filter: none;
+}
+.vt-plan-foot {
+  margin-top: 14px;
+  min-height: 1.5em;
+}
+
+.vt-plan-add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 18px 0 24px;
+}
+.vt-plan-add .vt-field {
+  flex: 0 1 420px;
+}
+.vt-plan-options {
+  grid-auto-flow: column;
+  justify-content: start;
+  gap: 14px 44px;
+  margin-bottom: 0;
+}
+
+.vt-plan-row .vt-rank-open {
+  grid-template-columns: 60px minmax(0, 1fr) 116px 130px;
+}
+.vt-plan-row div.vt-rank-open {
+  cursor: default;
+}
+.vt-plan-row .vt-rank-text b {
+  white-space: normal;
+}
+.vt-plan-offer {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  color: var(--ink-secondary);
+}
+.vt-plan-row .vt-rank-text small.vt-urgent {
+  font-weight: 600;
+  color: var(--vt-warn);
+}
+.vt-plan-none .vt-rank-open {
+  grid-template-columns: 60px minmax(0, 1fr);
+}
+.vt-plan-none .vt-row-photo {
+  opacity: 0.55;
+}
+.vt-plan-noadd {
+  width: 44px;
+  flex: none;
+}
+.vt-plan-send {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 18px 32px;
+  margin-top: 8px;
+  padding-top: 22px;
+  border-top: 1px solid var(--vt-line);
+}
+.vt-plan-send .vt-btn {
+  flex: none;
+  height: 52px;
+}
+.vt-plan-total {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  font-weight: 620;
+  font-size: 1.1rem;
+}
+.vt-plan-total .vt-price {
+  font-size: 2.1rem;
+}
+
+/* ---------- 6. Page Recherche ---------- */
+
+.vt-find-title .vt-search {
+  flex: 1 1 100%;
+  max-width: 760px;
+}
+.vt-find-title .vt-field input:not(:placeholder-shown) {
+  padding-right: 52px;
+}
+.vt-find-title .vt-search .vt-field input {
+  height: 60px;
+  font-size: 1.15rem;
+}
+.vt-find-title input::placeholder {
+  text-overflow: ellipsis;
+}
+@media (max-width: 345px) {
+  .vt-find-title .vt-search .vt-field input {
+    font-size: 1.02rem;
+  }
+}
+.vt-find-title input::-webkit-search-cancel-button {
+  display: none;
+}
+.vt-find-clear {
+  position: absolute;
+  right: 8px;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--ink-secondary);
+}
+.vt-field .vt-find-clear svg {
+  position: static;
+}
+.vt-find-title + .sr-only + .vt-sec {
+  margin-top: 0;
+}
+
+.vt-find-stores > .vt-tile {
+  width: 176px;
+}
+
+.vt-find-go {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+.vt-find-go button {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 18px;
+  width: 100%;
+  max-width: 760px;
+  min-height: 76px;
+  padding: 14px 24px;
+  border-radius: calc(24px * var(--vt-k));
+  background: var(--bg-subtle);
+  text-align: left;
+  cursor: pointer;
+}
+.vt-find-go button:hover {
+  background: var(--border-warm);
+}
+.vt-find-go b {
+  display: block;
+  font-size: 1.1rem;
+  font-weight: 640;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+.vt-find-go small {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.93rem;
+  color: var(--ink-secondary);
+}
+.vt-find-go svg {
+  width: 22px;
+  height: 22px;
+}
+.vt-find-go svg:last-child {
+  color: var(--ink-muted);
+}
+
+/* ---------- Téléphone et tablette ---------- */
+
+@media (max-width: 1079px) {
+  .vt-search {
+    flex: 1 1 100%;
+  }
+  .vt-search .vt-field input,
+  .vt-search .vt-btn {
+    height: 48px;
+  }
+  .vt-rank {
+    gap: 10px;
+  }
+  .vt-rank-open {
+    grid-template-columns: 52px minmax(0, 1fr) auto;
+    gap: 12px;
+  }
+  .vt-rank-open .vt-row-photo {
+    width: 52px;
+    height: 52px;
+  }
+  .vt-rank-logo {
+    display: none;
+  }
+  .vt-rank-store {
+    display: inline;
+  }
+  .vt-rank-tools {
+    width: 100%;
+  }
+  .vt-plan-row .vt-rank-open {
+    grid-template-columns: 60px minmax(0, 1fr) auto;
+  }
+  .vt-plan-options {
+    grid-auto-flow: row;
+  }
+}
+
+@media (max-width: 760px) {
+  .vt-ways {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  /* Le prix à gauche, les magasins à droite : les trois choix tiennent dans l'écran. */
+  .vt-way {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: 0 16px;
+    min-height: 0;
+    padding: 18px 20px 16px;
+    border-radius: calc(28px * var(--vt-k));
+  }
+  .vt-way > :is(.vt-way-head, .vt-way-text, small) {
+    grid-column: 1 / -1;
+  }
+  .vt-way.vt-ghost {
+    height: 148px;
+  }
+  .vt-way-text {
+    margin-top: 3px;
+  }
+  .vt-way .vt-price {
+    grid-column: 1;
+    grid-row: 3;
+    margin-top: 8px;
+    font-size: 2.1rem;
+  }
+  .vt-way-logos {
+    justify-content: flex-end;
+    margin: 8px 0 0;
+    gap: 6px 14px;
+  }
+  .vt-way-logos .vt-logo {
+    height: 24px;
+    max-width: 104px;
+  }
+  .vt-way > small {
+    margin-top: 2px;
+  }
+  .vt-refine .vt-chips {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+  .vt-plan-add .vt-field {
+    flex: 1 1 100%;
+  }
+  .vt-plan-add .vt-btn {
+    flex: 1 1 auto;
+  }
+  .vt-plan-send {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+
+@media (max-width: 600px) {
+  .vt-food {
+    width: 88px;
+    font-size: 0.82rem;
+  }
+  .vt-food > span {
+    height: 76px;
+    font-size: 2.2rem;
+    border-radius: calc(22px * var(--vt-k));
+  }
+  .vt-col-scene {
+    border-radius: calc(26px * var(--vt-k));
+  }
+  .vt-col > .vt-select select {
+    padding: 0 34px 0 15px;
+  }
+  .vt-compare .vt-tools-side {
+    gap: 8px;
+  }
+  .vt-compare .vt-tools-side .vt-select {
+    flex: 1 1 auto;
+  }
+  .vt-compare .vt-tools-side .vt-select:first-child,
+  .vt-rank-tools .vt-select {
+    flex: 1 1 100%;
+  }
+  .vt-rank-tools .vt-segment {
+    flex: 1 1 100%;
+  }
+  .vt-rank-tools .vt-segment button {
+    flex: 1 1 0;
+  }
+  .vt-compare .vt-tools-side select {
+    padding: 0 34px 0 15px;
+  }
+  .vt-compare .vt-tools-side svg,
+  .vt-col > .vt-select svg {
+    right: 13px;
+  }
+  /* Le prix passe sous le nom : le nom a toute la largeur. */
+  .vt-rank-open,
+  .vt-plan-row .vt-rank-open {
+    grid-template-columns: 60px minmax(0, 1fr);
+    gap: 5px 14px;
+    padding: 14px 0;
+  }
+  .vt-rank-open .vt-row-photo {
+    grid-row: 1 / 3;
+    align-self: start;
+    width: 60px;
+    height: 60px;
+  }
+  .vt-rank-text b {
+    white-space: normal;
+    line-height: 1.3;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+  .vt-rank-price {
+    grid-column: 2;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 10px;
+    text-align: left;
+  }
+  .vt-rank-price .vt-price {
+    justify-content: flex-start;
+  }
+}
+
+@media (max-width: 359px) {
+  .vt-rank-open .vt-row-photo {
+    display: grid;
+    width: 48px;
+    height: 48px;
+  }
+  .vt-rank-open,
+  .vt-plan-row .vt-rank-open {
+    grid-template-columns: 48px minmax(0, 1fr);
+    gap: 5px 11px;
+  }
+}

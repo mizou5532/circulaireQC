@@ -1,0 +1,415 @@
+/* ============================================================
+   VITRINE : Réglages
+   1. Haut de page   2. Sections et rangées   3. Couleurs et fonds
+   4. Champs, codes, clés   5. Aperçu en direct   6. Téléphone
+   Chargé avec cette page seulement.
+   ============================================================ */
+
+/* ---------- 1. Haut de page ---------- */
+
+/* La recherche et « Fermer » restent là pendant qu'on descend. */
+.vt-set-top {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  justify-content: flex-start;
+  margin: calc(max(16px, env(safe-area-inset-top)) * -1) -20px 0;
+  padding: max(16px, env(safe-area-inset-top)) 20px 12px;
+  background: var(--bg-paper);
+}
+.vt-set-top .vt-field {
+  flex: 1;
+  max-width: 460px;
+}
+/* Rien à effacer : l'exemple a toute la place. */
+.vt-set-top .vt-field input:placeholder-shown {
+  padding-right: 10px;
+}
+.vt-set-jump {
+  margin-top: 20px;
+}
+.vt-set-none {
+  padding: 40px 0;
+  color: var(--ink-secondary);
+}
+
+/* ---------- 2. Sections et rangées ---------- */
+
+.vt-set-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 272px;
+  gap: 72px;
+  align-items: start;
+}
+.vt-set-sec {
+  padding-top: 44px;
+  /* Une section choisie s'arrête sous la recherche. */
+  scroll-margin-top: 48px;
+}
+.vt-set-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 44px;
+  margin-bottom: 6px;
+}
+.vt-set-head h2 {
+  font-size: clamp(1.5rem, 2.5vw, 1.9rem);
+  font-weight: 700;
+  letter-spacing: -0.028em;
+  line-height: 1.15;
+}
+.vt-set-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 24px;
+  min-height: 72px;
+  padding: 13px 0;
+}
+.vt-set-row + .vt-set-row {
+  border-top: 1px solid var(--border-warm);
+}
+.vt-set-name {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+.vt-set-name b {
+  font-weight: 620;
+}
+.vt-set-name p {
+  margin-top: 1px;
+  max-width: 44ch;
+  font-size: 0.94rem;
+  line-height: 1.38;
+  color: var(--ink-muted);
+}
+.vt-set-below {
+  flex: 1 0 100%;
+  min-width: 0;
+}
+.vt-set-below:empty {
+  display: none;
+}
+.vt-set-value {
+  font-weight: 640;
+  font-variant-numeric: tabular-nums;
+}
+.vt-set-budget {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: min(330px, 100%);
+}
+.vt-set-budget strong {
+  flex: none;
+  min-width: 5.2rem;
+  text-align: right;
+  font-weight: 660;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- 3. Couleurs et fonds ---------- */
+
+.vt-set-colors {
+  display: flex;
+  flex-wrap: wrap;
+  margin: 0 -6px;
+}
+.vt-set-colors button {
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border-radius: 99px;
+  cursor: pointer;
+}
+.vt-set-colors button::before {
+  content: "";
+  width: 28px;
+  height: 28px;
+  border-radius: 99px;
+  background: var(--vt-swatch);
+}
+:root[data-color-mode="dark"] .vt-set-colors button::before {
+  background: var(--vt-swatch-night);
+}
+/* Un anneau, pas seulement une teinte, dit laquelle est choisie. */
+.vt-set-colors button[aria-pressed="true"]::before {
+  box-shadow: 0 0 0 3px var(--bg-paper), 0 0 0 6px var(--ink-primary);
+}
+
+.vt-set-grounds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.vt-set-grounds button {
+  display: grid;
+  justify-items: center;
+  gap: 7px;
+  width: 78px;
+  font-size: 0.9rem;
+  font-weight: 560;
+  line-height: 1.2;
+  color: var(--ink-secondary);
+  cursor: pointer;
+}
+.vt-set-grounds i {
+  width: 100%;
+  height: 48px;
+  border: 1px solid;
+  border-radius: calc(16px * var(--vt-k));
+}
+.vt-set-grounds button[aria-pressed="true"] {
+  color: var(--ink-primary);
+  font-weight: 660;
+}
+.vt-set-grounds button[aria-pressed="true"] i {
+  box-shadow: 0 0 0 3px var(--bg-paper), 0 0 0 6px var(--brand-ink);
+}
+
+/* ---------- 4. Champs, codes, clés ---------- */
+
+.vt-set-link > div:last-child {
+  min-width: 0;
+}
+.vt-set-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.vt-set-input {
+  flex: 1 1 200px;
+  min-width: 0;
+  max-width: 320px;
+  height: 46px;
+  padding: 0 16px;
+  border-radius: calc(15px * var(--vt-k));
+  background: var(--bg-subtle);
+  color: var(--ink-primary);
+  font-size: 1rem;
+  font-variant-numeric: tabular-nums;
+}
+.vt-set-input::placeholder {
+  color: var(--ink-muted);
+  opacity: 1;
+}
+.vt-set-input[aria-invalid="true"] {
+  box-shadow: inset 0 0 0 2px var(--vt-warn);
+}
+.vt-set-postal {
+  flex: 0 1 150px;
+}
+.vt-set-line + .vt-set-answer + .vt-chips {
+  margin-top: 12px;
+}
+.vt-set-answer {
+  margin-top: 10px;
+  font-weight: 560;
+  color: var(--vt-ok);
+}
+.vt-set-answer[data-ok="false"] {
+  color: var(--vt-warn);
+}
+.vt-set-answer:empty {
+  display: none;
+}
+.vt-set-link {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+}
+/* Toujours blanc : un code QR se lit mal sur un fond sombre. */
+.vt-set-qr {
+  flex: none;
+  width: 164px;
+  height: 164px;
+  padding: 9px;
+  border-radius: calc(22px * var(--vt-k));
+  background: #fff;
+  box-shadow: 0 0 0 1px var(--border-warm);
+}
+.vt-set-qr img {
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+}
+.vt-set-link strong {
+  display: block;
+  font-size: 1.36rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  font-variant-numeric: tabular-nums;
+}
+.vt-set-link .vt-help {
+  margin: 4px 0 14px;
+  max-width: 34ch;
+}
+.vt-set-key {
+  display: block;
+  margin-bottom: 12px;
+  padding: 13px 16px;
+  border-radius: calc(15px * var(--vt-k));
+  background: var(--bg-subtle);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.92rem;
+  /* Une clé n'a pas de mots : elle peut passer à la ligne n'importe où. */
+  overflow-wrap: anywhere;
+}
+.vt-set-ask {
+  padding: 16px;
+  border-radius: calc(20px * var(--vt-k));
+  background: var(--bg-subtle);
+}
+.vt-set-ask p {
+  margin-bottom: 12px;
+  font-weight: 560;
+}
+.vt-set-ask .vt-btn:not(.vt-primary) {
+  background: var(--bg-card);
+}
+.vt-segment ~ .vt-help {
+  margin-top: 12px;
+}
+.vt-set-code {
+  margin-top: 16px;
+}
+.vt-set-code > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 8px;
+}
+.vt-set-code b {
+  min-width: 0;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.vt-set-code pre {
+  max-height: 210px;
+  overflow: auto;
+  padding: 14px 16px;
+  border-radius: calc(15px * var(--vt-k));
+  background: var(--bg-subtle);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.86rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.vt-set-news {
+  margin: 0 0 14px;
+  padding-left: 20px;
+  list-style: disc;
+  color: var(--ink-secondary);
+}
+.vt-set-news li + li {
+  margin-top: 5px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduce-motion="true"]) .vt-settings {
+    scroll-behavior: smooth;
+  }
+}
+
+/* ---------- 5. Aperçu en direct ---------- */
+
+.vt-set-try {
+  position: sticky;
+  top: 90px;
+  display: grid;
+  gap: 14px;
+  margin-top: 54px;
+  user-select: none;
+}
+.vt-set-try > b {
+  font-weight: 620;
+  color: var(--ink-secondary);
+}
+.vt-set-try .vt-card {
+  min-height: 340px;
+}
+.vt-set-try-small {
+  display: none;
+}
+
+/* ---------- 6. Téléphone ---------- */
+
+/* Rien à régler sans souris. */
+@media (hover: none) {
+  .vt-set-row[data-id="molette"] {
+    display: none;
+  }
+}
+@media (max-width: 959px) {
+  .vt-set-cols {
+    display: block;
+  }
+  .vt-set-cols > .vt-set-try {
+    display: none;
+  }
+  /* L'aperçu suit les réglages d'apparence, puis s'en va avec eux. */
+  .vt-set-try-small {
+    display: block;
+    top: 76px;
+    z-index: 2;
+    margin: 6px -20px 8px;
+    padding: 0 20px 8px;
+    background: var(--bg-paper);
+  }
+  .vt-set-try-small .vt-row {
+    padding: 10px 14px;
+    border-radius: calc(24px * var(--vt-k));
+    background: var(--bg-card);
+    box-shadow: 0 0 0 1px var(--border-warm), 0 8px 24px rgba(0, 0, 0, 0.07);
+  }
+}
+@media (max-width: 599px) {
+  .vt-set-sec {
+    padding-top: 34px;
+  }
+  .vt-set-row {
+    gap: 10px 14px;
+  }
+  /* Un choix à trois prend toute la largeur : chaque bouton est facile à toucher. */
+  .vt-set-row > :is(.vt-segment, .vt-select, .vt-set-budget),
+  .vt-set-below > .vt-segment {
+    flex: 1 0 100%;
+    display: flex;
+    width: 100%;
+  }
+  .vt-set-row .vt-segment button {
+    flex: 1 1 auto;
+    padding: 0 8px;
+  }
+  .vt-set-name {
+    flex-basis: 9rem;
+  }
+  .vt-set-link {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 16px;
+  }
+  /* Peu de choix : on les voit tous, sans glisser. */
+  .vt-set-row .vt-chips {
+    flex-wrap: wrap;
+    margin: 0;
+    padding: 0;
+    overflow: visible;
+  }
+}
+@media (max-width: 359px) {
+  .vt-set-row .vt-segment button {
+    padding: 0 4px;
+    font-size: 0.92rem;
+  }
+  /* Les 7 couleurs sur une ligne, toujours en cibles de 44 px. */
+  .vt-set-colors {
+    flex-wrap: nowrap;
+    margin: 0 -14px;
+  }
+}

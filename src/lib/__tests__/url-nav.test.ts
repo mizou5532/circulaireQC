@@ -13,7 +13,7 @@ describe("url-nav.ts — Page & Tab Refresh Persistence", () => {
   });
 
   it("parses every valid tab parameter accurately", () => {
-    for (const tab of ["circulaires", "promos", "comparer", "planificateur", "liste", "favoris", "budget"] as const) {
+    for (const tab of ["circulaires", "promos", "comparer", "planificateur", "liste", "favoris", "budget", "recherche"] as const) {
       const parsed = parseNavUrlParams(`?tab=${tab}`);
       assert.equal(parsed.hasExplicitNav, true);
       assert.equal(parsed.tab, tab);

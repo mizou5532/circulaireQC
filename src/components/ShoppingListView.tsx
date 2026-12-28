@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import {
   MapPin,
   ArrowDown,
@@ -38,32 +38,18 @@ import { countAffected, type ListResetMode } from "@/lib/list-reset";
 import {
   AISLE_ROUTE_PRESETS,
   computeItemNetPricing,
-  isExpiredListItem,
-  computeListMetrics,
   moveAisleInOrder,
-  normalizeAisleOrder,
   reorderAisleOrder,
-  sortAisleGroups,
   tripOptimizerProofText,
 } from "@/lib/shopping-helpers";
 import type {
   GroceryAisle,
   ShoppingListCollection,
-  ShoppingListItem,
   WeightDisplayUnit,
 } from "@/lib/types";
+import { LIST_COLORS } from "./list/list-colors";
+import { useListModel } from "./list/useListModel";
 import type { PriceMatchProofData } from "./PriceMatchSheet";
-
-export const LIST_COLORS = [
-  { name: "Forêt", hex: "#114B3C" },
-  { name: "Érable", hex: "#D94E28" },
-  { name: "Ambre", hex: "#B87A14" },
-  { name: "Bleu lac", hex: "#1D5D9B" },
-  { name: "Prune", hex: "#6B4E71" },
-  { name: "Sauge", hex: "#2E7D32" },
-  { name: "Baies", hex: "#BE185D" },
-  { name: "Ardoise", hex: "#334155" },
-];
 
 export interface ItemCouponPatch {
   couponDiscount?: number | null;
@@ -72,7 +58,7 @@ export interface ItemCouponPatch {
   couponNote?: string | null;
 }
 
-interface ShoppingListViewProps {
+export interface ShoppingListViewProps {
   lists: ShoppingListCollection[];
   activeListId: string;
   priceMatchStore: string;
@@ -144,7 +130,28 @@ export function ShoppingListView({
   onArchiveBasket,
   onOpenInFlyer,
 }: ShoppingListViewProps) {
-  const [groupBy, setGroupBy] = useState<"store" | "aisle" | "pricematch">("store");
+  const {
+    activeList,
+    items,
+    visibleLists,
+    hiddenLists,
+    otherLists: otherVisibleLists,
+    stats,
+    grouped,
+    groupBy,
+    setGroupBy,
+    progressPct,
+    route: {
+      store: selectedRouteStore,
+      setStore: setSelectedRouteStore,
+      choices: storeRouteChoices,
+      order: activeAisleOrder,
+      commit: commitAisleOrder,
+    },
+  } = useListModel(
+    { lists, activeListId, priceMatchStore, customAisleOrder, aisleOrderByStore, onUpdateAisleOrder },
+    "store"
+  );
   const [manualText, setManualText] = useState("");
 
   // Multi-list manager UI states
@@ -174,115 +181,7 @@ export function ShoppingListView({
 
   // V3 #11 Custom Aisle Order editor state
   const [aisleEditorOpen, setAisleEditorOpen] = useState(false);
-  const [selectedRouteStore, setSelectedRouteStore] = useState<string>("__DEFAULT__");
   const [dragAisleIdx, setDragAisleIdx] = useState<number | null>(null);
-
-  const visibleLists = useMemo(() => lists.filter((l) => !l.hidden), [lists]);
-  const hiddenLists = useMemo(() => lists.filter((l) => l.hidden), [lists]);
-
-  const activeList = useMemo(() => {
-    return (
-      lists.find((l) => l.id === activeListId) ??
-      visibleLists[0] ??
-      lists[0] ?? {
-        id: "default",
-        name: "Ma liste",
-        color: "#114B3C",
-        hidden: false,
-        items: [],
-        createdAt: "",
-      }
-    );
-  }, [lists, activeListId, visibleLists]);
-
-  const items = activeList.items;
-  const otherVisibleLists = useMemo(
-    () => lists.filter((l) => l.id !== activeList.id && !l.hidden),
-    [lists, activeList.id]
-  );
-
-  // Effective aisle order (supports optional per-store profile!)
-  const activeAisleOrder = useMemo(() => {
-    if (selectedRouteStore !== "__DEFAULT__" && aisleOrderByStore?.[selectedRouteStore]) {
-      return normalizeAisleOrder(aisleOrderByStore[selectedRouteStore]);
-    }
-    return normalizeAisleOrder(customAisleOrder);
-  }, [selectedRouteStore, aisleOrderByStore, customAisleOrder]);
-
-  const storeRouteChoices = useMemo(() => {
-    const base = ["Maxi", "Super C", "IGA", "Metro", "Walmart", "Costco", "Adonis"];
-    const fromItems = items
-      .map((i) => i.merchant)
-      .filter((m) => m && m !== "Ajout manuel");
-    return Array.from(new Set([...base, ...fromItems]));
-  }, [items]);
-
-  const stats = useMemo(() => {
-    const metrics = computeListMetrics(items);
-    const byStore = new Map<string, { count: number; subtotal: number }>();
-
-    for (const it of items) {
-      // Audit déc. 2026 (§9.4) : un article expiré ne compte dans aucun sous-total.
-      if (isExpiredListItem(it)) continue;
-      const p = computeItemNetPricing(it);
-      const key = it.isPriceMatch ? `${priceMatchStore} (Imbattable)` : it.merchant;
-      const curr = byStore.get(key) ?? { count: 0, subtotal: 0 };
-      byStore.set(key, { count: curr.count + 1, subtotal: curr.subtotal + p.lineNet });
-    }
-
-    const storeBreakdown = Array.from(byStore.entries())
-      .map(([store, info]) => ({ store, ...info }))
-      .sort((a, b) => b.count - a.count);
-
-    // §9.4 : l'optimiseur ignore aussi les articles expirés (ils ne seront pas achetés à ce prix).
-    const distinctOriginalStores = new Set(
-      items.filter((i) => !isExpiredListItem(i)).map((i) => i.merchant)
-    ).size;
-
-    return {
-      ...metrics,
-      storeBreakdown,
-      distinctOriginalStores,
-    };
-  }, [items, priceMatchStore]);
-
-  const grouped = useMemo(() => {
-    const filtered = groupBy === "pricematch" ? items.filter((i) => i.isPriceMatch) : items;
-
-    const map = new Map<string, ShoppingListItem[]>();
-    for (const it of filtered) {
-      const key =
-        groupBy === "aisle"
-          ? it.aisle
-          : groupBy === "pricematch"
-            ? `Circulaire ${it.merchant}`
-            : it.merchant;
-      const list = map.get(key) ?? [];
-      list.push(it);
-      map.set(key, list);
-    }
-
-    const entries = Array.from(map.entries()).map(([group, list]) => ({
-      group,
-      items: [...list].sort((a, b) => Number(a.checked) - Number(b.checked)),
-    }));
-
-    if (groupBy === "aisle") {
-      return sortAisleGroups(entries, activeAisleOrder);
-    }
-
-    return entries.sort((a, b) => a.group.localeCompare(b.group, "fr-CA"));
-  }, [items, groupBy, activeAisleOrder]);
-
-  const progressPct = items.length ? Math.round((stats.checkedCount / items.length) * 100) : 0;
-
-  const commitAisleOrder = (nextOrder: GroceryAisle[]) => {
-    if (!onUpdateAisleOrder) return;
-    onUpdateAisleOrder(
-      nextOrder,
-      selectedRouteStore === "__DEFAULT__" ? null : selectedRouteStore
-    );
-  };
 
   return (
     <div className="space-y-4">

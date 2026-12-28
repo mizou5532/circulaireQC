@@ -164,3 +164,27 @@ Une entrée : `## AAAA-MM-JJ HH:MM — titre`, puis 2 à 5 lignes.
 - B : `snapshot-merchants.ts` ; les prix sont enregistrés et relus sous le nom officiel du magasin (Supabase et SQLite) ; filtre des magasins favoris et compteurs par nom officiel ; Halal en direct des Records aussi. Aucune ligne de la base modifiée.
 - F : Next 16.5.3, React 19.3.1, Tailwind 4.3.5, supabase-js 2.120.1, lucide 1.94.0, minimatch (faille faible) corrigé. zxing-wasm reste à 3.1.8 exact : `public/wasm/zxing_reader.wasm` doit être le même fichier que la bibliothèque (le test du lecteur de code-barres échoue sinon).
 - Preuves : 766/766 tests, lint 0, types OK, construction OK, captures clair/sombre à 320, 375, 390, 1280 px (0 débordement, 0 erreur), relecture 2e IA (4 points mineurs corrigés).
+
+
+## 2026-12-28 — Style Vitrine, étapes 1 et 2 (branche `claude/project-thread-x37cz9`, rien en ligne)
+- Étape 1 : style `vitrine` par défaut (`designRev` : chaque ancien profil passe une seule fois à Vitrine, puis son choix est respecté), `vitrine.css`, menu à gauche et barre flottante. Tests `design-styles` et `appearance` adaptés au nouveau style par défaut (aucun retiré).
+- Étape 2 : écrans dans `src/components/vitrine/` et `vitrine-pages.css`. La logique est sortie des anciens composants vers des hooks partagés (`useFlyerBanners`, `useWeeklyStrips`, `usePromosModel`, `useProductSheet`, `useQuickLook`) : les quatre styles font les mêmes calculs.
+- Bogues d'avant corrigés : « Enregistrer l'alerte » retirait un produit déjà suivi ; l'étoile pouvait ajouter un doublon ; l'attente sans fin quand l'analyse d'un prix échoue ; « Circulaire régulier » → « régulière ».
+- Preuves : 817/817 tests, types, lint et construction OK ; parcours cliqué de 14 étapes ; style Éditorial comparé avant/après sur 7 pages (ordi clair, téléphone sombre) : seuls deux textes corrigés changent ; code de départ 350,5 ko (349,4 avant), styles 29,4 ko (19,1 avant), aucune police préchargée (2 avant).
+
+## 2026-12-28 10:15 — Style Vitrine, étape 3 sur 5 : Lecteur, Comparer, Planificateur, Recherche
+- Calculs sortis des écrans et partagés par les quatre styles : `useFlyerReader`, `useCompareModel`, `compare-columns.ts`, `planner-trips.ts`, `site-search.ts`. Page « Recherche » nouvelle (`?tab=recherche`, touche « / » ou Ctrl+K), propre à Vitrine.
+- Bogues trouvés en chemin et corrigés : colorant à café, boisson protéinée et champignons « café » comptés comme du café ; un circulaire qui ne charge pas n'avait pas de bouton pour réessayer ; fermer une circulaire ouverte depuis Aubaines ramenait à l'accueil ; le message du Planificateur comptait des articles déjà dans la liste.
+- Piège : une classe `.vt-*` définie dans deux feuilles grisait les pages après l'ouverture du lecteur. Un test l'interdit maintenant (`vitrine.test.ts`).
+- Preuves : lint 0/0, types OK, 870/870 tests, construction OK ; parcours cliqués dans Chromium à 1280 (clair) et 390 (sombre) : Comparer 23, Planificateur 15, Recherche 19 ; captures 320, 375, 390, 768 et 1280 ; anciens styles comparés image par image (seul écart voulu : le pied de page et le favori « Café »).
+
+## 2026-12-28 11:30 — Style Vitrine, étape 4 sur 5 : Ma liste, En magasin, Imbattable, Budget, Cartes, Favoris
+- Calculs partagés avec les anciens styles : `useFavoriteWatch`, `favorite-watch.ts`, `useReferenceImage` ; un écran à la fois avec le bouton Retour (`back-layers.ts`).
+- Bogues d'avant corrigés : café froid ($/100 ml) classé devant le café moulu ($/100 g) dans un favori ; ajouter un favori remettait tous les autres en recherche ; la caméra des cartes ne faisait rien dans Safari ; le message « Déplacé vers… » n'apparaissait jamais ; « beurre 3,99 » sans signe de dollar n'était pas compris.
+- Bogue de la branche corrigé : le bouton « preuve » des offres portait la classe de l'écran Imbattable et s'affichait dans un coin. Un test interdit maintenant de donner la classe d'un écran entier à un bouton.
+- Preuves : 907/907 tests, lint 0, types OK, construction OK ; parcours cliqués dans Chromium : liste 24, budget 6, cartes 19, favoris 28, Retour 7, fiche produit 14, de 320 à 1280 px, en clair et en sombre ; anciens styles comparés image par image (écarts voulus : pied de page, « régulière », favori « Café »). Code de départ 293,8 ko (349,4 avant).
+
+## 2026-12-28 14:31 — Refonte Vitrine en pause
+- Le propriétaire n'aime pas l'aperçu : design actuel gardé, travail rangé sur la branche, rien en ligne.
+- Rangé en dernier : page Aide (vérifiée dans Chromium de 320 à 1280 px) et logique partagée du choix de photo (non essayée dans un navigateur).
+- 924/924 tests, lint 0, construction OK.

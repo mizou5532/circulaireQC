@@ -1,0 +1,78 @@
+/* ============================================================
+   VITRINE : Aide
+   Chargé avec cette page seulement.
+   ============================================================ */
+
+.vt-aid .vt-layer-in {
+  width: min(760px, 100%);
+}
+.vt-aid-list {
+  margin-top: 18px;
+}
+.vt-aid-list .vt-fold {
+  margin: 0;
+  border-top: 1px solid var(--border-warm);
+}
+.vt-aid-list .vt-fold:first-child {
+  border-top: 0;
+}
+.vt-aid-list .vt-fold > summary {
+  min-height: 60px;
+  padding: 10px 0;
+  font-size: 1.08rem;
+  line-height: 1.35;
+}
+.vt-aid-list p {
+  max-width: 62ch;
+  padding-bottom: 12px;
+  color: var(--ink-secondary);
+  line-height: 1.55;
+}
+.vt-aid-list p:last-child {
+  padding-bottom: 22px;
+}
+.vt-aid-sec {
+  margin-top: 44px;
+}
+.vt-aid-sec h2 {
+  margin-bottom: 8px;
+  font-size: 1.5rem;
+  font-weight: 700;
+  letter-spacing: -0.024em;
+}
+.vt-aid-sec > p {
+  margin-bottom: 16px;
+  color: var(--ink-secondary);
+}
+.vt-aid-keys dl > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 48px;
+}
+.vt-aid-keys dl > div + div {
+  border-top: 1px solid var(--border-warm);
+}
+.vt-aid-keys dd {
+  display: flex;
+  flex: none;
+  gap: 6px;
+}
+.vt-aid-keys kbd {
+  display: grid;
+  place-items: center;
+  min-width: 32px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 10px;
+  background: var(--bg-subtle);
+  font: inherit;
+  font-weight: 620;
+}
+/* Sans clavier ni souris, ces touches n'existent pas. */
+@media (hover: none) and (pointer: coarse) {
+  .vt-aid-keys {
+    display: none;
+  }
+}

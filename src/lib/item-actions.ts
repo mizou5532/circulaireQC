@@ -1,4 +1,5 @@
 import { merchantCanonicalKey } from "./product-matcher";
+import { cleanProductTitle } from "./product-anatomy";
 import type { FlyerItem } from "./types";
 
 /**
@@ -45,4 +46,22 @@ export function addToListLabel(item: ActionItem, added: boolean, compact = false
  */
 export function defaultFavoriteTarget(item: Pick<FlyerItem, "price"> & Partial<Pick<FlyerItem, "isRebateOnly">>): number | null {
   return isUnpricedItem(item) ? null : item.price;
+}
+
+/**
+ * LE favori qui suit un produit, s'il existe. Une seule règle pour l'étoile allumée et pour le bouton
+ * qui la bascule : avant, une étoile pouvait être allumée par la recherche du favori sans que le bouton
+ * le retrouve, et un 2e favori s'ajoutait.
+ */
+export function findFavoriteProduct<T extends { label: string; query: string }>(
+  favorites: readonly T[],
+  name: string
+): T | undefined {
+  const low = name.trim().toLowerCase();
+  if (!low) return undefined;
+  const cleanLow = cleanProductTitle(name).trim().toLowerCase();
+  return favorites.find((p) => {
+    const label = p.label.trim().toLowerCase();
+    return label === low || p.query.trim().toLowerCase() === low || (Boolean(cleanLow) && label === cleanLow);
+  });
 }

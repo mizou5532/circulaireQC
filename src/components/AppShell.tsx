@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { Activity, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Activity, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
 import {
   ArrowRight,
   BookOpen,
@@ -25,10 +25,16 @@ import {
   LifeBuoy,
 } from "lucide-react";
 import {
+  VitrineDock,
+  VitrineSideNav,
+  type VitrineNavProps,
+} from "./vitrine/VitrineNav";
+import {
   APPEARANCE_STORAGE_KEY,
   DEFAULT_APPEARANCE,
   applyAppearanceToDocument,
   getContainerMaxWidthClass,
+  migrateAppearance,
   normalizeAppearance,
   type UserAppearanceSettings,
 } from "@/lib/appearance";
@@ -49,12 +55,15 @@ import { applyListReset, countAffected, resetToastMessage, restoreListItems, typ
 import { resolveFavoriteComparisonPlan } from "@/lib/favorite-filters";
 import { describePriceCondition } from "@/lib/offer-pricing";
 import { classifyAisle, formatCAD, formatUnitBadge } from "@/lib/pricing";
+import { afterTrip, MANUAL_MERCHANT, tripBudgetEntry } from "@/lib/list-trip";
+import { calmText, displayProductName } from "@/lib/vitrine-format";
 import {
   analyzeProductAnatomy,
   cleanProductTitle,
   suggestFavoriteCategory,
 } from "@/lib/product-anatomy";
 import { familySyncIntervalMs, mergeHydratedProfiles } from "@/lib/profile-sync";
+import { isLayerNavigation } from "@/lib/back-layers";
 import { generateSecureSyncCode, isMaskedAiApiKey, preserveLocalAiKey } from "@/lib/ai-key";
 import { computeListMetrics, listCounterTitle } from "@/lib/shopping-helpers";
 import type {
@@ -68,6 +77,7 @@ import type {
   FlyerSummary,
   GroceryAisle,
   LoyaltyProgram,
+  StapleItem,
   LoyaltyWalletCard,
   ShoppingListCollection,
   ShoppingListItem,
@@ -83,16 +93,15 @@ import {
 } from "@/lib/url-nav";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { prefetchPromos, shouldPrefetchPromos } from "@/lib/promos-prefetch";
+import type { DestinationId } from "@/lib/site-search";
 import { dedupeFavoriteMerchants, describeFlyerRefresh } from "@/lib/dedupe";
-import { isPriceMatchEligible, isUnpricedItem } from "@/lib/item-actions";
+import { findFavoriteProduct, isPriceMatchEligible, isUnpricedItem } from "@/lib/item-actions";
 import { merchantCanonicalKey } from "@/lib/product-matcher";
-import { BudgetView } from "./BudgetView";
-import { CompareView } from "./CompareView";
 import { resolveOfferTiming } from "@/lib/offer-timing";
-import { FavoritesView } from "./FavoritesView";
-import { FlyerGrid } from "./FlyerGrid";
+import type { FavoritesViewProps } from "./FavoritesView";
+import { VitrineDeals } from "./vitrine/VitrineDeals";
+import { VitrineHome } from "./vitrine/VitrineHome";
 import type { FlyerFocusRequest } from "./FlyerViewer";
-import { OfferQuickLook } from "./OfferQuickLook";
 import {
   describeFlyerForReturn,
   describeTabForReturn,
@@ -101,12 +110,12 @@ import {
   type OfferPeek,
   type QuickLookSnapshot,
 } from "@/lib/offer-navigation";
-import { PlannerView } from "./PlannerView";
 import { PriceMatchSheet, type PriceMatchProofData } from "./PriceMatchSheet";
-import { PromosView, type PromosAspectTab } from "./PromosView";
+import type { UnpricedScannedProductInput } from "./scanner/useBarcodeScanner";
+import type { PromosAspectTab } from "./promos/usePromosModel";
 import { RecordsStrip } from "./RecordsStrip";
 import type { SettingsSectionId } from "./SettingsModal";
-import { ShoppingListView, type ItemCouponPatch } from "./ShoppingListView";
+import type { ItemCouponPatch } from "./ShoppingListView";
 import { TopDealsStrip } from "./TopDealsStrip";
 
 const STORAGE_KEY = "circulaireqc_profile_v1";
@@ -168,7 +177,7 @@ function profileContentFingerprint(p: Partial<UserProfileState>): string {
     p.postalCode ?? "",
     p.priceMatchStore ?? "",
     p.appearance?.weightUnit ?? "100g",
-    p.appearance?.designStyle ?? "editorial",
+    p.appearance?.designStyle ?? DEFAULT_APPEARANCE.designStyle,
   ]);
 }
 
@@ -202,7 +211,7 @@ function mergeProfileDefaults(raw: Partial<UserProfileState>): UserProfileState 
     weeklyBudgetTarget: Number(raw.weeklyBudgetTarget ?? base.weeklyBudgetTarget),
     familySyncEnabled: raw.familySyncEnabled ?? true,
     analyticsViewStyle: raw.analyticsViewStyle ?? "courbe",
-    appearance: normalizeAppearance(raw.appearance),
+    appearance: migrateAppearance(raw.appearance),
     aiAccess: raw.aiAccess,
     customStoreFilters: raw.customStoreFilters ?? [],
     // V3.5 (P1-7) : 1 seule entrée par bannière canonique (fini le double Costco)
@@ -224,38 +233,140 @@ function mergeProfileDefaults(raw: Partial<UserProfileState>): UserProfileState 
  */
 const loadBarcodeScanner = () => import("./BarcodeScannerModal").then((m) => m.BarcodeScannerModal);
 const loadSettingsModal = () => import("./SettingsModal").then((m) => m.SettingsModal);
+const loadVitrineScanner = () => import("./vitrine/VitrineScanner").then((m) => m.VitrineScanner);
+const loadVitrineSettings = () => import("./vitrine/VitrineSettings").then((m) => m.VitrineSettings);
 const loadProductModal = () => import("./ProductModal").then((m) => m.ProductModal);
+// Aperçu d'offre : chargé à la première offre ouverte (et d'avance, comme la fiche), selon le style.
+const loadOfferQuickLook = () => import("./OfferQuickLook").then((m) => m.OfferQuickLook);
+const loadVitrineQuickLook = () => import("./vitrine/VitrineQuickLook").then((m) => m.VitrineQuickLook);
+const loadVitrineProduct = () => import("./vitrine/VitrineProduct").then((m) => m.VitrineProduct);
 const loadLoyaltyWallet = () => import("./LoyaltyWalletModal").then((m) => m.LoyaltyWalletModal);
+const loadVitrineWallet = () => import("./vitrine/VitrineWallet").then((m) => m.VitrineWallet);
 const loadFlyerViewer = () => import("./FlyerViewer").then((m) => m.FlyerViewer);
+const loadVitrineReader = () => import("./vitrine/VitrineReader").then((m) => m.VitrineReader);
 const loadSplitFlyerView = () => import("./SplitFlyerView").then((m) => m.SplitFlyerView);
+const loadVitrineSplit = () => import("./vitrine/VitrineSplit").then((m) => m.VitrineSplit);
 const loadHelpModal = () => import("./HelpModal").then((m) => m.HelpModal);
+const loadVitrineHelp = () => import("./vitrine/VitrineHelp").then((m) => m.VitrineHelp);
+// Accueil et Aubaines des trois autres styles : téléchargés seulement par ceux qui les ont choisis.
+const loadFlyerGrid = () => import("./FlyerGrid").then((m) => m.FlyerGrid);
+const loadPromosView = () => import("./PromosView").then((m) => m.PromosView);
+// Comparer : seulement la vue du style choisi, préparée d'avance pendant un temps mort.
+const loadCompareView = () => import("./CompareView").then((m) => m.CompareView);
+const loadVitrineCompare = () => import("./vitrine/VitrineCompare").then((m) => m.VitrineCompare);
+const loadPlannerView = () => import("./PlannerView").then((m) => m.PlannerView);
+const loadVitrinePlanner = () => import("./vitrine/VitrinePlanner").then((m) => m.VitrinePlanner);
+const loadVitrineList = () => import("./vitrine/VitrineList").then((m) => m.VitrineList);
+const loadVitrineListPanel = () => import("./vitrine/VitrineListPanel").then((m) => m.VitrineListPanel);
+const loadVitrineProof = () => import("./vitrine/VitrineProof").then((m) => m.VitrineProof);
+const loadShoppingListView = () => import("./ShoppingListView").then((m) => m.ShoppingListView);
+const loadBudgetView = () => import("./BudgetView").then((m) => m.BudgetView);
+const loadVitrineBudget = () => import("./vitrine/VitrineBudget").then((m) => m.VitrineBudget);
+const loadFavoritesView = () => import("./FavoritesView").then((m) => m.FavoritesView);
+const loadVitrineFavorites = () => import("./vitrine/VitrineFavorites").then((m) => m.VitrineFavorites);
+const loadVitrineSearch = () => import("./vitrine/VitrineSearch").then((m) => m.VitrineSearch);
+/** Article écrit à la main : un rappel sans prix ni circulaire. */
+function buildManualEntry(name: string, aisle: GroceryAisle): ShoppingListItem {
+  return {
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    name,
+    merchant: MANUAL_MERCHANT,
+    flyerId: null,
+    flyerItemId: null,
+    price: null,
+    originalPrice: null,
+    unitBadge: null,
+    quantity: 1,
+    aisle,
+    checked: false,
+    isPriceMatch: false,
+    priceMatchTargetStore: null,
+    cutoutImageUrl: null,
+    validFrom: null,
+    validTo: null,
+    saleStory: null,
+    notes: null,
+    createdAt: new Date().toISOString(),
+  };
+}
 const BarcodeScannerModal = dynamic(loadBarcodeScanner, { ssr: false });
 const SettingsModal = dynamic(loadSettingsModal, { ssr: false, loading: () => <SettingsLoading /> });
+const VitrineScanner = dynamic(loadVitrineScanner, { ssr: false, loading: () => <VitrineLayerLoading /> });
+const VitrineSettings = dynamic(loadVitrineSettings, { ssr: false, loading: () => <VitrineLayerLoading /> });
 const ProductModal = dynamic(loadProductModal, { ssr: false });
+const OfferQuickLook = dynamic(loadOfferQuickLook, { ssr: false });
+const VitrineQuickLook = dynamic(loadVitrineQuickLook, { ssr: false });
+const VitrineProduct = dynamic(loadVitrineProduct, { ssr: false });
 const LoyaltyWalletModal = dynamic(loadLoyaltyWallet, { ssr: false });
+const VitrineWallet = dynamic(loadVitrineWallet, { ssr: false });
 const FlyerViewer = dynamic(loadFlyerViewer, { ssr: false, loading: () => <LazyViewLoading /> });
+const VitrineReader = dynamic(loadVitrineReader, { ssr: false, loading: () => <LazyViewLoading /> });
 const SplitFlyerView = dynamic(loadSplitFlyerView, { ssr: false, loading: () => <LazyViewLoading /> });
+const VitrineSplit = dynamic(loadVitrineSplit, { ssr: false, loading: () => <LazyViewLoading /> });
 const HelpModal = dynamic(loadHelpModal, { ssr: false });
-const LAZY_PRELOADS = [
-  loadFlyerViewer,
-  loadProductModal,
-  loadSettingsModal,
-  loadSplitFlyerView,
-  loadLoyaltyWallet,
-  loadBarcodeScanner,
+const VitrineHelp = dynamic(loadVitrineHelp, { ssr: false, loading: () => <VitrineLayerLoading /> });
+const FlyerGrid = dynamic(loadFlyerGrid, { ssr: false, loading: () => <LazyViewLoading /> });
+const PromosView = dynamic(loadPromosView, { ssr: false, loading: () => <LazyViewLoading /> });
+const CompareView = dynamic(loadCompareView, { ssr: false, loading: () => <LazyViewLoading /> });
+const VitrineCompare = dynamic(loadVitrineCompare, { ssr: false, loading: () => <LazyViewLoading /> });
+const PlannerView = dynamic(loadPlannerView, { ssr: false, loading: () => <LazyViewLoading /> });
+const VitrinePlanner = dynamic(loadVitrinePlanner, { ssr: false, loading: () => <LazyViewLoading /> });
+const VitrineSearch = dynamic(loadVitrineSearch, { ssr: false, loading: () => <LazyViewLoading /> });
+const ShoppingListView = dynamic(loadShoppingListView, { ssr: false, loading: () => <LazyViewLoading /> });
+const BudgetView = dynamic(loadBudgetView, { ssr: false, loading: () => <LazyViewLoading /> });
+const VitrineBudget = dynamic(loadVitrineBudget, { ssr: false, loading: () => <LazyViewLoading /> });
+const FavoritesView = dynamic(loadFavoritesView, { ssr: false, loading: () => <LazyViewLoading /> });
+const VitrineFavorites = dynamic(loadVitrineFavorites, { ssr: false, loading: () => <LazyViewLoading /> });
+const VitrineList = dynamic(loadVitrineList, { ssr: false, loading: () => <LazyViewLoading /> });
+const VitrineListPanel = dynamic(loadVitrineListPanel, { ssr: false });
+const VitrineProof = dynamic(loadVitrineProof, { ssr: false });
+/** La fiche et l'aperçu du style choisi : ceux de l'autre ne sont jamais téléchargés d'avance. */
+const isVitrinePage = () => document.documentElement.dataset.design === "vitrine";
+const loadCurrentProductSheet = (): Promise<unknown> => (isVitrinePage() ? loadVitrineProduct() : loadProductModal());
+const loadCurrentQuickLook = (): Promise<unknown> => (isVitrinePage() ? loadVitrineQuickLook() : loadOfferQuickLook());
+const loadCurrentReader = (): Promise<unknown> => (isVitrinePage() ? loadVitrineReader() : loadFlyerViewer());
+const loadCurrentSplit = (): Promise<unknown> => (isVitrinePage() ? loadVitrineSplit() : loadSplitFlyerView());
+const loadCurrentCompare = (): Promise<unknown> => (isVitrinePage() ? loadVitrineCompare() : loadCompareView());
+const loadCurrentPlanner = (): Promise<unknown> => (isVitrinePage() ? loadVitrinePlanner() : loadPlannerView());
+/** Recherche n'existe que dans Vitrine : les autres styles cherchent dans Comparer. */
+const loadCurrentSearch = (): Promise<unknown> => (isVitrinePage() ? loadVitrineSearch() : Promise.resolve());
+/** Ma liste et la preuve Imbattable passent en premier : elles servent en magasin, parfois sans réseau. */
+const loadCurrentList = (): Promise<unknown> => (isVitrinePage() ? loadVitrineList() : loadShoppingListView());
+const loadCurrentProof = (): Promise<unknown> => (isVitrinePage() ? loadVitrineProof() : Promise.resolve());
+const loadCurrentFavorites = (): Promise<unknown> => (isVitrinePage() ? loadVitrineFavorites() : loadFavoritesView());
+const loadCurrentBudget = (): Promise<unknown> => (isVitrinePage() ? loadVitrineBudget() : loadBudgetView());
+const loadCurrentWallet = (): Promise<unknown> => (isVitrinePage() ? loadVitrineWallet() : loadLoyaltyWallet());
+const loadCurrentSettings = (): Promise<unknown> => (isVitrinePage() ? loadVitrineSettings() : loadSettingsModal());
+const LAZY_PRELOADS: Array<() => Promise<unknown>> = [
+  loadCurrentReader,
+  loadCurrentList,
+  loadCurrentProof,
+  loadCurrentSearch,
+  loadCurrentCompare,
+  loadCurrentProductSheet,
+  loadCurrentQuickLook,
+  loadCurrentFavorites,
+  loadCurrentPlanner,
+  loadCurrentBudget,
+  loadCurrentSettings,
+  loadCurrentSplit,
+  loadCurrentWallet,
+  () => (isVitrinePage() ? loadVitrineScanner() : loadBarcodeScanner()),
 ];
 
 // Audit 11 déc. 2026 (C4) : Réglages répond tout de suite (préchargé au survol/toucher, sinon un
 // petit message s'affiche pendant le chargement au lieu d'un écran qui ne bouge pas).
 let settingsPreload: Promise<unknown> | null = null;
 function preloadSettingsModal() {
-  if (!settingsPreload) settingsPreload = loadSettingsModal().catch(() => (settingsPreload = null));
+  if (!settingsPreload) settingsPreload = loadCurrentSettings().catch(() => (settingsPreload = null));
 }
 const settingsPreloadProps = {
   onPointerEnter: preloadSettingsModal,
   onPointerDown: preloadSettingsModal,
   onFocus: preloadSettingsModal,
 };
+const preloadSearch = () => void loadVitrineSearch().catch(() => undefined);
+const searchPreloadProps = { onPointerEnter: preloadSearch, onPointerDown: preloadSearch, onFocus: preloadSearch };
 
 function SettingsLoading() {
   return (
@@ -267,10 +378,19 @@ function SettingsLoading() {
   );
 }
 
+/** Page vide de la bonne couleur pendant le téléchargement : la vraie prend sa place sans clignoter. */
+function VitrineLayerLoading() {
+  return (
+    <div className="vt-layer" role="status">
+      <span className="sr-only">Ouverture…</span>
+    </div>
+  );
+}
+
 function LazyViewLoading() {
   return (
     <div role="status" className="flex min-h-[40vh] items-center justify-center text-sm font-bold text-[#535C57]">
-      Ouverture du circulaire…
+      Ouverture…
     </div>
   );
 }
@@ -286,7 +406,14 @@ export function AppShell() {
   const [profile, setProfile] = useState<UserProfileState>(defaultProfile);
   const [hydrated, setHydrated] = useState(false);
 
-  const [activeTab, setActiveTab] = useState<NavTab>("circulaires");
+  const appearance = useMemo<UserAppearanceSettings>(
+    () => normalizeAppearance(profile.appearance),
+    [profile.appearance]
+  );
+
+  const [chosenTab, setActiveTab] = useState<NavTab>("circulaires");
+  // La page Recherche appartient à Vitrine ; dans les autres styles, on cherche dans Comparer.
+  const activeTab: NavTab = chosenTab === "recherche" && appearance.designStyle !== "vitrine" ? "comparer" : chosenTab;
   // Audit déc. 2026 (PERF-1) : un onglet déjà ouvert reste en mémoire (caché par <Activity>) :
   // filtres, tri, recherche et résultats sont intacts au retour, sans squelette.
   const [visitedTabs, setVisitedTabs] = useState<ReadonlySet<NavTab>>(() => new Set<NavTab>(["circulaires"]));
@@ -307,6 +434,8 @@ export function AppShell() {
     window.scrollTo(0, tabScrollRef.current[activeTab] ?? 0);
   }, [activeTab]);
   const [showDesktopDrawer, setShowDesktopDrawer] = useState(true);
+  /** Vitrine : chaque appui sur « Recherche » remet le curseur dans la case. */
+  const [searchFocusNonce, setSearchFocusNonce] = useState(0);
   const [promosInitialAspect, setPromosInitialAspect] = useState<PromosAspectTab>("surprises");
   const [promosAspectNonce, setPromosAspectNonce] = useState(0);
 
@@ -383,6 +512,7 @@ export function AppShell() {
 
   // V4.3 — Navigation universelle des offres : Aperçu d'offre, saut précis dans le circulaire, « ↩ Retour »
   const [quickLook, setQuickLook] = useState<QuickLookSnapshot | null>(null);
+  const quickLookMounted = useLatched(quickLook !== null);
   const quickLookOriginRef = useRef<NavReturnPoint | null>(null);
   const [returnPoint, setReturnPoint] = useState<NavReturnPoint | null>(null);
   const returnPointRef = useRef<NavReturnPoint | null>(null);
@@ -431,11 +561,6 @@ export function AppShell() {
     return selectedFlyer ?? flyers[0] ?? null;
   }, [splitLeftFlyer, pendingFlyerId, splitViewActive, selectedFlyer, flyers]);
 
-  const appearance = useMemo<UserAppearanceSettings>(
-    () => normalizeAppearance(profile.appearance),
-    [profile.appearance]
-  );
-
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
@@ -478,6 +603,11 @@ export function AppShell() {
     }
     setActiveTab(tab);
   }, []);
+
+  const openSearch = useCallback(() => {
+    navigateToTab("recherche");
+    setSearchFocusNonce((n) => n + 1);
+  }, [navigateToTab]);
 
   // V3.5 (P1-17) : empreinte du contenu local pour distinguer l'écho de NOTRE propre sauvegarde
   // (même contenu, `updatedAt` serveur plus récent) d'une vraie modification venue d'un autre appareil.
@@ -553,6 +683,8 @@ export function AppShell() {
   useEffect(() => {
     if (typeof window === "undefined") return;
     const onPopState = () => {
+      // Retour ferme seulement la fiche, l'aperçu ou la fenêtre du dessus : la page derrière ne bouge pas.
+      if (isLayerNavigation()) return;
       const nav = parseNavUrlParams(window.location.search);
       isPopStateNavRef.current = true;
       // V4.3 : le bouton Précédent du navigateur revient EXACTEMENT au point de départ (page, fiche, favori)
@@ -726,6 +858,8 @@ export function AppShell() {
         } catch {
           detail = null;
         }
+        // La circulaire est là : « Ouverture… » n'a plus rien à dire.
+        setToast((curr) => (curr?.startsWith("📍 Ouverture") ? null : curr));
       }
       const summary =
         flyers.find((f) => f.id === offer.flyerId) ??
@@ -1391,7 +1525,8 @@ export function AppShell() {
 
   const handleMoveItemToList = useCallback(
     (itemId: string, targetListId: string) => {
-      let targetName = "";
+      // Lu avant la mise à jour : la fonction passée à updateProfile peut s'exécuter plus tard.
+      const targetName = shoppingLists.find((l) => l.id === targetListId)?.name;
       updateProfile((prev) => {
         const lists = prev.shoppingLists ?? [createDefaultList(prev.shoppingList)];
         const source = lists.find((l) => l.id === activeList.id);
@@ -1399,7 +1534,6 @@ export function AppShell() {
         if (!source || !target) return prev;
         const item = source.items.find((i) => i.id === itemId);
         if (!item) return prev;
-        targetName = target.name;
 
         const nextLists = lists.map((l) => {
           if (l.id === source.id) {
@@ -1419,7 +1553,7 @@ export function AppShell() {
       });
       if (targetName) showToast(`Déplacé vers « ${targetName} »`);
     },
-    [activeList.id, updateProfile, showToast]
+    [activeList.id, shoppingLists, updateProfile, showToast]
   );
 
   // Shopping list item helpers
@@ -1469,6 +1603,7 @@ export function AppShell() {
       flyerId: item.flyerId,
       flyerItemId: item.id,
       price: item.price,
+      priceDisplay: item.priceDisplay,
       originalPrice: item.originalPrice,
       unitBadge: formatUnitBadge(item.unitInfo, weightUnit),
       quantity: 1,
@@ -1640,29 +1775,32 @@ export function AppShell() {
   );
 
   const isWatchedProduct = useCallback(
-    (name: string) => {
-      const low = name.trim().toLowerCase();
-      if (!low) return false;
-      const cleanLow = cleanProductTitle(name).trim().toLowerCase();
-      return profile.favoriteProducts.some((p) => {
-        const pLabel = p.label.toLowerCase();
-        const pQuery = p.query.toLowerCase();
-        return pLabel === low || pQuery === low || (Boolean(cleanLow) && pLabel === cleanLow);
-      });
-    },
+    (name: string) => Boolean(findFavoriteProduct(profile.favoriteProducts, name)),
     [profile.favoriteProducts]
   );
 
   const handleToggleWatchProduct = useCallback(
-    (item: FlyerItem, targetPrice: number | null) => {
+    (item: FlyerItem, targetPrice: number | null, options?: { keep?: boolean }) => {
       const lowName = item.name.trim().toLowerCase();
       const anatomy = analyzeProductAnatomy(item);
       const cleanLabel = anatomy.cleanName.trim() || item.name.trim();
       const cleanLow = cleanLabel.toLowerCase();
-      const existing = profile.favoriteProducts.find((p) => {
-        const pLabel = p.label.toLowerCase();
-        return pLabel === lowName || pLabel === cleanLow;
-      });
+      const existing =
+        findFavoriteProduct(profile.favoriteProducts, item.name) ??
+        findFavoriteProduct(profile.favoriteProducts, cleanLabel);
+      // « Enregistrer l'alerte » sur un produit déjà suivi change la cible ; avant, ça le retirait.
+      if (existing && options?.keep) {
+        commitProfileImmediately((prev) => ({
+          ...prev,
+          favoriteProducts: prev.favoriteProducts.map((p) => (p.id === existing.id ? { ...p, targetPrice } : p)),
+        }));
+        showToast(
+          targetPrice
+            ? `Alerte enregistrée : « ${existing.label} » à ${formatCAD(targetPrice)} ou moins`
+            : `« ${existing.label} » reste dans tes favoris, sans prix cible`
+        );
+        return;
+      }
       if (existing) {
         commitProfileImmediately((prev) => ({
           ...prev,
@@ -1865,30 +2003,306 @@ export function AppShell() {
     onClearChecked: () => handleResetList("checked"),
     onResetList: (mode: ListResetMode) => handleResetList(mode),
     onAddManualItem: (name: string, aisle: GroceryAisle) =>
-      updateActiveListItems((items) => [
-        {
-          id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          name,
-          merchant: "Ajout manuel",
-          flyerId: null,
-          flyerItemId: null,
-          price: null,
-          originalPrice: null,
-          unitBadge: null,
-          quantity: 1,
-          aisle,
-          checked: false,
-          isPriceMatch: false,
-          priceMatchTargetStore: null,
-          cutoutImageUrl: null,
-          validFrom: null,
-          validTo: null,
-          saleStory: null,
-          notes: null,
-          createdAt: new Date().toISOString(),
+      updateActiveListItems((items) => [buildManualEntry(name, aisle), ...items]),
+  };
+
+  /** Vitrine : retirer un article laisse le temps de se raviser. */
+  const handleRemoveItemWithUndo = (id: string) => {
+    const listId = activeList.id;
+    const at = activeList.items.findIndex((i) => i.id === id);
+    const removed = activeList.items[at];
+    if (!removed) return;
+    listHandlers.onRemoveItem(id);
+    showUndoToast(`${displayProductName({ name: removed.name, brand: null })} : retiré de la liste`, () =>
+      updateProfile((prev) => {
+        const lists = (prev.shoppingLists ?? []).map((l) =>
+          l.id === listId && !l.items.some((i) => i.id === id)
+            ? { ...l, items: [...l.items.slice(0, at), removed, ...l.items.slice(at)] }
+            : l
+        );
+        return { ...prev, shoppingLists: lists, shoppingList: lists.find((l) => l.id === prev.activeListId)?.items ?? prev.shoppingList };
+      })
+    );
+  };
+
+  /** Vitrine : fin de l'épicerie. Le montant va dans Budget, les articles pris sortent de la liste. */
+  const handleFinishTrip = (paid: number | null, keepItems: boolean) => {
+    if (activeList.items.length === 0) return;
+    const { id: listId, items: before, name } = activeList;
+    const entry = tripBudgetEntry(before, name, paid, new Date());
+    updateProfile((prev) => {
+      const lists = (prev.shoppingLists ?? []).map((l) =>
+        l.id === listId ? { ...l, items: keepItems ? applyListReset(l.items, "uncheck") : afterTrip(l.items) } : l
+      );
+      return {
+        ...prev,
+        shoppingLists: lists,
+        shoppingList: lists.find((l) => l.id === prev.activeListId)?.items ?? prev.shoppingList,
+        budgetHistory: [entry, ...prev.budgetHistory],
+      };
+    });
+    setActiveTab("budget");
+    showUndoToast(`${formatCAD(entry.totalSpent)} ajoutés à ton budget`, () =>
+      updateProfile((prev) => {
+        const lists = restoreListItems(prev.shoppingLists ?? [], listId, before);
+        return {
+          ...prev,
+          shoppingLists: lists,
+          shoppingList: lists.find((l) => l.id === prev.activeListId)?.items ?? prev.shoppingList,
+          budgetHistory: prev.budgetHistory.filter((e) => e.id !== entry.id),
+        };
+      })
+    );
+  };
+
+  /** Une épicerie retirée de Budget peut revenir à sa place pendant quelques secondes. */
+  const handleDeleteTripWithUndo = (id: string) => {
+    const before = profile.budgetHistory;
+    const entry = before.find((e) => e.id === id);
+    if (!entry) return;
+    updateProfile((prev) => ({ ...prev, budgetHistory: prev.budgetHistory.filter((e) => e.id !== id) }));
+    showUndoToast(`${formatCAD(entry.totalSpent)} retirés de ton budget`, () =>
+      updateProfile((prev) => {
+        if (prev.budgetHistory.some((e) => e.id === id)) return prev;
+        const history = [...prev.budgetHistory];
+        history.splice(Math.min(before.indexOf(entry), history.length), 0, entry);
+        return { ...prev, budgetHistory: history };
+      })
+    );
+  };
+
+  const addWalletCard = (card: LoyaltyWalletCard) =>
+    updateProfile((prev) => ({ ...prev, loyaltyWallet: [card, ...(prev.loyaltyWallet ?? [])] }));
+
+  /** Une carte retirée peut revenir à sa place pendant quelques secondes. */
+  const handleDeleteCardWithUndo = (id: string) => {
+    const before = profile.loyaltyWallet ?? [];
+    const card = before.find((c) => c.id === id);
+    if (!card) return;
+    updateProfile((prev) => ({ ...prev, loyaltyWallet: (prev.loyaltyWallet ?? []).filter((c) => c.id !== id) }));
+    showUndoToast(`Carte « ${card.label} » retirée`, () =>
+      updateProfile((prev) => {
+        const wallet = [...(prev.loyaltyWallet ?? [])];
+        if (wallet.some((c) => c.id === id)) return prev;
+        wallet.splice(Math.min(before.indexOf(card), wallet.length), 0, card);
+        return { ...prev, loyaltyWallet: wallet };
+      })
+    );
+  };
+
+  /** Un produit scanné qui n'est dans aucune circulaire : il va quand même dans la liste. */
+  const addScannedProduct = (scanned: UnpricedScannedProductInput) => {
+    updateActiveListItems((items) => [
+      {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        name: scanned.name,
+        // Une marque n'est pas un magasin : sans ça, « Kraft » devenait un arrêt du trajet.
+        merchant: MANUAL_MERCHANT,
+        flyerId: null,
+        flyerItemId: null,
+        price: null,
+        originalPrice: null,
+        unitBadge: null,
+        quantity: 1,
+        aisle: scanned.aisle,
+        checked: false,
+        isPriceMatch: false,
+        priceMatchTargetStore: null,
+        cutoutImageUrl: scanned.imageUrl,
+        validFrom: null,
+        validTo: null,
+        saleStory: null,
+        notes: `Code-barres : ${scanned.barcode}`,
+        createdAt: new Date().toISOString(),
+      },
+      ...items,
+    ]);
+    showToast(`Ajouté sans prix à « ${activeList.name} »`);
+  };
+
+  /* ---------- Réglages : gestes communs aux deux fenêtres (Vitrine et les autres styles) ---------- */
+
+  const updateAppearance = (patch: Partial<UserAppearanceSettings>) => {
+    updateProfile((prev) => ({
+      ...prev,
+      appearance: normalizeAppearance({
+        ...normalizeAppearance(prev.appearance),
+        ...patch,
+      }),
+    }));
+    if (patch.sidebarPosition === "hidden") {
+      setShowDesktopDrawer(false);
+    } else if (patch.sidebarPosition === "left" || patch.sidebarPosition === "right") {
+      setShowDesktopDrawer(true);
+    }
+  };
+
+  const changePostalCode = (code: string) => {
+    const clean = code.toUpperCase().replace(/[^A-Z0-9]/g, "");
+    if (/^[A-Z]\d[A-Z]\d[A-Z]\d$/.test(clean)) {
+      updateProfile((prev) => ({ ...prev, postalCode: clean }));
+      setSelectedFlyer(null);
+      setPendingFlyerId(null);
+      setSplitViewActive(false);
+      showToast(`Code postal mis à jour : ${clean}`);
+    } else {
+      showToast("Format invalide (exemple : H2X1Y4)");
+    }
+  };
+
+  const linkSyncCode = async (code: string) => {
+    try {
+      const res = await fetch(`/api/profile?code=${encodeURIComponent(code)}`);
+      if (!res.ok) {
+        return { ok: false, message: "Code introuvable sur le serveur." };
+      }
+      const data = (await res.json()) as { exists: boolean; profile?: UserProfileState };
+      if (data.exists && data.profile) {
+        const merged = {
+          ...mergeProfileDefaults(data.profile),
+          syncLinkedAt: new Date().toISOString(),
+        };
+        serverBaseUpdatedAtRef.current = data.profile.updatedAt;
+        profileRef.current = merged;
+        lastFlushedUpdatedAtRef.current = merged.updatedAt;
+        cloudSyncReadyRef.current = true;
+        setProfile(merged);
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+        const lists = (merged.shoppingLists ?? []).length;
+        return { ok: true, message: `Synchronisé ! ${lists} ${lists > 1 ? "listes chargées" : "liste chargée"}.` };
+      }
+      return { ok: false, message: "Profil introuvable." };
+    } catch {
+      return { ok: false, message: "Erreur de connexion au serveur." };
+    }
+  };
+
+  const importProfile = (raw: Partial<UserProfileState>) => {
+    if (!raw || typeof raw !== "object") {
+      return { ok: false, message: "Format de sauvegarde invalide." };
+    }
+    const merged = mergeProfileDefaults({
+      ...raw,
+      syncCode: profile.syncCode,
+      updatedAt: new Date().toISOString(),
+    });
+    commitProfileImmediately(() => merged, { forceOverwrite: true });
+    showToast("Sauvegarde restaurée avec succès !");
+    return {
+      ok: true,
+      message: `Restauré : ${(merged.shoppingLists ?? []).length} liste(s), ${(merged.loyaltyWallet ?? []).length} carte(s), thème appliqué.`,
+    };
+  };
+
+  const updateAiAccess = async (nextAi: AiAccessConfig) => {
+    // Audit 16 déc. (3.1) : rotation de clé = l'ANCIENNE clé sert de preuve au serveur.
+    const previousAiKey = profileRef.current.aiAccess?.apiKey;
+    const nextProfile: UserProfileState = {
+      ...profileRef.current,
+      aiAccess: nextAi,
+      updatedAt: new Date().toISOString(),
+    };
+    cloudSyncReadyRef.current = true;
+    profileRef.current = nextProfile;
+    lastFlushedUpdatedAtRef.current = nextProfile.updatedAt;
+    setProfile(nextProfile);
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(nextProfile));
+    } catch {
+      // ignore quota errors
+    }
+    if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
+    try {
+      const res = await fetch("/api/profile", {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          ...(previousAiKey && !isMaskedAiApiKey(previousAiKey)
+            ? { "X-Profile-Proof": previousAiKey }
+            : {}),
         },
-        ...items,
-      ]),
+        body: JSON.stringify({
+          ...nextProfile,
+          clientUpdatedAt: serverBaseUpdatedAtRef.current ?? nextProfile.updatedAt,
+          ...(previousAiKey && !isMaskedAiApiKey(previousAiKey)
+            ? { previousAiKey }
+            : {}),
+        }),
+      });
+      if (!res.ok) {
+        showToast("Clé IA enregistrée localement (erreur synchro serveur)");
+        return { ok: false, message: "Erreur de synchronisation Cloud." };
+      }
+      const data = (await res.json()) as { profile?: UserProfileState };
+      if (data?.profile?.updatedAt) {
+        serverBaseUpdatedAtRef.current = data.profile.updatedAt;
+      }
+      showToast(
+        nextAi.enabled
+          ? nextAi.allowWrite
+            ? "Connexion IA active (lecture + écriture) !"
+            : "Connexion IA en lecture seule"
+          : "Connexion IA désactivée"
+      );
+      return { ok: true };
+    } catch {
+      return { ok: false, message: "Impossible de joindre le serveur." };
+    }
+  };
+
+  /** La preuve d'un article de la liste ; Vitrine peut ensuite passer aux autres preuves. */
+  const openListProof = (item: ShoppingListItem) =>
+    setPriceMatchProof({
+      name: item.name,
+      merchant: item.merchant,
+      price: item.price,
+      priceDisplay: item.priceDisplay ?? (item.price !== null ? formatCAD(item.price) : "Voir la circulaire"),
+      cutoutImageUrl: item.cutoutImageUrl,
+      validFrom: item.validFrom,
+      validTo: item.validTo,
+      saleStory: item.saleStory,
+      unitBadge: item.unitBadge,
+      listItemId: item.id,
+    });
+
+  /** Planificateur : tout le panier d'un coup. Les articles sans offre deviennent des rappels sans prix. */
+  const handleAddPlanToList = (picks: Array<{ item: FlyerItem; isPriceMatch: boolean }>, reminders: string[] = []) => {
+    const already = new Set(activeList.items.map((i) => i.flyerItemId));
+    const names = new Set(activeList.items.map((i) => i.name.trim().toLowerCase()));
+    const newPicks = picks.filter((p) => !already.has(p.item.id));
+    const newReminders = reminders.filter((n) => !names.has(n.trim().toLowerCase()));
+    if (newPicks.length + newReminders.length === 0) {
+      showToast(`Tout est déjà dans « ${activeList.name} ».`);
+      return;
+    }
+    updateActiveListItems((items, prev) => [
+      ...newPicks.map((p) =>
+        buildShoppingEntry(p.item, p.isPriceMatch, prev.priceMatchStore, normalizeAppearance(prev.appearance).weightUnit)
+      ),
+      ...newReminders.map((name) => buildManualEntry(name, classifyAisle(name))),
+      ...items,
+    ]);
+    const added = newPicks.length + newReminders.length;
+    showToast(added > 1 ? `${added} articles ajoutés à « ${activeList.name} ».` : `1 article ajouté à « ${activeList.name} ».`);
+  };
+  const plannerProps = {
+    postalCode: profile.postalCode,
+    priceMatchStore: profile.priceMatchStore,
+    weightUnit: appearance.weightUnit,
+    staples: profile.staples,
+    loyaltyCards: profile.loyaltyCards,
+    halalPreference: profile.halalPreference,
+    onUpdateStaples: (next: StapleItem[]) => updateProfile((prev) => ({ ...prev, staples: next })),
+    onToggleLoyaltyCard: (card: LoyaltyProgram) =>
+      updateProfile((prev) => ({
+        ...prev,
+        loyaltyCards: prev.loyaltyCards.includes(card)
+          ? prev.loyaltyCards.filter((c) => c !== card)
+          : [...prev.loyaltyCards, card],
+      })),
+    onToggleHalalPreference: () => updateProfile((prev) => ({ ...prev, halalPreference: !prev.halalPreference })),
+    onSelectItem: (it: FlyerItem) => setSelectedItem(it),
+    onAddToList: handleAddToList,
   };
 
   const containerMaxWidth = getContainerMaxWidthClass(appearance.containerWidth);
@@ -1907,10 +2321,123 @@ export function AppShell() {
 
   const isLiquidGlass = appearance.designStyle === "liquid_glass";
   const isFreshMarket = appearance.designStyle === "fresh_market";
+  const isVitrine = appearance.designStyle === "vitrine";
+  const ProductSheet = isVitrine ? VitrineProduct : ProductModal;
+  const QuickLook = isVitrine ? VitrineQuickLook : OfferQuickLook;
+  const Reader = isVitrine ? VitrineReader : FlyerViewer;
+  const Favorites: ComponentType<FavoritesViewProps> = isVitrine ? VitrineFavorites : FavoritesView;
+
+  // Accueil : mêmes gestes pour la grille classique et pour l'accueil Vitrine.
+  const openFlyerFromHome = (f: FlyerSummary) => {
+    setSelectedFlyer(f);
+    setPendingFlyerId(f.id);
+  };
+  /** Ouvre la circulaire d'un magasin depuis Aubaines ou Recherche ; la fermer y ramène. */
+  const openFlyerFromTab = (f: FlyerSummary) => {
+    const origin = captureReturnPoint();
+    setSplitViewActive(false);
+    openFlyerFromHome(f);
+    setActiveTab("circulaires");
+    setReturnPoint(origin);
+  };
+  const compareFromSearch = (query: string) => {
+    setCompareQuery(query);
+    setCompareResetNonce((n) => n + 1);
+    navigateToTab("comparer");
+  };
+  const goFromSearch = (page: DestinationId) => {
+    if (page === "cartes") setWalletOpen(true);
+    else if (page === "scanner") setScannerOpen(true);
+    else if (page === "reglages") openSettings("theme");
+    else if (page === "secteur") openSettings("sync");
+    else if (page === "aide") setHelpOpen(true);
+    else navigateToTab(page);
+  };
+  const openPromosAisle = (aspect: PromosAspectTab) => {
+    setPromosInitialAspect(aspect);
+    setPromosAspectNonce((n) => n + 1);
+    navigateToTab("promos");
+  };
+  const openSplitFromHome = () => {
+    const first = flyers[0] ?? null;
+    setSplitLeftFlyer(first);
+    setPendingFlyerId(first?.id ?? null);
+    setSplitViewActive(true);
+  };
+  /** Bouton rond des cartes Vitrine : un toucher ajoute, un deuxième retire. */
+  const toggleInList = (it: FlyerItem, options?: { isPriceMatch?: boolean }) => {
+    if (isInList(it.id)) handleRemoveFromListByFlyerItemId(it.id);
+    else handleAddToList(it, options);
+  };
+  const toggleComparableInList = (offer: ComparableOffer, options?: { isPriceMatch?: boolean }) => {
+    if (isInList(offer.id)) handleRemoveFromListByFlyerItemId(offer.id);
+    else handleAddComparableToList(offer, options);
+  };
+
+  const goHome = () => {
+    setMobileMoreOpen(false);
+    setSelectedFlyer(null);
+    setPendingFlyerId(null);
+    setSplitViewActive(false);
+    setActiveTab("circulaires");
+  };
+
+  /** Lecteur Vitrine (une ou deux circulaires) : tout l'écran, les menus du site n'existent plus derrière. */
+  const readerFillsScreen = isVitrine && (isFlyerViewerOpen || (activeTab === "circulaires" && splitViewActive));
+
+  // Vitrine : « / » ou Ctrl+K (Cmd+K sur Mac) ouvre la Recherche de partout, sauf dans un champ,
+  // dans une fenêtre ouverte ou dans le lecteur (où « / » cherche déjà dans la circulaire).
+  useEffect(() => {
+    if (!isVitrine || readerFillsScreen) return;
+    const onKey = (e: KeyboardEvent) => {
+      const combo = (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k";
+      const slash = e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey;
+      if ((!combo && !slash) || e.defaultPrevented || e.repeat) return;
+      const target = e.target as HTMLElement | null;
+      if (slash && (target?.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target?.tagName ?? ""))) return;
+      if (document.querySelector("dialog[open], [role='dialog'], [aria-modal='true']")) return;
+      e.preventDefault();
+      openSearch();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [isVitrine, readerFillsScreen, openSearch]);
+
+  const vitrineNavProps: VitrineNavProps = {
+    activeTab,
+    onNavigate: navigateToTab,
+    onHome: goHome,
+    onSearch: openSearch,
+    searchPreloadProps,
+    onOpenWallet: () => setWalletOpen(true),
+    onOpenScanner: () => setScannerOpen(true),
+    onOpenSettings: () => openSettings("theme"),
+    onOpenSector: () => openSettings("sync"),
+    onOpenHelp: () => setHelpOpen(true),
+    settingsPreloadProps,
+    postalCode: profile.postalCode,
+    synced: Boolean(profile.syncLinkedAt),
+    listUnchecked: listMetrics.unchecked,
+    listTitle: listCounterTitle(activeList.name, listMetrics.unchecked, listMetrics.itemCount),
+    favoritesCount: profile.favoriteProducts.length,
+    cardsCount: (profile.loyaltyWallet ?? []).length,
+    sidePanel:
+      !isFlyerViewerOpen && !splitViewActive && tabHasListDrawer(activeTab)
+        ? { open: showDesktopDrawer, onToggle: () => setShowDesktopDrawer((v) => !v) }
+        : null,
+    moreOpen: mobileMoreOpen,
+    onToggleMore: setMobileMoreOpen,
+  };
 
   return (
-    <div className={`min-h-screen flex flex-col ${isLiquidGlass ? "pb-24 lg:pb-6" : "pb-20 md:pb-6"}`}>
-      {/* Top Navigation Header (hidden on desktop for Verre Liquide which uses the frosted left sidebar) */}
+    <div
+      className={`min-h-screen flex flex-col ${
+        isVitrine ? (readerFillsScreen ? "vt-page-reader" : "") : isLiquidGlass ? "pb-24 lg:pb-6" : "pb-20 md:pb-6"
+      }`}
+    >
+      {/* Top Navigation Header (hidden on desktop for Verre Liquide which uses the frosted left sidebar;
+          absent de Vitrine, qui a son propre menu à gauche et sa barre flottante) */}
+      {!isVitrine && (
       <header
         className={`sticky top-0 z-30 ${
           isLiquidGlass
@@ -2401,15 +2928,19 @@ export function AppShell() {
           </div>
         </div>
       </header>
+      )}
 
       {/* Desktop Spatial Frame (for Verre Liquide: floating frosted left sidebar + fluid main workspace) */}
       <div
         className={
-          isLiquidGlass
+          isVitrine
+            ? `vt-shell ${containerMaxWidth}`
+            : isLiquidGlass
             ? `flex-1 flex flex-col lg:flex-row lg:items-start lg:mx-auto lg:w-full ${containerMaxWidth} lg:gap-4 lg:px-4 lg:pt-3.5`
             : "flex-1 flex flex-col"
         }
       >
+        {isVitrine && !readerFillsScreen && <VitrineSideNav {...vitrineNavProps} />}
         {isLiquidGlass && (
           <aside
             aria-label="Navigation principale"
@@ -2600,7 +3131,9 @@ export function AppShell() {
         {/* Main Content + Desktop Persistent Shopping List Sidebar */}
         <main
           className={
-            isLiquidGlass
+            isVitrine
+              ? "vt-main"
+              : isLiquidGlass
               ? "flex-1 min-w-0 w-full px-3 sm:px-5 lg:px-0 pt-4 sm:pt-5 lg:pt-1"
               : `mx-auto w-full ${containerMaxWidth} flex-1 px-3 sm:px-5 pt-4 sm:pt-5`
           }
@@ -2616,7 +3149,31 @@ export function AppShell() {
             {hydrated && (
             <ErrorBoundary label="cet onglet" resetKey={activeTab}>
             {activeTab === "circulaires" &&
-              (splitViewActive ? (
+              (splitViewActive && isVitrine ? (
+                <VitrineSplit
+                  flyers={flyers}
+                  initialLeftFlyer={effectiveSplitLeftFlyer}
+                  favoriteMerchants={profile.favoriteMerchants}
+                  postalCode={profile.postalCode}
+                  weightUnit={appearance.weightUnit}
+                  showExpiredOnFlyer={appearance.showExpiredOnFlyer}
+                  shoppingListCount={listMetrics.unchecked}
+                  isInList={isInList}
+                  onClose={() => {
+                    setSplitViewActive(false);
+                    setPendingFlyerId(null);
+                  }}
+                  onSelectItem={setSelectedItem}
+                  onAddToList={handleAddToList}
+                  onRemoveFromListByFlyerItemId={handleRemoveFromListByFlyerItemId}
+                  onOpenShoppingList={() => {
+                    setSplitViewActive(false);
+                    setSelectedFlyer(null);
+                    setPendingFlyerId(null);
+                    setActiveTab("liste");
+                  }}
+                />
+              ) : splitViewActive ? (
                 <SplitFlyerView
                   flyers={flyers}
                   initialLeftFlyer={effectiveSplitLeftFlyer}
@@ -2632,7 +3189,7 @@ export function AppShell() {
                   onRemoveFromListByFlyerItemId={handleRemoveFromListByFlyerItemId}
                 />
               ) : effectiveSelectedFlyer ? (
-                <FlyerViewer
+                <Reader
                   key={`${effectiveSelectedFlyer.id}:${
                     flyerFocus && flyerFocus.flyerId === effectiveSelectedFlyer.id
                       ? flyerFocus.nonce
@@ -2722,6 +3279,28 @@ export function AppShell() {
                   }}
                 />
               ) : (
+                isVitrine ? (
+                <VitrineHome
+                  flyers={flyers}
+                  loading={flyersLoading}
+                  postalCode={profile.postalCode}
+                  favoriteMerchants={profile.favoriteMerchants}
+                  halalPreference={Boolean(profile.halalPreference)}
+                  weightUnit={appearance.weightUnit}
+                  gridStyle={appearance.flyerGridStyle}
+                  showTopDeals={appearance.showTopDealsStrip}
+                  showRecords={appearance.showRecordsStrip}
+                  isInList={isInList}
+                  onOpenFlyer={openFlyerFromHome}
+                  onToggleFavoriteMerchant={handleToggleFavoriteMerchant}
+                  onRefresh={() => loadFlyers(profile.postalCode, true)}
+                  onSelectAisle={openPromosAisle}
+                  onOpenSplitView={openSplitFromHome}
+                  onSelectItem={(it) => setSelectedItem(it)}
+                  onToggleList={toggleInList}
+                  onStatsUpdated={setDbStats}
+                />
+                ) : (
                 <div className={densityStackClass}>
                   <FlyerGrid
                     flyers={flyers}
@@ -2731,10 +3310,7 @@ export function AppShell() {
                     designStyle={appearance.designStyle}
                     gridStyle={appearance.flyerGridStyle}
                     density={appearance.density}
-                    onOpenFlyer={(f) => {
-                      setSelectedFlyer(f);
-                      setPendingFlyerId(f.id);
-                    }}
+                    onOpenFlyer={openFlyerFromHome}
                     onToggleFavoriteMerchant={handleToggleFavoriteMerchant}
                     onRefresh={() => loadFlyers(profile.postalCode, true)}
                     onQuickSearch={(q) => {
@@ -2742,17 +3318,8 @@ export function AppShell() {
                       setCompareResetNonce((n) => n + 1);
                       setActiveTab("comparer");
                     }}
-                    onSelectAisle={(aspect) => {
-                      setPromosInitialAspect(aspect);
-                      setPromosAspectNonce((n) => n + 1);
-                      navigateToTab("promos");
-                    }}
-                    onOpenSplitView={() => {
-                      const first = flyers[0] ?? null;
-                      setSplitLeftFlyer(first);
-                      setPendingFlyerId(first?.id ?? null);
-                      setSplitViewActive(true);
-                    }}
+                    onSelectAisle={openPromosAisle}
+                    onOpenSplitView={openSplitFromHome}
                   />
                   {appearance.uiMode === "epure" ? (
                     <div className="qc-card p-4 sm:p-5 bg-white flex flex-wrap items-center justify-between gap-3">
@@ -2809,130 +3376,149 @@ export function AppShell() {
                     </>
                   )}
                 </div>
+                )
               ))}
 
             <TabPanel tab="promos" activeTab={activeTab} visited={visitedTabs}>
-              <PromosView
-                postalCode={profile.postalCode}
-                defaultHalal={profile.halalPreference}
-                defaultTimingFilter={appearance.defaultTimingFilter}
-                defaultSort={appearance.defaultPromosSort}
-                initialAspect={promosInitialAspect}
-                aspectResetKey={promosAspectNonce}
-                weightUnit={appearance.weightUnit}
-                onChangeWeightUnit={handleChangeWeightUnit}
-                favoriteMerchants={profile.favoriteMerchants}
-                favoriteProducts={profile.favoriteProducts}
-                flyers={flyers}
-                isInList={isInList}
-                isWatched={isWatchedProduct}
-                onSelectItem={(it) => setSelectedItem(it)}
-                onOpenInFlyer={(offer) => void openOfferInFlyer(offer)}
-                onAddToList={(it) => handleAddToList(it)}
-                onToggleWatch={handleToggleWatchProduct}
-                onOpenFlyer={(f) => {
-                  setSplitViewActive(false);
-                  setSelectedFlyer(f);
-                  setPendingFlyerId(f.id);
-                  setActiveTab("circulaires");
-                }}
-                onNavigateToFavorites={() => navigateToTab("favoris")}
-              />
+              {isVitrine ? (
+                <VitrineDeals
+                  postalCode={profile.postalCode}
+                  defaultHalal={profile.halalPreference}
+                  defaultTimingFilter={appearance.defaultTimingFilter}
+                  defaultSort={appearance.defaultPromosSort}
+                  initialAspect={promosInitialAspect}
+                  aspectResetKey={promosAspectNonce}
+                  weightUnit={appearance.weightUnit}
+                  onChangeWeightUnit={handleChangeWeightUnit}
+                  favoriteMerchants={profile.favoriteMerchants}
+                  favoriteProducts={profile.favoriteProducts}
+                  flyers={flyers}
+                  isInList={isInList}
+                  onSelectItem={(it) => setSelectedItem(it)}
+                  onToggleList={toggleInList}
+                  onOpenInFlyer={(offer) => void openOfferInFlyer(offer)}
+                  onOpenFlyer={openFlyerFromTab}
+                  onNavigateToFavorites={() => navigateToTab("favoris")}
+                />
+              ) : (
+                <PromosView
+                  postalCode={profile.postalCode}
+                  defaultHalal={profile.halalPreference}
+                  defaultTimingFilter={appearance.defaultTimingFilter}
+                  defaultSort={appearance.defaultPromosSort}
+                  initialAspect={promosInitialAspect}
+                  aspectResetKey={promosAspectNonce}
+                  weightUnit={appearance.weightUnit}
+                  onChangeWeightUnit={handleChangeWeightUnit}
+                  favoriteMerchants={profile.favoriteMerchants}
+                  favoriteProducts={profile.favoriteProducts}
+                  flyers={flyers}
+                  isInList={isInList}
+                  isWatched={isWatchedProduct}
+                  onSelectItem={(it) => setSelectedItem(it)}
+                  onOpenInFlyer={(offer) => void openOfferInFlyer(offer)}
+                  onAddToList={(it) => handleAddToList(it)}
+                  onToggleWatch={handleToggleWatchProduct}
+                  onOpenFlyer={openFlyerFromTab}
+                  onNavigateToFavorites={() => navigateToTab("favoris")}
+                />
+              )}
             </TabPanel>
 
             <TabPanel tab="comparer" activeTab={activeTab} visited={visitedTabs}>
-              <CompareView
-                key={`cmp-${compareResetNonce}`}
-                postalCode={profile.postalCode}
-                initialQuery={compareQuery}
-                onQueryChange={(q) => setCompareQuery(q)}
-                priceMatchStore={profile.priceMatchStore}
-                defaultTimingFilter={appearance.defaultTimingFilter}
-                defaultSort={appearance.defaultCompareSort}
-                weightUnit={appearance.weightUnit}
-                onChangeWeightUnit={handleChangeWeightUnit}
-                loyaltyCards={profile.loyaltyCards}
-                flyers={flyers}
-                favoriteMerchants={profile.favoriteMerchants}
-                customStoreFilters={profile.customStoreFilters ?? []}
-                onSaveCustomStoreFilter={handleSaveCustomStoreFilter}
-                onDeleteCustomStoreFilter={handleDeleteCustomStoreFilter}
-                isInList={isInList}
-                isWatched={isWatchedProduct}
-                onSelectItem={(it) => setSelectedItem(it)}
-                onAddToList={handleAddToList}
-                onToggleWatch={handleToggleWatchProduct}
-                onPeekOffers={(offers, index, title) => openQuickLook(offers, index, { title })}
-                onOpenInFlyer={(offer) => void openOfferInFlyer(offer)}
-              />
+              {isVitrine ? (
+                <VitrineCompare
+                  key={`cmp-${compareResetNonce}`}
+                  postalCode={profile.postalCode}
+                  initialQuery={compareQuery}
+                  onQueryChange={(q) => setCompareQuery(q)}
+                  priceMatchStore={profile.priceMatchStore}
+                  defaultTimingFilter={appearance.defaultTimingFilter}
+                  defaultSort={appearance.defaultCompareSort}
+                  weightUnit={appearance.weightUnit}
+                  onChangeWeightUnit={handleChangeWeightUnit}
+                  flyers={flyers}
+                  favoriteMerchants={profile.favoriteMerchants}
+                  customStoreFilters={profile.customStoreFilters ?? []}
+                  onSaveCustomStoreFilter={handleSaveCustomStoreFilter}
+                  onDeleteCustomStoreFilter={handleDeleteCustomStoreFilter}
+                  isInList={isInList}
+                  onSelectItem={(it) => setSelectedItem(it)}
+                  onAddToList={handleAddToList}
+                  onToggleList={toggleInList}
+                  onPeekOffers={(offers, index, title) => openQuickLook(offers, index, { title })}
+                />
+              ) : (
+                <CompareView
+                  key={`cmp-${compareResetNonce}`}
+                  postalCode={profile.postalCode}
+                  initialQuery={compareQuery}
+                  onQueryChange={(q) => setCompareQuery(q)}
+                  priceMatchStore={profile.priceMatchStore}
+                  defaultTimingFilter={appearance.defaultTimingFilter}
+                  defaultSort={appearance.defaultCompareSort}
+                  weightUnit={appearance.weightUnit}
+                  onChangeWeightUnit={handleChangeWeightUnit}
+                  loyaltyCards={profile.loyaltyCards}
+                  flyers={flyers}
+                  favoriteMerchants={profile.favoriteMerchants}
+                  customStoreFilters={profile.customStoreFilters ?? []}
+                  onSaveCustomStoreFilter={handleSaveCustomStoreFilter}
+                  onDeleteCustomStoreFilter={handleDeleteCustomStoreFilter}
+                  isInList={isInList}
+                  isWatched={isWatchedProduct}
+                  onSelectItem={(it) => setSelectedItem(it)}
+                  onAddToList={handleAddToList}
+                  onToggleWatch={handleToggleWatchProduct}
+                  onPeekOffers={(offers, index, title) => openQuickLook(offers, index, { title })}
+                  onOpenInFlyer={(offer) => void openOfferInFlyer(offer)}
+                />
+              )}
             </TabPanel>
 
             <TabPanel tab="planificateur" activeTab={activeTab} visited={visitedTabs}>
-              <PlannerView
-                postalCode={profile.postalCode}
-                priceMatchStore={profile.priceMatchStore}
-                weightUnit={appearance.weightUnit}
-                staples={profile.staples}
-                loyaltyCards={profile.loyaltyCards}
-                halalPreference={profile.halalPreference}
-                onUpdateStaples={(next) =>
-                  updateProfile((prev) => ({ ...prev, staples: next }))
-                }
-                onToggleLoyaltyCard={(card: LoyaltyProgram) =>
-                  updateProfile((prev) => ({
-                    ...prev,
-                    loyaltyCards: prev.loyaltyCards.includes(card)
-                      ? prev.loyaltyCards.filter((c) => c !== card)
-                      : [...prev.loyaltyCards, card],
-                  }))
-                }
-                onToggleHalalPreference={() =>
-                  updateProfile((prev) => ({
-                    ...prev,
-                    halalPreference: !prev.halalPreference,
-                  }))
-                }
-                onAddAllBestToList={(picks) => {
-                  updateActiveListItems((items, prev) => {
-                    const existingIds = new Set(
-                      items
-                        .map((i) => i.flyerItemId)
-                        .filter((id): id is number => id !== null)
-                    );
-                    const additions = picks
-                      .filter((p) => !existingIds.has(p.item.id))
-                      .map((p) =>
-                        buildShoppingEntry(
-                          p.item,
-                          p.isPriceMatch,
-                          prev.priceMatchStore,
-                          normalizeAppearance(prev.appearance).weightUnit
-                        )
-                      );
-                    return [...additions, ...items];
-                  });
-                  showToast(`${picks.length} meilleurs prix envoyés dans « ${activeList.name} » !`);
-                }}
-                onSelectItem={(it) => setSelectedItem(it)}
-                onAddToList={handleAddToList}
-              />
+              {isVitrine ? (
+                <VitrinePlanner
+                  {...plannerProps}
+                  onAddPlanToList={handleAddPlanToList}
+                  isInList={isInList}
+                  onToggleList={toggleInList}
+                  onOpenList={() => navigateToTab("liste")}
+                />
+              ) : (
+                <PlannerView {...plannerProps} onAddAllBestToList={handleAddPlanToList} />
+              )}
             </TabPanel>
 
             <TabPanel tab="liste" activeTab={activeTab} visited={visitedTabs}>
-              <div className="max-w-3xl mx-auto">
-                <ShoppingListView
+              {isVitrine ? (
+                <VitrineList
                   priceMatchStore={profile.priceMatchStore}
                   weightUnit={appearance.weightUnit}
                   {...listHandlers}
-                  onOpenPriceMatch={(proof) => setPriceMatchProof(proof)}
+                  onRemoveItem={handleRemoveItemWithUndo}
+                  onOpenProof={openListProof}
                   onOpenScanner={() => setScannerOpen(true)}
-                  onArchiveBasket={handleArchiveCurrentBasket}
+                  onPeek={(offer) => openQuickLook([offer], 0)}
+                  onBrowseDeals={() => navigateToTab("promos")}
+                  onFinishTrip={handleFinishTrip}
                 />
-              </div>
+              ) : (
+                <div className="max-w-3xl mx-auto">
+                  <ShoppingListView
+                    priceMatchStore={profile.priceMatchStore}
+                    weightUnit={appearance.weightUnit}
+                    {...listHandlers}
+                    onOpenPriceMatch={(proof) => setPriceMatchProof(proof)}
+                    onOpenScanner={() => setScannerOpen(true)}
+                    onArchiveBasket={handleArchiveCurrentBasket}
+                  />
+                </div>
+              )}
             </TabPanel>
 
             <TabPanel tab="favoris" activeTab={activeTab} visited={visitedTabs}>
-              <FavoritesView
+              <Favorites
                 postalCode={profile.postalCode}
                 priceMatchStore={profile.priceMatchStore}
                 defaultTimingFilter={appearance.defaultTimingFilter}
@@ -2947,6 +3533,8 @@ export function AppShell() {
                 favoriteMerchants={profile.favoriteMerchants}
                 favoriteProducts={profile.favoriteProducts}
                 isInList={isInList}
+                onToggleList={toggleInList}
+                onAddAllToList={(items) => handleAddPlanToList(items.map((item) => ({ item, isPriceMatch: false })))}
                 focusFavoriteId={favoritesFocusId}
                 onPeekOffers={(offers, index, ctx) =>
                   openQuickLook(offers, index, {
@@ -3103,32 +3691,63 @@ export function AppShell() {
               />
             </TabPanel>
 
-            <TabPanel tab="budget" activeTab={activeTab} visited={visitedTabs}>
-              <BudgetView
-                weeklyBudgetTarget={profile.weeklyBudgetTarget}
-                budgetHistory={profile.budgetHistory}
-                currentListEstimatedTotal={listMetrics.total}
-                currentListSavings={listMetrics.savings}
-                currentPriceMatchCount={listMetrics.pmCount}
-                currentItemCount={activeList.items.length}
-                activeListName={activeList.name}
-                activeListBreakdown={{
-                  flyerSavings: Math.max(0, listMetrics.savings - listMetrics.couponSavings),
-                  couponSavings: listMetrics.couponSavings,
-                }}
-                allListsSummary={allListsMetrics}
-                onChangeBudgetTarget={(target) => {
-                  updateProfile((prev) => ({ ...prev, weeklyBudgetTarget: target }));
-                  showToast(`Objectif budget : ${formatCAD(target)} / sem.`);
-                }}
-                onArchiveCurrentBasket={handleArchiveCurrentBasket}
-                onDeleteEntry={(id) =>
-                  updateProfile((prev) => ({
-                    ...prev,
-                    budgetHistory: prev.budgetHistory.filter((e) => e.id !== id),
-                  }))
-                }
+            <TabPanel tab="recherche" activeTab={activeTab} visited={visitedTabs}>
+              <VitrineSearch
+                postalCode={profile.postalCode}
+                flyers={flyers}
+                favoriteMerchants={profile.favoriteMerchants}
+                favoriteProducts={profile.favoriteProducts}
+                weightUnit={appearance.weightUnit}
+                focusNonce={searchFocusNonce}
+                isInList={isInList}
+                onSelectItem={(it) => setSelectedItem(it)}
+                onToggleList={toggleInList}
+                onToggleFavoriteMerchant={handleToggleFavoriteMerchant}
+                onOpenFlyer={openFlyerFromTab}
+                onCompare={compareFromSearch}
+                onGo={goFromSearch}
               />
+            </TabPanel>
+
+            <TabPanel tab="budget" activeTab={activeTab} visited={visitedTabs}>
+              {isVitrine ? (
+                <VitrineBudget
+                  weeklyBudgetTarget={profile.weeklyBudgetTarget}
+                  budgetHistory={profile.budgetHistory}
+                  lists={shoppingLists}
+                  activeListId={activeList.id}
+                  onChangeBudgetTarget={(target) => updateProfile((prev) => ({ ...prev, weeklyBudgetTarget: target }))}
+                  onFinishTrip={handleFinishTrip}
+                  onDeleteEntry={handleDeleteTripWithUndo}
+                  onOpenList={() => navigateToTab("liste")}
+                />
+              ) : (
+                <BudgetView
+                  weeklyBudgetTarget={profile.weeklyBudgetTarget}
+                  budgetHistory={profile.budgetHistory}
+                  currentListEstimatedTotal={listMetrics.total}
+                  currentListSavings={listMetrics.savings}
+                  currentPriceMatchCount={listMetrics.pmCount}
+                  currentItemCount={activeList.items.length}
+                  activeListName={activeList.name}
+                  activeListBreakdown={{
+                    flyerSavings: Math.max(0, listMetrics.savings - listMetrics.couponSavings),
+                    couponSavings: listMetrics.couponSavings,
+                  }}
+                  allListsSummary={allListsMetrics}
+                  onChangeBudgetTarget={(target) => {
+                    updateProfile((prev) => ({ ...prev, weeklyBudgetTarget: target }));
+                    showToast(`Objectif budget : ${formatCAD(target)} / sem.`);
+                  }}
+                  onArchiveCurrentBasket={handleArchiveCurrentBasket}
+                  onDeleteEntry={(id) =>
+                    updateProfile((prev) => ({
+                      ...prev,
+                      budgetHistory: prev.budgetHistory.filter((e) => e.id !== id),
+                    }))
+                  }
+                />
+              )}
             </TabPanel>
             </ErrorBoundary>
             )}
@@ -3138,16 +3757,31 @@ export function AppShell() {
           {showSidePanel && (
             <aside
               className={`hidden ${
-                isLiquidGlass ? "min-[1440px]:block w-[320px] top-4" : "xl:block w-[340px] top-20"
-              } shrink-0 sticky max-h-[calc(100vh-6rem)] overflow-y-auto pr-0.5`}
+                isVitrine
+                  ? "min-[1440px]:block w-[320px] top-4"
+                  : `${isLiquidGlass ? "min-[1440px]:block w-[320px] top-4" : "xl:block w-[340px] top-20"} max-h-[calc(100vh-6rem)] overflow-y-auto pr-0.5`
+              } shrink-0 sticky`}
             >
-              <ShoppingListView
-                compact
-                priceMatchStore={profile.priceMatchStore}
-                weightUnit={appearance.weightUnit}
-                {...listHandlers}
-                onOpenPriceMatch={(proof) => setPriceMatchProof(proof)}
-              />
+              {isVitrine ? (
+                <VitrineListPanel
+                  lists={shoppingLists}
+                  activeListId={activeList.id}
+                  weightUnit={appearance.weightUnit}
+                  onSelectList={handleSelectList}
+                  onToggleChecked={listHandlers.onToggleChecked}
+                  onChangeQty={listHandlers.onChangeQty}
+                  onRemoveItem={handleRemoveItemWithUndo}
+                  onOpenList={() => navigateToTab("liste")}
+                />
+              ) : (
+                <ShoppingListView
+                  compact
+                  priceMatchStore={profile.priceMatchStore}
+                  weightUnit={appearance.weightUnit}
+                  {...listHandlers}
+                  onOpenPriceMatch={(proof) => setPriceMatchProof(proof)}
+                />
+              )}
             </aside>
           )}
         </div>
@@ -3185,7 +3819,7 @@ export function AppShell() {
             <strong className="text-[#535C57]">CirculaireQC</strong> est un outil personnel et
             indépendant de consultation et de comparaison des circulaires d&apos;épicerie au Québec.
             Non affilié aux bannières mentionnées (Maxi, Super C, IGA, Metro, Provigo, Walmart,
-            Adonis, Costco, etc.) — marques déposées de leurs propriétaires respectifs.
+            Adonis, Costco, etc.) : ce sont les marques déposées de leurs propriétaires respectifs.
           </p>
           <p className="shrink-0 text-[#535C57] font-medium">
             Aucun mot de passe, NIP ni renseignement bancaire demandé.
@@ -3196,6 +3830,9 @@ export function AppShell() {
       </div>
 
       {/* Mobile Bottom Navigation Bar (Verre Liquide = floating translucent pill dock; Marché Frais = soft basil pill indicator) */}
+      {isVitrine ? (
+        !readerFillsScreen && <VitrineDock {...vitrineNavProps} />
+      ) : (
       <nav
         aria-label="Navigation mobile"
         data-testid="mobile-bottom-nav"
@@ -3363,9 +4000,10 @@ export function AppShell() {
           </div>
         )}
       </nav>
+      )}
 
       {/* Mobile Plus Menu Sheet */}
-      {mobileMoreOpen && (
+      {mobileMoreOpen && !isVitrine && (
         <div
           className="lg:hidden fixed inset-0 z-40 flex items-end bg-black/40 backdrop-blur-[1px]"
           onClick={() => setMobileMoreOpen(false)}
@@ -3470,7 +4108,7 @@ export function AppShell() {
       {/* Product Analytics Modal */}
       {productModalMounted && (
       <ErrorBoundary label="Fiche produit" onClose={() => setSelectedItem(null)}>
-      <ProductModal
+      <ProductSheet
         key={selectedItem?.id ?? "none"}
         item={selectedItem}
         postalCode={profile.postalCode}
@@ -3480,6 +4118,7 @@ export function AppShell() {
         analyticsViewStyle={profile.analyticsViewStyle ?? "courbe"}
         onChangeAnalyticsViewStyle={(style) => {
           updateProfile((prev) => ({ ...prev, analyticsViewStyle: style }));
+          if (isVitrine) return;
           showToast(
             `Affichage stats : ${
               style === "essentiel" ? "Essentiel (/10)" : style === "expert" ? "Expert (Courbe escalier)" : "Courbe classique"
@@ -3489,8 +4128,8 @@ export function AppShell() {
         isInList={isInList}
         isWatched={isWatchedProduct}
         onClose={() => setSelectedItem(null)}
-        onAddToList={handleAddToList}
-        onAddComparableToList={handleAddComparableToList}
+        onAddToList={isVitrine ? toggleInList : handleAddToList}
+        onAddComparableToList={isVitrine ? toggleComparableInList : handleAddComparableToList}
         onToggleWatch={handleToggleWatchProduct}
         onOpenPriceMatch={(proof) => setPriceMatchProof(proof)}
         onPeekOffers={(offers, index, reference) =>
@@ -3507,8 +4146,9 @@ export function AppShell() {
       )}
 
       {/* V4.3 : Aperçu d'offre universel (photo, format, pourquoi cette suggestion, saut au circulaire) */}
+      {quickLookMounted && (
       <ErrorBoundary label="Aperçu de l'offre" onClose={() => setQuickLook(null)}>
-        <OfferQuickLook
+        <QuickLook
           state={quickLook}
           postalCode={profile.postalCode}
           weightUnit={appearance.weightUnit}
@@ -3540,20 +4180,72 @@ export function AppShell() {
           }}
         />
       </ErrorBoundary>
+      )}
 
       {/* Fullscreen Cashier Proof (Imbattable) */}
-      <PriceMatchSheet
-        proof={priceMatchProof}
-        targetStore={profile.priceMatchStore}
-        weightUnit={appearance.weightUnit}
-        onClose={() => setPriceMatchProof(null)}
-      />
+      {!isVitrine ? (
+        <PriceMatchSheet
+          proof={priceMatchProof}
+          targetStore={profile.priceMatchStore}
+          weightUnit={appearance.weightUnit}
+          onClose={() => setPriceMatchProof(null)}
+        />
+      ) : (
+        priceMatchProof && (
+          <VitrineProof
+            key={priceMatchProof.listItemId ?? priceMatchProof.name}
+            proof={priceMatchProof}
+            items={activeList.items}
+            targetStore={profile.priceMatchStore}
+            weightUnit={appearance.weightUnit}
+            onAccepted={(item) => {
+              if (!item.checked) listHandlers.onToggleChecked(item.id);
+            }}
+            onRefused={(item) => {
+              listHandlers.onTogglePriceMatch(item.id);
+              showToast(`Refusé : on le remet au prix de ${item.merchant}`);
+            }}
+            onOpenInFlyer={(offer) => {
+              setPriceMatchProof(null);
+              void openOfferInFlyer(offer);
+            }}
+            onClose={() => setPriceMatchProof(null)}
+          />
+        )
+      )}
 
       {/* Audit 16 déc. 2026 (4.D1) : Guide & aide (FAQ + signalement), atteignable partout. */}
-      {helpOpen && <HelpModal open={helpOpen} onClose={() => setHelpOpen(false)} />}
+      {helpOpen &&
+        (isVitrine ? (
+          <VitrineHelp onClose={() => setHelpOpen(false)} />
+        ) : (
+          <HelpModal open={helpOpen} onClose={() => setHelpOpen(false)} />
+        ))}
 
       {/* Barcode Scanner Modal — protégé par un coupe-circuit local (V3.5 P0-1 + V4.4) */}
-      {scannerMounted && (
+      {isVitrine
+        ? scannerOpen && (
+            <ErrorBoundary label="Scanner" onClose={() => setScannerOpen(false)}>
+              <VitrineScanner
+                postalCode={profile.postalCode}
+                priceMatchStore={profile.priceMatchStore}
+                weightUnit={appearance.weightUnit}
+                shoppingListItems={activeList.items}
+                isInList={isInList}
+                isWatched={isWatchedProduct}
+                onToggleList={toggleInList}
+                onAddUnpricedProduct={addScannedProduct}
+                onToggleListItemChecked={listHandlers.onToggleChecked}
+                onToggleWatch={handleToggleWatchProduct}
+                onSelectItem={(it) => setSelectedItem(it)}
+                onOpenPriceMatch={setPriceMatchProof}
+                onOpenInFlyer={(offer) => void openOfferInFlyer(offer)}
+                onOpenInCompare={compareFromSearch}
+                onClose={() => setScannerOpen(false)}
+              />
+            </ErrorBoundary>
+          )
+        : scannerMounted && (
       <ErrorBoundary label="Scanner code-barres" onClose={() => setScannerOpen(false)}>
       <BarcodeScannerModal
         open={scannerOpen}
@@ -3564,33 +4256,7 @@ export function AppShell() {
         isWatched={isWatchedProduct}
         onClose={() => setScannerOpen(false)}
         onAddToList={handleAddToList}
-        onAddUnpricedProduct={(scanned) => {
-          updateActiveListItems((items) => [
-            {
-              id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-              name: scanned.name,
-              merchant: scanned.brand || "Produit scanné",
-              flyerId: null,
-              flyerItemId: null,
-              price: null,
-              originalPrice: null,
-              unitBadge: null,
-              quantity: 1,
-              aisle: scanned.aisle,
-              checked: false,
-              isPriceMatch: false,
-              priceMatchTargetStore: null,
-              cutoutImageUrl: scanned.imageUrl,
-              validFrom: null,
-              validTo: null,
-              saleStory: null,
-              notes: `Code-barres : ${scanned.barcode}`,
-              createdAt: new Date().toISOString(),
-            },
-            ...items,
-          ]);
-          showToast(`Ajouté sans prix à « ${activeList.name} »`);
-        }}
+        onAddUnpricedProduct={addScannedProduct}
         onToggleListItemChecked={listHandlers.onToggleChecked}
         onToggleWatch={handleToggleWatchProduct}
         onOpenPriceMatch={(proof) => {
@@ -3598,41 +4264,65 @@ export function AppShell() {
           setPriceMatchProof(proof);
         }}
         onOpenInFlyer={(offer) => void openOfferInFlyer(offer)}
-        onOpenInCompare={(q) => {
-          setCompareQuery(q);
-          setCompareResetNonce((n) => n + 1);
-          navigateToTab("comparer");
-        }}
+        onOpenInCompare={compareFromSearch}
       />
       </ErrorBoundary>
       )}
 
       {/* Loyalty Cards Wallet Modal (#9) */}
-      {walletMounted && (
-      <LoyaltyWalletModal
-        open={walletOpen}
-        syncLinked={Boolean(profile.syncLinkedAt)}
-        cards={profile.loyaltyWallet ?? []}
-        onClose={() => setWalletOpen(false)}
-        onAddCard={(card: LoyaltyWalletCard) => {
-          updateProfile((prev) => ({
-            ...prev,
-            loyaltyWallet: [card, ...(prev.loyaltyWallet ?? [])],
-          }));
-          showToast(`Carte « ${card.label} » ajoutée au portefeuille !`);
-        }}
-        onDeleteCard={(cardId: string) => {
-          updateProfile((prev) => ({
-            ...prev,
-            loyaltyWallet: (prev.loyaltyWallet ?? []).filter((c) => c.id !== cardId),
-          }));
-          showToast("Carte retirée du portefeuille");
-        }}
-      />
-      )}
+      {isVitrine
+        ? walletOpen && (
+            <VitrineWallet
+              cards={profile.loyaltyWallet ?? []}
+              syncLinked={Boolean(profile.syncLinkedAt)}
+              onAddCard={addWalletCard}
+              onDeleteCard={handleDeleteCardWithUndo}
+              onClose={() => setWalletOpen(false)}
+            />
+          )
+        : walletMounted && (
+            <LoyaltyWalletModal
+              open={walletOpen}
+              syncLinked={Boolean(profile.syncLinkedAt)}
+              cards={profile.loyaltyWallet ?? []}
+              onClose={() => setWalletOpen(false)}
+              onAddCard={(card: LoyaltyWalletCard) => {
+                addWalletCard(card);
+                showToast(`Carte « ${card.label} » ajoutée au portefeuille !`);
+              }}
+              onDeleteCard={(cardId: string) => {
+                updateProfile((prev) => ({
+                  ...prev,
+                  loyaltyWallet: (prev.loyaltyWallet ?? []).filter((c) => c.id !== cardId),
+                }));
+                showToast("Carte retirée du portefeuille");
+              }}
+            />
+          )}
 
       {/* Comprehensive Settings & Personalization Modal */}
-      {settingsMounted && (
+      {isVitrine
+        ? settingsOpen && (
+            <VitrineSettings
+              key={settingsSection}
+              initialSection={settingsSection}
+              profile={profile}
+              appearance={appearance}
+              deviceNavPrefs={deviceNavPrefs}
+              dbStats={dbStats}
+              onUpdateAppearance={updateAppearance}
+              onUpdatePrefs={(patch) => updateProfile((prev) => ({ ...prev, ...patch }))}
+              onChangeDeviceNavPrefs={handleChangeDeviceNavPrefs}
+              onChangePostalCode={changePostalCode}
+              onLinkSyncCode={linkSyncCode}
+              onImportProfileJson={importProfile}
+              onUpdateAiAccess={updateAiAccess}
+              onUndoable={showUndoToast}
+              onOpenHelp={() => setHelpOpen(true)}
+              onClose={() => setSettingsOpen(false)}
+            />
+          )
+        : settingsMounted && (
       <SettingsModal
         key={settingsOpen ? `open-${settingsSection}` : "closed"}
         open={settingsOpen}
@@ -3643,20 +4333,7 @@ export function AppShell() {
         onChangeDeviceNavPrefs={handleChangeDeviceNavPrefs}
         dbStats={dbStats}
         onClose={() => setSettingsOpen(false)}
-        onUpdateAppearance={(patch) => {
-          updateProfile((prev) => ({
-            ...prev,
-            appearance: normalizeAppearance({
-              ...normalizeAppearance(prev.appearance),
-              ...patch,
-            }),
-          }));
-          if (patch.sidebarPosition === "hidden") {
-            setShowDesktopDrawer(false);
-          } else if (patch.sidebarPosition === "left" || patch.sidebarPosition === "right") {
-            setShowDesktopDrawer(true);
-          }
-        }}
+        onUpdateAppearance={updateAppearance}
         onResetAppearance={() => {
           updateProfile((prev) => ({
             ...prev,
@@ -3688,18 +4365,7 @@ export function AppShell() {
         onChangeBudgetTarget={(target) => {
           updateProfile((prev) => ({ ...prev, weeklyBudgetTarget: target }));
         }}
-        onChangePostalCode={(code) => {
-          const clean = code.toUpperCase().replace(/[^A-Z0-9]/g, "");
-          if (/^[A-Z]\d[A-Z]\d[A-Z]\d$/.test(clean)) {
-            updateProfile((prev) => ({ ...prev, postalCode: clean }));
-            setSelectedFlyer(null);
-            setPendingFlyerId(null);
-            setSplitViewActive(false);
-            showToast(`Code postal mis à jour : ${clean}`);
-          } else {
-            showToast("Format invalide (exemple : H2X1Y4)");
-          }
-        }}
+        onChangePostalCode={changePostalCode}
         onChangePriceMatchStore={(store) => {
           updateProfile((prev) => ({ ...prev, priceMatchStore: store }));
           showToast(`Magasin Imbattable : ${store}`);
@@ -3716,34 +4382,7 @@ export function AppShell() {
             }`
           );
         }}
-        onLinkSyncCode={async (code) => {
-          try {
-            const res = await fetch(`/api/profile?code=${encodeURIComponent(code)}`);
-            if (!res.ok) {
-              return { ok: false, message: "Code introuvable sur le serveur." };
-            }
-            const data = (await res.json()) as { exists: boolean; profile?: UserProfileState };
-            if (data.exists && data.profile) {
-              const merged = {
-                ...mergeProfileDefaults(data.profile),
-                syncLinkedAt: new Date().toISOString(),
-              };
-              serverBaseUpdatedAtRef.current = data.profile.updatedAt;
-              profileRef.current = merged;
-              lastFlushedUpdatedAtRef.current = merged.updatedAt;
-              cloudSyncReadyRef.current = true;
-              setProfile(merged);
-              localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
-              return {
-                ok: true,
-                message: `Synchronisé ! ${(merged.shoppingLists ?? []).length} liste(s) chargée(s).`,
-              };
-            }
-            return { ok: false, message: "Profil introuvable." };
-          } catch {
-            return { ok: false, message: "Erreur de connexion au serveur." };
-          }
-        }}
+        onLinkSyncCode={linkSyncCode}
         onRunBatchSync={async () => {
           try {
             const res = await fetch("/api/sync-flyers", {
@@ -3777,77 +4416,8 @@ export function AppShell() {
             return { ok: false, message: "Erreur lors de la collecte des circulaires." };
           }
         }}
-        onImportProfileJson={(raw) => {
-          if (!raw || typeof raw !== "object") {
-            return { ok: false, message: "Format de sauvegarde invalide." };
-          }
-          const merged = mergeProfileDefaults({
-            ...raw,
-            syncCode: profile.syncCode,
-            updatedAt: new Date().toISOString(),
-          });
-          commitProfileImmediately(() => merged, { forceOverwrite: true });
-          showToast("Sauvegarde restaurée avec succès !");
-          return {
-            ok: true,
-            message: `Restauré : ${(merged.shoppingLists ?? []).length} liste(s), ${(merged.loyaltyWallet ?? []).length} carte(s), thème appliqué.`,
-          };
-        }}
-        onUpdateAiAccess={async (nextAi: AiAccessConfig) => {
-          // Audit 16 déc. (3.1) : rotation de clé = l'ANCIENNE clé sert de preuve au serveur.
-          const previousAiKey = profileRef.current.aiAccess?.apiKey;
-          const nextProfile: UserProfileState = {
-            ...profileRef.current,
-            aiAccess: nextAi,
-            updatedAt: new Date().toISOString(),
-          };
-          cloudSyncReadyRef.current = true;
-          profileRef.current = nextProfile;
-          lastFlushedUpdatedAtRef.current = nextProfile.updatedAt;
-          setProfile(nextProfile);
-          try {
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(nextProfile));
-          } catch {
-            // ignore quota errors
-          }
-          if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
-          try {
-            const res = await fetch("/api/profile", {
-              method: "PUT",
-              headers: {
-                "Content-Type": "application/json",
-                ...(previousAiKey && !isMaskedAiApiKey(previousAiKey)
-                  ? { "X-Profile-Proof": previousAiKey }
-                  : {}),
-              },
-              body: JSON.stringify({
-                ...nextProfile,
-                clientUpdatedAt: serverBaseUpdatedAtRef.current ?? nextProfile.updatedAt,
-                ...(previousAiKey && !isMaskedAiApiKey(previousAiKey)
-                  ? { previousAiKey }
-                  : {}),
-              }),
-            });
-            if (!res.ok) {
-              showToast("Clé IA enregistrée localement (erreur synchro serveur)");
-              return { ok: false, message: "Erreur de synchronisation Cloud." };
-            }
-            const data = (await res.json()) as { profile?: UserProfileState };
-            if (data?.profile?.updatedAt) {
-              serverBaseUpdatedAtRef.current = data.profile.updatedAt;
-            }
-            showToast(
-              nextAi.enabled
-                ? nextAi.allowWrite
-                  ? "Connexion IA active (lecture + écriture) !"
-                  : "Connexion IA en lecture seule"
-                : "Connexion IA désactivée"
-            );
-            return { ok: true };
-          } catch {
-            return { ok: false, message: "Impossible de joindre le serveur." };
-          }
-        }}
+        onImportProfileJson={importProfile}
+        onUpdateAiAccess={updateAiAccess}
       />
       )}
 
@@ -3855,14 +4425,18 @@ export function AppShell() {
       {toast && (
         <div
           role="status"
-          className="fixed bottom-20 lg:bottom-6 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 rounded-full bg-[#181C1A] px-4 py-2 text-xs font-bold text-white shadow-xl"
+          className={
+            isVitrine
+              ? "vt-toast"
+              : "fixed bottom-20 lg:bottom-6 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 rounded-full bg-[#181C1A] px-4 py-2 text-xs font-bold text-white shadow-xl"
+          }
         >
-          <span>{toast}</span>
+          <span>{isVitrine ? calmText(toast) : toast}</span>
           {toastAction && (
             <button
               type="button"
               onClick={toastAction.run}
-              className="rounded-full bg-white/15 px-2.5 py-1 font-extrabold underline-offset-2 hover:bg-white/25 cursor-pointer"
+              className={isVitrine ? undefined : "rounded-full bg-white/15 px-2.5 py-1 font-extrabold underline-offset-2 hover:bg-white/25 cursor-pointer"}
             >
               {toastAction.label}
             </button>
