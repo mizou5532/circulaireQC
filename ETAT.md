@@ -2,10 +2,10 @@
 projet: CirculaireQC
 statut: en cours
 avancement: 100
-derniere_etape: 3 styles visuels au choix dans Réglages (Éditorial QC actuel + Verre Liquide [B] + Marché Frais [G]), synchronisés multi-appareils, clair/sombre/OLED, relecture 2e IA (9 points corrigés), 641 tests × 2 + E2E Chrome réel + 13 captures clair/sombre inspectées
-prochaine_etape: Essayer les 3 designs dans Réglages → Thème & Couleurs sur ton ordi et ton vrai iPhone (et installer l'agent serveur maison si souhaité)
-mis_a_jour: 2026-12-10 01:20
-par: Antigravity
+derniere_etape: Six maquettes livrées pour refaire le design ; la maquette A, Vitrine, est choisie et le plan est écrit dans docs/CONCEPTION.md
+prochaine_etape: Faire valider docs/CONCEPTION.md par le propriétaire, puis étape 1 (base du style Vitrine)
+mis_a_jour: 2026-12-28 00:36
+par: Claude Code (nuage)
 liens:
   - Site: https://circulaire-qc.vercel.app/
 ---

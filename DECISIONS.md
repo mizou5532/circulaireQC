@@ -97,3 +97,4 @@ Ne jamais effacer une ligne : si une décision change, ajoute une nouvelle ligne
 
 
 - 2026-12-18 — Base de données (Supabase, Oregon) et site (Vercel, Washington) restent où ils sont : le propriétaire a choisi « Laisser comme c'est » plutôt que d'essayer le site en Oregon ou de déménager la base (2 projets Supabase gratuits déjà utilisés).
+- 2026-12-28 — Refonte du design : le propriétaire a choisi la maquette **A, Vitrine**, parmi six (Vitrine, Bento, Boréal, Portefeuille, Galet, Studio) — plus proche du « moderne, rond, style Apple » demandé. Plan proposé dans `docs/CONCEPTION.md`, à valider avant de coder.
