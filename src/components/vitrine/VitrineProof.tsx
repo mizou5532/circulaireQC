@@ -13,6 +13,7 @@ import { offerPeekFromListItem, type OfferPeek } from "@/lib/offer-navigation";
 import { convertWeightBadgeText, formatCAD } from "@/lib/pricing";
 import type { ShoppingListItem, WeightDisplayUnit } from "@/lib/types";
 import { calmText, displayProductName, prettyUnitBadge, proofValidity, splitPriceDisplay } from "@/lib/vitrine-format";
+import { useBackToClose } from "../list/useInStore";
 import type { PriceMatchProofData } from "../PriceMatchSheet";
 import { MerchantLogo, ProductPhoto, useModalFocus } from "./parts";
 import "../../app/vitrine-list.css";
@@ -69,6 +70,7 @@ function fromProof(proof: PriceMatchProofData, weightUnit: WeightDisplayUnit): S
 
 export function VitrineProof({ proof, items, targetStore, weightUnit, onAccepted, onRefused, onOpenInFlyer, onClose }: VitrineProofProps) {
   const [ref, keepFocus] = useModalFocus();
+  useBackToClose(onClose);
   const [itemId, setItemId] = useState<string | null>(proof.listItemId ?? null);
   const waiting = proofItems(items);
   const at = waiting.findIndex((i) => i.id === itemId);

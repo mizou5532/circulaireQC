@@ -1,0 +1,256 @@
+/* ============================================================
+   VITRINE : Cartes de fidélité
+   1. Toutes les cartes   2. Une carte à la caisse   3. Ajouter
+   Chargé avec cet écran seulement ; la preuve et les fenêtres
+   viennent de vitrine-list.css.
+   ============================================================ */
+
+/* ---------- 1. Toutes les cartes ---------- */
+
+html:has(.vt-wallet) {
+  overflow: hidden;
+}
+.vt-wallet {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  background: var(--bg-paper);
+  color: var(--ink-primary);
+}
+:root[data-design="vitrine"] .vt-wallet:focus-visible {
+  outline: none;
+}
+.vt-wallet-in {
+  width: min(1080px, 100%);
+  margin: 0 auto;
+  padding: max(16px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) max(40px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+}
+.vt-wallet-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 48px;
+}
+.vt-wallet h1 {
+  margin: clamp(18px, 4vw, 40px) 0 6px;
+  font-size: clamp(2.3rem, 7vw, 3.9rem);
+  font-weight: 740;
+  letter-spacing: -0.04em;
+  line-height: 1.02;
+}
+.vt-wallet-grid {
+  list-style: none;
+  margin: 24px 0 22px;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
+  gap: 18px;
+}
+.vt-wallet-card {
+  width: 100%;
+  aspect-ratio: 1.586;
+  display: flex;
+  flex-direction: column;
+  padding: 20px;
+  border-radius: calc(26px * var(--vt-k));
+  color: #fff;
+  text-align: left;
+  cursor: pointer;
+  /* Une carte noire garde son contour sur le fond sombre. */
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+  transition: transform 0.18s;
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduce-motion="true"]) .vt-wallet-card:hover {
+    transform: translateY(-4px);
+  }
+}
+.vt-wallet-card > b {
+  font-size: 1.36rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+}
+.vt-wallet-card > small {
+  margin-top: 3px;
+  font-size: 0.92rem;
+  line-height: 1.3;
+}
+.vt-wallet-code {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  margin-top: 14px;
+  padding: 10px 12px 7px;
+  border-radius: calc(16px * var(--vt-k));
+  background: #fff;
+  color: #1d1d1f;
+}
+.vt-wallet-code > span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.92rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.vt-wallet-code img {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+}
+.vt-wallet-code[data-kind="qr"] {
+  flex-direction: row;
+  justify-content: flex-start;
+  gap: 14px;
+}
+.vt-wallet-code[data-kind="qr"] img {
+  flex: none;
+  width: auto;
+  height: 100%;
+}
+.vt-wallet-none {
+  max-width: 34rem;
+  margin-top: 26px;
+}
+.vt-wallet-none > span {
+  display: grid;
+  place-items: center;
+  width: min(300px, 78vw);
+  aspect-ratio: 1.586;
+  border-radius: calc(26px * var(--vt-k));
+  background: var(--bg-subtle);
+  color: var(--ink-muted);
+}
+.vt-wallet-none svg {
+  width: 44px;
+  height: 44px;
+  stroke-width: 1.5;
+}
+.vt-wallet-none p {
+  margin: 22px 0 18px;
+  font-size: 1.12rem;
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+.vt-wallet-none .vt-btn svg {
+  width: 19px;
+  height: 19px;
+  stroke-width: 2;
+}
+
+/* ---------- 2. Une carte à la caisse ---------- */
+
+.vt-checkout .vt-proof-in {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: safe center;
+}
+.vt-checkout .vt-proof-in > .vt-link-quiet {
+  color: var(--ink-secondary);
+}
+.vt-checkout-others {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  gap: 8px;
+  margin-right: -18px;
+  padding: 3px 18px 3px 3px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.vt-checkout-others::-webkit-scrollbar {
+  display: none;
+}
+.vt-checkout-others .vt-chip {
+  flex: none;
+}
+.vt-checkout-others .vt-chip:not([aria-pressed="true"]) {
+  background: #ffffff;
+}
+.vt-checkout-card {
+  width: 100%;
+  overflow: hidden;
+  border-radius: calc(32px * var(--vt-k));
+  background: #ffffff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.06), 0 10px 34px rgba(0, 0, 0, 0.07);
+}
+.vt-checkout-card h1 {
+  padding: 18px 24px 20px;
+  color: #fff;
+  font-size: 1.6rem;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1.15;
+}
+.vt-checkout-code {
+  display: grid;
+  justify-items: center;
+  gap: 16px;
+  padding: 30px 14px 26px;
+  text-align: center;
+}
+.vt-checkout-code img {
+  width: 100%;
+  height: clamp(110px, 26vh, 210px);
+}
+.vt-checkout-code[data-kind="qr"] img {
+  width: min(76vw, 40vh, 320px);
+  height: auto;
+  image-rendering: pixelated;
+}
+.vt-checkout-code strong {
+  max-width: 100%;
+  font-size: clamp(1.2rem, 5.4vw, 1.7rem);
+  font-weight: 660;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.vt-checkout-tip {
+  margin-top: 20px;
+  color: var(--ink-secondary);
+  text-align: center;
+}
+
+/* ---------- 3. Ajouter ---------- */
+
+.vt-programs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.vt-programs .vt-chip,
+.vt-checkout-others .vt-chip {
+  gap: 9px;
+}
+.vt-scan video {
+  display: none;
+  width: 100%;
+  aspect-ratio: 1.586;
+  margin-bottom: 10px;
+  border-radius: calc(22px * var(--vt-k));
+  background: #000;
+  object-fit: cover;
+}
+.vt-scan[data-on] video {
+  display: block;
+}
+.vt-scan .vt-help:not(:empty) {
+  margin-top: 8px;
+}
+.vt-scan-more {
+  display: grid;
+  gap: 14px;
+}
+.vt-scan-more .vt-select {
+  width: 100%;
+}

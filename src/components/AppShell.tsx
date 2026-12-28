@@ -96,7 +96,6 @@ import type { DestinationId } from "@/lib/site-search";
 import { dedupeFavoriteMerchants, describeFlyerRefresh } from "@/lib/dedupe";
 import { findFavoriteProduct, isPriceMatchEligible, isUnpricedItem } from "@/lib/item-actions";
 import { merchantCanonicalKey } from "@/lib/product-matcher";
-import { BudgetView } from "./BudgetView";
 import { resolveOfferTiming } from "@/lib/offer-timing";
 import { FavoritesView } from "./FavoritesView";
 import { VitrineDeals } from "./vitrine/VitrineDeals";
@@ -238,6 +237,7 @@ const loadOfferQuickLook = () => import("./OfferQuickLook").then((m) => m.OfferQ
 const loadVitrineQuickLook = () => import("./vitrine/VitrineQuickLook").then((m) => m.VitrineQuickLook);
 const loadVitrineProduct = () => import("./vitrine/VitrineProduct").then((m) => m.VitrineProduct);
 const loadLoyaltyWallet = () => import("./LoyaltyWalletModal").then((m) => m.LoyaltyWalletModal);
+const loadVitrineWallet = () => import("./vitrine/VitrineWallet").then((m) => m.VitrineWallet);
 const loadFlyerViewer = () => import("./FlyerViewer").then((m) => m.FlyerViewer);
 const loadVitrineReader = () => import("./vitrine/VitrineReader").then((m) => m.VitrineReader);
 const loadSplitFlyerView = () => import("./SplitFlyerView").then((m) => m.SplitFlyerView);
@@ -255,6 +255,8 @@ const loadVitrineList = () => import("./vitrine/VitrineList").then((m) => m.Vitr
 const loadVitrineListPanel = () => import("./vitrine/VitrineListPanel").then((m) => m.VitrineListPanel);
 const loadVitrineProof = () => import("./vitrine/VitrineProof").then((m) => m.VitrineProof);
 const loadShoppingListView = () => import("./ShoppingListView").then((m) => m.ShoppingListView);
+const loadBudgetView = () => import("./BudgetView").then((m) => m.BudgetView);
+const loadVitrineBudget = () => import("./vitrine/VitrineBudget").then((m) => m.VitrineBudget);
 const loadVitrineSearch = () => import("./vitrine/VitrineSearch").then((m) => m.VitrineSearch);
 /** Article écrit à la main : un rappel sans prix ni circulaire. */
 function buildManualEntry(name: string, aisle: GroceryAisle): ShoppingListItem {
@@ -287,6 +289,7 @@ const OfferQuickLook = dynamic(loadOfferQuickLook, { ssr: false });
 const VitrineQuickLook = dynamic(loadVitrineQuickLook, { ssr: false });
 const VitrineProduct = dynamic(loadVitrineProduct, { ssr: false });
 const LoyaltyWalletModal = dynamic(loadLoyaltyWallet, { ssr: false });
+const VitrineWallet = dynamic(loadVitrineWallet, { ssr: false });
 const FlyerViewer = dynamic(loadFlyerViewer, { ssr: false, loading: () => <LazyViewLoading /> });
 const VitrineReader = dynamic(loadVitrineReader, { ssr: false, loading: () => <LazyViewLoading /> });
 const SplitFlyerView = dynamic(loadSplitFlyerView, { ssr: false, loading: () => <LazyViewLoading /> });
@@ -300,6 +303,8 @@ const PlannerView = dynamic(loadPlannerView, { ssr: false, loading: () => <LazyV
 const VitrinePlanner = dynamic(loadVitrinePlanner, { ssr: false, loading: () => <LazyViewLoading /> });
 const VitrineSearch = dynamic(loadVitrineSearch, { ssr: false, loading: () => <LazyViewLoading /> });
 const ShoppingListView = dynamic(loadShoppingListView, { ssr: false, loading: () => <LazyViewLoading /> });
+const BudgetView = dynamic(loadBudgetView, { ssr: false, loading: () => <LazyViewLoading /> });
+const VitrineBudget = dynamic(loadVitrineBudget, { ssr: false, loading: () => <LazyViewLoading /> });
 const VitrineList = dynamic(loadVitrineList, { ssr: false, loading: () => <LazyViewLoading /> });
 const VitrineListPanel = dynamic(loadVitrineListPanel, { ssr: false });
 const VitrineProof = dynamic(loadVitrineProof, { ssr: false });
@@ -316,6 +321,8 @@ const loadCurrentSearch = (): Promise<unknown> => (isVitrinePage() ? loadVitrine
 /** Ma liste et la preuve Imbattable passent en premier : elles servent en magasin, parfois sans réseau. */
 const loadCurrentList = (): Promise<unknown> => (isVitrinePage() ? loadVitrineList() : loadShoppingListView());
 const loadCurrentProof = (): Promise<unknown> => (isVitrinePage() ? loadVitrineProof() : Promise.resolve());
+const loadCurrentBudget = (): Promise<unknown> => (isVitrinePage() ? loadVitrineBudget() : loadBudgetView());
+const loadCurrentWallet = (): Promise<unknown> => (isVitrinePage() ? loadVitrineWallet() : loadLoyaltyWallet());
 const LAZY_PRELOADS: Array<() => Promise<unknown>> = [
   loadCurrentReader,
   loadCurrentList,
@@ -325,9 +332,10 @@ const LAZY_PRELOADS: Array<() => Promise<unknown>> = [
   loadCurrentProductSheet,
   loadCurrentQuickLook,
   loadCurrentPlanner,
+  loadCurrentBudget,
   loadSettingsModal,
   loadCurrentSplit,
-  loadLoyaltyWallet,
+  loadCurrentWallet,
   loadBarcodeScanner,
 ];
 
@@ -2021,6 +2029,41 @@ export function AppShell() {
     );
   };
 
+  /** Une épicerie retirée de Budget peut revenir à sa place pendant quelques secondes. */
+  const handleDeleteTripWithUndo = (id: string) => {
+    const before = profile.budgetHistory;
+    const entry = before.find((e) => e.id === id);
+    if (!entry) return;
+    updateProfile((prev) => ({ ...prev, budgetHistory: prev.budgetHistory.filter((e) => e.id !== id) }));
+    showUndoToast(`${formatCAD(entry.totalSpent)} retirés de ton budget`, () =>
+      updateProfile((prev) => {
+        if (prev.budgetHistory.some((e) => e.id === id)) return prev;
+        const history = [...prev.budgetHistory];
+        history.splice(Math.min(before.indexOf(entry), history.length), 0, entry);
+        return { ...prev, budgetHistory: history };
+      })
+    );
+  };
+
+  const addWalletCard = (card: LoyaltyWalletCard) =>
+    updateProfile((prev) => ({ ...prev, loyaltyWallet: [card, ...(prev.loyaltyWallet ?? [])] }));
+
+  /** Une carte retirée peut revenir à sa place pendant quelques secondes. */
+  const handleDeleteCardWithUndo = (id: string) => {
+    const before = profile.loyaltyWallet ?? [];
+    const card = before.find((c) => c.id === id);
+    if (!card) return;
+    updateProfile((prev) => ({ ...prev, loyaltyWallet: (prev.loyaltyWallet ?? []).filter((c) => c.id !== id) }));
+    showUndoToast(`Carte « ${card.label} » retirée`, () =>
+      updateProfile((prev) => {
+        const wallet = [...(prev.loyaltyWallet ?? [])];
+        if (wallet.some((c) => c.id === id)) return prev;
+        wallet.splice(Math.min(before.indexOf(card), wallet.length), 0, card);
+        return { ...prev, loyaltyWallet: wallet };
+      })
+    );
+  };
+
   /** La preuve d'un article de la liste ; Vitrine peut ensuite passer aux autres preuves. */
   const openListProof = (item: ShoppingListItem) =>
     setPriceMatchProof({
@@ -3478,31 +3521,44 @@ export function AppShell() {
             </TabPanel>
 
             <TabPanel tab="budget" activeTab={activeTab} visited={visitedTabs}>
-              <BudgetView
-                weeklyBudgetTarget={profile.weeklyBudgetTarget}
-                budgetHistory={profile.budgetHistory}
-                currentListEstimatedTotal={listMetrics.total}
-                currentListSavings={listMetrics.savings}
-                currentPriceMatchCount={listMetrics.pmCount}
-                currentItemCount={activeList.items.length}
-                activeListName={activeList.name}
-                activeListBreakdown={{
-                  flyerSavings: Math.max(0, listMetrics.savings - listMetrics.couponSavings),
-                  couponSavings: listMetrics.couponSavings,
-                }}
-                allListsSummary={allListsMetrics}
-                onChangeBudgetTarget={(target) => {
-                  updateProfile((prev) => ({ ...prev, weeklyBudgetTarget: target }));
-                  showToast(`Objectif budget : ${formatCAD(target)} / sem.`);
-                }}
-                onArchiveCurrentBasket={handleArchiveCurrentBasket}
-                onDeleteEntry={(id) =>
-                  updateProfile((prev) => ({
-                    ...prev,
-                    budgetHistory: prev.budgetHistory.filter((e) => e.id !== id),
-                  }))
-                }
-              />
+              {isVitrine ? (
+                <VitrineBudget
+                  weeklyBudgetTarget={profile.weeklyBudgetTarget}
+                  budgetHistory={profile.budgetHistory}
+                  lists={shoppingLists}
+                  activeListId={activeList.id}
+                  onChangeBudgetTarget={(target) => updateProfile((prev) => ({ ...prev, weeklyBudgetTarget: target }))}
+                  onFinishTrip={handleFinishTrip}
+                  onDeleteEntry={handleDeleteTripWithUndo}
+                  onOpenList={() => navigateToTab("liste")}
+                />
+              ) : (
+                <BudgetView
+                  weeklyBudgetTarget={profile.weeklyBudgetTarget}
+                  budgetHistory={profile.budgetHistory}
+                  currentListEstimatedTotal={listMetrics.total}
+                  currentListSavings={listMetrics.savings}
+                  currentPriceMatchCount={listMetrics.pmCount}
+                  currentItemCount={activeList.items.length}
+                  activeListName={activeList.name}
+                  activeListBreakdown={{
+                    flyerSavings: Math.max(0, listMetrics.savings - listMetrics.couponSavings),
+                    couponSavings: listMetrics.couponSavings,
+                  }}
+                  allListsSummary={allListsMetrics}
+                  onChangeBudgetTarget={(target) => {
+                    updateProfile((prev) => ({ ...prev, weeklyBudgetTarget: target }));
+                    showToast(`Objectif budget : ${formatCAD(target)} / sem.`);
+                  }}
+                  onArchiveCurrentBasket={handleArchiveCurrentBasket}
+                  onDeleteEntry={(id) =>
+                    updateProfile((prev) => ({
+                      ...prev,
+                      budgetHistory: prev.budgetHistory.filter((e) => e.id !== id),
+                    }))
+                  }
+                />
+              )}
             </TabPanel>
             </ErrorBoundary>
             )}
@@ -4028,28 +4084,35 @@ export function AppShell() {
       )}
 
       {/* Loyalty Cards Wallet Modal (#9) */}
-      {walletMounted && (
-      <LoyaltyWalletModal
-        open={walletOpen}
-        syncLinked={Boolean(profile.syncLinkedAt)}
-        cards={profile.loyaltyWallet ?? []}
-        onClose={() => setWalletOpen(false)}
-        onAddCard={(card: LoyaltyWalletCard) => {
-          updateProfile((prev) => ({
-            ...prev,
-            loyaltyWallet: [card, ...(prev.loyaltyWallet ?? [])],
-          }));
-          showToast(`Carte « ${card.label} » ajoutée au portefeuille !`);
-        }}
-        onDeleteCard={(cardId: string) => {
-          updateProfile((prev) => ({
-            ...prev,
-            loyaltyWallet: (prev.loyaltyWallet ?? []).filter((c) => c.id !== cardId),
-          }));
-          showToast("Carte retirée du portefeuille");
-        }}
-      />
-      )}
+      {isVitrine
+        ? walletOpen && (
+            <VitrineWallet
+              cards={profile.loyaltyWallet ?? []}
+              syncLinked={Boolean(profile.syncLinkedAt)}
+              onAddCard={addWalletCard}
+              onDeleteCard={handleDeleteCardWithUndo}
+              onClose={() => setWalletOpen(false)}
+            />
+          )
+        : walletMounted && (
+            <LoyaltyWalletModal
+              open={walletOpen}
+              syncLinked={Boolean(profile.syncLinkedAt)}
+              cards={profile.loyaltyWallet ?? []}
+              onClose={() => setWalletOpen(false)}
+              onAddCard={(card: LoyaltyWalletCard) => {
+                addWalletCard(card);
+                showToast(`Carte « ${card.label} » ajoutée au portefeuille !`);
+              }}
+              onDeleteCard={(cardId: string) => {
+                updateProfile((prev) => ({
+                  ...prev,
+                  loyaltyWallet: (prev.loyaltyWallet ?? []).filter((c) => c.id !== cardId),
+                }));
+                showToast("Carte retirée du portefeuille");
+              }}
+            />
+          )}
 
       {/* Comprehensive Settings & Personalization Modal */}
       {settingsMounted && (
