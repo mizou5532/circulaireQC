@@ -106,7 +106,7 @@ export const FlyerStrip = memo(function FlyerStrip({
   /* ---------- Mesurer : quelle grosseur d'image demander ---------- */
 
   const measure = useCallback(() => {
-    const first = box.current?.querySelector<HTMLElement>(".vt-page");
+    const first = box.current?.querySelector<HTMLElement>(".vt-leaf");
     if (!first) return;
     const page = Math.round(layout === "row" ? first.offsetHeight : first.offsetWidth);
     if (!page) return;
@@ -556,7 +556,7 @@ const StripPage = memo(function StripPage({
   );
   return (
     <section
-      className="vt-page"
+      className="vt-leaf"
       data-idx={idx}
       aria-label={`Page ${idx + 1}`}
       style={{ "--ar": pageAspect(page) } as CSSProperties}

@@ -273,6 +273,23 @@ describe("Vitrine : réglages et anciens styles", () => {
     }
   });
 
+  it("ne donne jamais le même nom à deux choses : une classe est définie dans une seule feuille", () => {
+    // Les feuilles se chargent l'une après l'autre : la page d'une circulaire (lecteur) et la page
+    // d'un onglet s'appelaient toutes deux « .vt-page », et les onglets devenaient gris.
+    const owner = new Map<string, number>();
+    vitrineSheets.forEach((sheet, i) => {
+      for (const m of sheet.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{/g)) {
+        for (const sel of m[1].split(/,(?![^(]*\))/)) {
+          const name = sel.trim();
+          if (!/^\.vt-[a-z-]+$/.test(name)) continue;
+          assert.ok((owner.get(name) ?? i) === i, `${name} est définie dans deux feuilles`);
+          owner.set(name, i);
+        }
+      }
+    });
+    assert.ok(owner.size > 100);
+  });
+
   it("montre les vraies couleurs de Vitrine dans les Réglages", () => {
     const accents = getAccentOptionsForDesign("vitrine");
     assert.deepEqual(accents.map((a) => a.id), ACCENT_OPTIONS.map((a) => a.id));

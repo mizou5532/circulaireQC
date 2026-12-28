@@ -127,7 +127,7 @@ function SplitHalf({
           flyer && (
             <div className="vt-strip" data-layout="stack" role="status">
               <span className="sr-only">Ouverture de la circulaire {flyer.merchant}</span>
-              <div className="vt-page vt-ghost" style={{ "--ar": 0.5 } as CSSProperties} />
+              <div className="vt-leaf vt-ghost" style={{ "--ar": 0.5 } as CSSProperties} />
             </div>
           )
         ) : visual ? (

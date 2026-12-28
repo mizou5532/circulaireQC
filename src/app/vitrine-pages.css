@@ -88,6 +88,25 @@
   display: flex;
   gap: 8px;
 }
+/* Rangée sans titre : les flèches se posent sur ses bords, seulement du côté où il reste à voir. */
+.vt-rail-free {
+  position: relative;
+}
+.vt-rail-free > .vt-arrows button {
+  position: absolute;
+  top: 30px;
+  background: var(--bg-card);
+  box-shadow: 0 0 0 1px var(--vt-line), 0 6px 18px rgba(0, 0, 0, 0.14);
+}
+.vt-rail-free > .vt-arrows button:first-child {
+  left: -10px;
+}
+.vt-rail-free > .vt-arrows button:last-child {
+  right: -10px;
+}
+.vt-rail-free > .vt-arrows button:disabled {
+  display: none;
+}
 
 .vt-tools {
   display: flex;
@@ -247,6 +266,9 @@
 .vt-link svg {
   width: 18px;
   height: 18px;
+}
+.vt-link svg:first-child {
+  margin-right: 4px;
 }
 
 .vt-field,

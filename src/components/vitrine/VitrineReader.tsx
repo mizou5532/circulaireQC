@@ -485,7 +485,7 @@ export function VitrineReader(props: FlyerViewerProps) {
             <div className="vt-strip" data-layout={layout} role="status">
               <span className="sr-only">Ouverture de la circulaire {flyer.merchant}</span>
               {[0.45, 0.45, 0.5, 0.5, 0.45].map((ar, i) => (
-                <div key={i} className="vt-page vt-ghost" style={{ "--ar": ar } as CSSProperties} />
+                <div key={i} className="vt-leaf vt-ghost" style={{ "--ar": ar } as CSSProperties} />
               ))}
             </div>
           ) : reader.error || !detail ? (

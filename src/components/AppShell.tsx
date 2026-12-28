@@ -94,7 +94,6 @@ import { dedupeFavoriteMerchants, describeFlyerRefresh } from "@/lib/dedupe";
 import { findFavoriteProduct, isPriceMatchEligible, isUnpricedItem } from "@/lib/item-actions";
 import { merchantCanonicalKey } from "@/lib/product-matcher";
 import { BudgetView } from "./BudgetView";
-import { CompareView } from "./CompareView";
 import { resolveOfferTiming } from "@/lib/offer-timing";
 import { FavoritesView } from "./FavoritesView";
 import { VitrineDeals } from "./vitrine/VitrineDeals";
@@ -245,6 +244,9 @@ const loadHelpModal = () => import("./HelpModal").then((m) => m.HelpModal);
 // Accueil et Aubaines des trois autres styles : téléchargés seulement par ceux qui les ont choisis.
 const loadFlyerGrid = () => import("./FlyerGrid").then((m) => m.FlyerGrid);
 const loadPromosView = () => import("./PromosView").then((m) => m.PromosView);
+// Comparer : seulement la vue du style choisi, préparée d'avance pendant un temps mort.
+const loadCompareView = () => import("./CompareView").then((m) => m.CompareView);
+const loadVitrineCompare = () => import("./vitrine/VitrineCompare").then((m) => m.VitrineCompare);
 const BarcodeScannerModal = dynamic(loadBarcodeScanner, { ssr: false });
 const SettingsModal = dynamic(loadSettingsModal, { ssr: false, loading: () => <SettingsLoading /> });
 const ProductModal = dynamic(loadProductModal, { ssr: false });
@@ -259,14 +261,18 @@ const VitrineSplit = dynamic(loadVitrineSplit, { ssr: false, loading: () => <Laz
 const HelpModal = dynamic(loadHelpModal, { ssr: false });
 const FlyerGrid = dynamic(loadFlyerGrid, { ssr: false, loading: () => <LazyViewLoading /> });
 const PromosView = dynamic(loadPromosView, { ssr: false, loading: () => <LazyViewLoading /> });
+const CompareView = dynamic(loadCompareView, { ssr: false, loading: () => <LazyViewLoading /> });
+const VitrineCompare = dynamic(loadVitrineCompare, { ssr: false, loading: () => <LazyViewLoading /> });
 /** La fiche et l'aperçu du style choisi : ceux de l'autre ne sont jamais téléchargés d'avance. */
 const isVitrinePage = () => document.documentElement.dataset.design === "vitrine";
 const loadCurrentProductSheet = (): Promise<unknown> => (isVitrinePage() ? loadVitrineProduct() : loadProductModal());
 const loadCurrentQuickLook = (): Promise<unknown> => (isVitrinePage() ? loadVitrineQuickLook() : loadOfferQuickLook());
 const loadCurrentReader = (): Promise<unknown> => (isVitrinePage() ? loadVitrineReader() : loadFlyerViewer());
 const loadCurrentSplit = (): Promise<unknown> => (isVitrinePage() ? loadVitrineSplit() : loadSplitFlyerView());
+const loadCurrentCompare = (): Promise<unknown> => (isVitrinePage() ? loadVitrineCompare() : loadCompareView());
 const LAZY_PRELOADS: Array<() => Promise<unknown>> = [
   loadCurrentReader,
+  loadCurrentCompare,
   loadCurrentProductSheet,
   loadCurrentQuickLook,
   loadSettingsModal,
@@ -3017,31 +3023,56 @@ export function AppShell() {
             </TabPanel>
 
             <TabPanel tab="comparer" activeTab={activeTab} visited={visitedTabs}>
-              <CompareView
-                key={`cmp-${compareResetNonce}`}
-                postalCode={profile.postalCode}
-                initialQuery={compareQuery}
-                onQueryChange={(q) => setCompareQuery(q)}
-                focusSearchNonce={searchFocusNonce}
-                priceMatchStore={profile.priceMatchStore}
-                defaultTimingFilter={appearance.defaultTimingFilter}
-                defaultSort={appearance.defaultCompareSort}
-                weightUnit={appearance.weightUnit}
-                onChangeWeightUnit={handleChangeWeightUnit}
-                loyaltyCards={profile.loyaltyCards}
-                flyers={flyers}
-                favoriteMerchants={profile.favoriteMerchants}
-                customStoreFilters={profile.customStoreFilters ?? []}
-                onSaveCustomStoreFilter={handleSaveCustomStoreFilter}
-                onDeleteCustomStoreFilter={handleDeleteCustomStoreFilter}
-                isInList={isInList}
-                isWatched={isWatchedProduct}
-                onSelectItem={(it) => setSelectedItem(it)}
-                onAddToList={handleAddToList}
-                onToggleWatch={handleToggleWatchProduct}
-                onPeekOffers={(offers, index, title) => openQuickLook(offers, index, { title })}
-                onOpenInFlyer={(offer) => void openOfferInFlyer(offer)}
-              />
+              {isVitrine ? (
+                <VitrineCompare
+                  key={`cmp-${compareResetNonce}`}
+                  postalCode={profile.postalCode}
+                  initialQuery={compareQuery}
+                  onQueryChange={(q) => setCompareQuery(q)}
+                  focusSearchNonce={searchFocusNonce}
+                  priceMatchStore={profile.priceMatchStore}
+                  defaultTimingFilter={appearance.defaultTimingFilter}
+                  defaultSort={appearance.defaultCompareSort}
+                  weightUnit={appearance.weightUnit}
+                  onChangeWeightUnit={handleChangeWeightUnit}
+                  flyers={flyers}
+                  favoriteMerchants={profile.favoriteMerchants}
+                  customStoreFilters={profile.customStoreFilters ?? []}
+                  onSaveCustomStoreFilter={handleSaveCustomStoreFilter}
+                  onDeleteCustomStoreFilter={handleDeleteCustomStoreFilter}
+                  isInList={isInList}
+                  onSelectItem={(it) => setSelectedItem(it)}
+                  onAddToList={handleAddToList}
+                  onToggleList={toggleInList}
+                  onPeekOffers={(offers, index, title) => openQuickLook(offers, index, { title })}
+                />
+              ) : (
+                <CompareView
+                  key={`cmp-${compareResetNonce}`}
+                  postalCode={profile.postalCode}
+                  initialQuery={compareQuery}
+                  onQueryChange={(q) => setCompareQuery(q)}
+                  focusSearchNonce={searchFocusNonce}
+                  priceMatchStore={profile.priceMatchStore}
+                  defaultTimingFilter={appearance.defaultTimingFilter}
+                  defaultSort={appearance.defaultCompareSort}
+                  weightUnit={appearance.weightUnit}
+                  onChangeWeightUnit={handleChangeWeightUnit}
+                  loyaltyCards={profile.loyaltyCards}
+                  flyers={flyers}
+                  favoriteMerchants={profile.favoriteMerchants}
+                  customStoreFilters={profile.customStoreFilters ?? []}
+                  onSaveCustomStoreFilter={handleSaveCustomStoreFilter}
+                  onDeleteCustomStoreFilter={handleDeleteCustomStoreFilter}
+                  isInList={isInList}
+                  isWatched={isWatchedProduct}
+                  onSelectItem={(it) => setSelectedItem(it)}
+                  onAddToList={handleAddToList}
+                  onToggleWatch={handleToggleWatchProduct}
+                  onPeekOffers={(offers, index, title) => openQuickLook(offers, index, { title })}
+                  onOpenInFlyer={(offer) => void openOfferInFlyer(offer)}
+                />
+              )}
             </TabPanel>
 
             <TabPanel tab="planificateur" activeTab={activeTab} visited={visitedTabs}>

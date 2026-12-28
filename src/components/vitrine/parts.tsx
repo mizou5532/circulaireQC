@@ -327,6 +327,7 @@ export function VtRail({
   label,
   children,
   className = "",
+  follow,
 }: {
   title?: string;
   sub?: ReactNode;
@@ -335,6 +336,8 @@ export function VtRail({
   label?: string;
   children: ReactNode;
   className?: string;
+  /** Quand cette valeur change, la rangée glisse jusqu'à son élément choisi (`aria-pressed`). */
+  follow?: string;
 }) {
   const ref = useRef<HTMLDivElement | null>(null);
   const [edges, setEdges] = useState({ start: true, end: false });
@@ -353,6 +356,16 @@ export function VtRail({
     if (el.firstElementChild) ro.observe(el.firstElementChild);
     return () => ro.disconnect();
   }, [measure, children]);
+  useEffect(() => {
+    const el = ref.current;
+    const picked = follow === undefined ? null : el?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (!el || !picked) return;
+    const box = el.getBoundingClientRect();
+    const at = picked.getBoundingClientRect();
+    const gutter = parseFloat(getComputedStyle(el).paddingLeft) || 0;
+    if (at.left >= box.left + gutter - 1 && at.right <= box.right - gutter + 1) return;
+    el.scrollTo({ left: el.scrollLeft + at.left - box.left - (box.width - at.width) / 2 });
+  }, [follow]);
   const move = (dir: 1 | -1) => ref.current?.scrollBy({ left: dir * ref.current.clientWidth * 0.82 });
 
   const arrows = !(edges.start && edges.end) && (
@@ -370,7 +383,14 @@ export function VtRail({
       {children}
     </div>
   );
-  if (!title) return rail;
+  if (!title) {
+    return (
+      <div className="vt-rail-free">
+        {rail}
+        {arrows}
+      </div>
+    );
+  }
   return (
     <VtSection
       title={title}
