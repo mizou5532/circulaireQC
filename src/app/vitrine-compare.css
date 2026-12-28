@@ -71,6 +71,9 @@
   align-items: center;
   gap: 8px 16px;
 }
+.vt-refine > * {
+  min-width: 0;
+}
 .vt-refine p {
   font-weight: 620;
 }
@@ -382,6 +385,184 @@
   background: var(--bg-card);
 }
 
+/* ---------- 5. Planificateur ---------- */
+
+.vt-packs {
+  margin-bottom: 18px;
+}
+.vt-chips-wrap {
+  flex-wrap: wrap;
+}
+.vt-plan-note {
+  margin-bottom: 20px;
+}
+.vt-ways {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--vt-gap);
+  transition: opacity 0.2s;
+}
+.vt-ways[aria-busy="true"] > button {
+  opacity: 0.6;
+}
+.vt-way {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-height: 312px;
+  padding: 26px 26px 24px;
+  border-radius: calc(34px * var(--vt-k));
+  background: var(--bg-subtle);
+  color: var(--ink-primary);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.15s, opacity 0.2s;
+}
+.vt-way:hover:not([aria-pressed="true"], .vt-ghost) {
+  background: var(--border-warm);
+}
+.vt-way-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+.vt-way-head b {
+  font-size: 1.5rem;
+  font-weight: 680;
+  letter-spacing: -0.025em;
+  line-height: 1.15;
+}
+.vt-way-best {
+  padding: 4px 11px;
+  border-radius: 99px;
+  background: var(--vt-ok);
+  color: var(--vt-ok-on);
+  font-size: 0.84rem;
+  font-weight: 640;
+  white-space: nowrap;
+}
+.vt-way-text {
+  margin-top: 6px;
+  color: var(--ink-muted);
+}
+.vt-way-logos {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 18px;
+  margin: 18px 0;
+}
+.vt-way-logos .vt-logo {
+  height: 28px;
+  max-width: 130px;
+}
+.vt-way-logos .vt-wordmark {
+  font-size: 1.15rem;
+  line-height: 28px;
+}
+.vt-way .vt-price {
+  margin-top: auto;
+  font-size: clamp(2.3rem, 3.6vw, 3rem);
+}
+.vt-way > small {
+  margin-top: 6px;
+  font-size: 0.94rem;
+  color: var(--ink-muted);
+}
+.vt-way[aria-pressed="true"] {
+  background: var(--ink-primary);
+  color: var(--bg-paper);
+}
+.vt-way[aria-pressed="true"] :is(.vt-price, .vt-wordmark) {
+  color: inherit;
+}
+.vt-way[aria-pressed="true"] :is(.vt-way-text, small) {
+  color: inherit;
+  opacity: 0.8;
+}
+/* La carte choisie est à l'envers du thème : ses logos aussi. */
+.vt-way[aria-pressed="true"] .vt-logo-ink {
+  filter: brightness(0) invert(1);
+}
+:root[data-color-mode="dark"] .vt-way[aria-pressed="true"] .vt-logo-ink {
+  filter: none;
+}
+.vt-plan-foot {
+  margin-top: 14px;
+  min-height: 1.5em;
+}
+
+.vt-plan-add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 18px 0 24px;
+}
+.vt-plan-add .vt-field {
+  flex: 0 1 420px;
+}
+.vt-plan-options {
+  grid-auto-flow: column;
+  justify-content: start;
+  gap: 14px 44px;
+  margin-bottom: 0;
+}
+
+.vt-plan-row .vt-rank-open {
+  grid-template-columns: 60px minmax(0, 1fr) 116px 130px;
+}
+.vt-plan-row div.vt-rank-open {
+  cursor: default;
+}
+.vt-plan-row .vt-rank-text b {
+  white-space: normal;
+}
+.vt-plan-offer {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  color: var(--ink-secondary);
+}
+.vt-plan-row .vt-rank-text small.vt-urgent {
+  font-weight: 600;
+  color: var(--vt-warn);
+}
+.vt-plan-none .vt-rank-open {
+  grid-template-columns: 60px minmax(0, 1fr);
+}
+.vt-plan-none .vt-row-photo {
+  opacity: 0.55;
+}
+.vt-plan-noadd {
+  width: 44px;
+  flex: none;
+}
+.vt-plan-send {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 18px 32px;
+  margin-top: 8px;
+  padding-top: 22px;
+  border-top: 1px solid var(--vt-line);
+}
+.vt-plan-send .vt-btn {
+  flex: none;
+  height: 52px;
+}
+.vt-plan-total {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  font-weight: 620;
+  font-size: 1.1rem;
+}
+.vt-plan-total .vt-price {
+  font-size: 2.1rem;
+}
+
 /* ---------- Téléphone et tablette ---------- */
 
 @media (max-width: 1079px) {
@@ -411,6 +592,70 @@
   }
   .vt-rank-tools {
     width: 100%;
+  }
+  .vt-plan-row .vt-rank-open {
+    grid-template-columns: 60px minmax(0, 1fr) auto;
+  }
+  .vt-plan-options {
+    grid-auto-flow: row;
+  }
+}
+
+@media (max-width: 760px) {
+  .vt-ways {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  /* Le prix à gauche, les magasins à droite : les trois choix tiennent dans l'écran. */
+  .vt-way {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: 0 16px;
+    min-height: 0;
+    padding: 18px 20px 16px;
+    border-radius: calc(28px * var(--vt-k));
+  }
+  .vt-way > :is(.vt-way-head, .vt-way-text, small) {
+    grid-column: 1 / -1;
+  }
+  .vt-way.vt-ghost {
+    height: 148px;
+  }
+  .vt-way-text {
+    margin-top: 3px;
+  }
+  .vt-way .vt-price {
+    grid-column: 1;
+    grid-row: 3;
+    margin-top: 8px;
+    font-size: 2.1rem;
+  }
+  .vt-way-logos {
+    justify-content: flex-end;
+    margin: 8px 0 0;
+    gap: 6px 14px;
+  }
+  .vt-way-logos .vt-logo {
+    height: 24px;
+    max-width: 104px;
+  }
+  .vt-way > small {
+    margin-top: 2px;
+  }
+  .vt-refine .vt-chips {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+  .vt-plan-add .vt-field {
+    flex: 1 1 100%;
+  }
+  .vt-plan-add .vt-btn {
+    flex: 1 1 auto;
+  }
+  .vt-plan-send {
+    flex-direction: column;
+    align-items: stretch;
   }
 }
 
@@ -454,7 +699,8 @@
     right: 13px;
   }
   /* Le prix passe sous le nom : le nom a toute la largeur. */
-  .vt-rank-open {
+  .vt-rank-open,
+  .vt-plan-row .vt-rank-open {
     grid-template-columns: 60px minmax(0, 1fr);
     gap: 5px 14px;
     padding: 14px 0;
@@ -491,7 +737,8 @@
     width: 48px;
     height: 48px;
   }
-  .vt-rank-open {
+  .vt-rank-open,
+  .vt-plan-row .vt-rank-open {
     grid-template-columns: 48px minmax(0, 1fr);
     gap: 5px 11px;
   }

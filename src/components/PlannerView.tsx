@@ -20,6 +20,7 @@ import {
 import { adaptWeightTextInSentence, formatCAD, formatUnitBadge } from "@/lib/pricing";
 import { isPriceMatchEligible } from "@/lib/item-actions";
 import { planForRemainingStaples } from "@/lib/planner-engine";
+import { buildStarterStaples, LOYALTY_OPTIONS, type StarterPack } from "@/lib/planner-packs";
 import type {
   FlyerItem,
   LoyaltyProgram,
@@ -42,38 +43,6 @@ interface PlannerViewProps {
   onSelectItem: (item: FlyerItem) => void;
   onAddToList: (item: FlyerItem, options?: { isPriceMatch?: boolean }) => void;
 }
-
-const LOYALTY_OPTIONS: Array<{ id: LoyaltyProgram; label: string; stores: string }> = [
-  { id: "pc_optimum", label: "PC Optimum", stores: "Maxi · Provigo · Pharmaprix" },
-  { id: "scene_plus", label: "Scène+", stores: "IGA · Tradition · Bonichoix" },
-  { id: "moi", label: "Programme Moi", stores: "Metro · Super C · Adonis · Jean Coutu" },
-];
-
-const HALAL_STARTER_STAPLES: Array<{ query: string; label: string; halalOnly?: boolean }> = [
-  { query: "poulet halal", label: "Poulet halal (poitrines / cuisses)", halalOnly: true },
-  { query: "boeuf hache halal", label: "Bœuf haché halal", halalOnly: true },
-  { query: "beurre", label: "Beurre 454 g" },
-  { query: "lait", label: "Lait 2 L / 4 L" },
-  { query: "oeufs", label: "Œufs (12 un.)" },
-  { query: "fromage cheddar", label: "Fromage cheddar / mozzarella" },
-  { query: "pain", label: "Pain tranché / pita" },
-  { query: "riz basmati", label: "Riz basmati" },
-  { query: "fraises", label: "Fraises ou fruits frais" },
-  { query: "huile d'olive", label: "Huile d'olive / cuisson" },
-];
-
-const CLASSIC_STARTER_STAPLES: Array<{ query: string; label: string }> = [
-  { query: "poitrine de poulet", label: "Poitrine de poulet" },
-  { query: "boeuf hache", label: "Bœuf haché" },
-  { query: "beurre", label: "Beurre 454 g" },
-  { query: "lait", label: "Lait" },
-  { query: "oeufs", label: "Œufs (12 un.)" },
-  { query: "fromage cheddar", label: "Fromage cheddar" },
-  { query: "pain", label: "Pain" },
-  { query: "cafe", label: "Café" },
-  { query: "fraises", label: "Fraises" },
-  { query: "papier hygienique", label: "Papier hygiénique" },
-];
 
 export function PlannerView({
   postalCode,
@@ -139,15 +108,8 @@ export function PlannerView({
     if (next.length === 0) setReviewOpen(false);
   };
 
-  const applyStarterPack = (kind: "halal" | "classic") => {
-    const src = kind === "halal" ? HALAL_STARTER_STAPLES : CLASSIC_STARTER_STAPLES;
-    const next: StapleItem[] = src.map((s, idx) => ({
-      id: `st-${Date.now()}-${idx}`,
-      query: s.query,
-      label: s.label,
-      halalOnly: "halalOnly" in s ? Boolean(s.halalOnly) : false,
-      quantity: 1,
-    }));
+  const applyStarterPack = (kind: StarterPack) => {
+    const next = buildStarterStaples(kind);
     onUpdateStaples(next);
     void runPlanner(next);
   };

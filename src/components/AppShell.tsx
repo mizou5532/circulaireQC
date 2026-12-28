@@ -75,6 +75,7 @@ import type {
   FlyerSummary,
   GroceryAisle,
   LoyaltyProgram,
+  StapleItem,
   LoyaltyWalletCard,
   ShoppingListCollection,
   ShoppingListItem,
@@ -107,7 +108,6 @@ import {
   type OfferPeek,
   type QuickLookSnapshot,
 } from "@/lib/offer-navigation";
-import { PlannerView } from "./PlannerView";
 import { PriceMatchSheet, type PriceMatchProofData } from "./PriceMatchSheet";
 import type { PromosAspectTab } from "./promos/usePromosModel";
 import { RecordsStrip } from "./RecordsStrip";
@@ -247,6 +247,32 @@ const loadPromosView = () => import("./PromosView").then((m) => m.PromosView);
 // Comparer : seulement la vue du style choisi, préparée d'avance pendant un temps mort.
 const loadCompareView = () => import("./CompareView").then((m) => m.CompareView);
 const loadVitrineCompare = () => import("./vitrine/VitrineCompare").then((m) => m.VitrineCompare);
+const loadPlannerView = () => import("./PlannerView").then((m) => m.PlannerView);
+const loadVitrinePlanner = () => import("./vitrine/VitrinePlanner").then((m) => m.VitrinePlanner);
+/** Article écrit à la main : un rappel sans prix ni circulaire. */
+function buildManualEntry(name: string, aisle: GroceryAisle): ShoppingListItem {
+  return {
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    name,
+    merchant: "Ajout manuel",
+    flyerId: null,
+    flyerItemId: null,
+    price: null,
+    originalPrice: null,
+    unitBadge: null,
+    quantity: 1,
+    aisle,
+    checked: false,
+    isPriceMatch: false,
+    priceMatchTargetStore: null,
+    cutoutImageUrl: null,
+    validFrom: null,
+    validTo: null,
+    saleStory: null,
+    notes: null,
+    createdAt: new Date().toISOString(),
+  };
+}
 const BarcodeScannerModal = dynamic(loadBarcodeScanner, { ssr: false });
 const SettingsModal = dynamic(loadSettingsModal, { ssr: false, loading: () => <SettingsLoading /> });
 const ProductModal = dynamic(loadProductModal, { ssr: false });
@@ -263,6 +289,8 @@ const FlyerGrid = dynamic(loadFlyerGrid, { ssr: false, loading: () => <LazyViewL
 const PromosView = dynamic(loadPromosView, { ssr: false, loading: () => <LazyViewLoading /> });
 const CompareView = dynamic(loadCompareView, { ssr: false, loading: () => <LazyViewLoading /> });
 const VitrineCompare = dynamic(loadVitrineCompare, { ssr: false, loading: () => <LazyViewLoading /> });
+const PlannerView = dynamic(loadPlannerView, { ssr: false, loading: () => <LazyViewLoading /> });
+const VitrinePlanner = dynamic(loadVitrinePlanner, { ssr: false, loading: () => <LazyViewLoading /> });
 /** La fiche et l'aperçu du style choisi : ceux de l'autre ne sont jamais téléchargés d'avance. */
 const isVitrinePage = () => document.documentElement.dataset.design === "vitrine";
 const loadCurrentProductSheet = (): Promise<unknown> => (isVitrinePage() ? loadVitrineProduct() : loadProductModal());
@@ -270,11 +298,13 @@ const loadCurrentQuickLook = (): Promise<unknown> => (isVitrinePage() ? loadVitr
 const loadCurrentReader = (): Promise<unknown> => (isVitrinePage() ? loadVitrineReader() : loadFlyerViewer());
 const loadCurrentSplit = (): Promise<unknown> => (isVitrinePage() ? loadVitrineSplit() : loadSplitFlyerView());
 const loadCurrentCompare = (): Promise<unknown> => (isVitrinePage() ? loadVitrineCompare() : loadCompareView());
+const loadCurrentPlanner = (): Promise<unknown> => (isVitrinePage() ? loadVitrinePlanner() : loadPlannerView());
 const LAZY_PRELOADS: Array<() => Promise<unknown>> = [
   loadCurrentReader,
   loadCurrentCompare,
   loadCurrentProductSheet,
   loadCurrentQuickLook,
+  loadCurrentPlanner,
   loadSettingsModal,
   loadCurrentSplit,
   loadLoyaltyWallet,
@@ -1909,30 +1939,47 @@ export function AppShell() {
     onClearChecked: () => handleResetList("checked"),
     onResetList: (mode: ListResetMode) => handleResetList(mode),
     onAddManualItem: (name: string, aisle: GroceryAisle) =>
-      updateActiveListItems((items) => [
-        {
-          id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          name,
-          merchant: "Ajout manuel",
-          flyerId: null,
-          flyerItemId: null,
-          price: null,
-          originalPrice: null,
-          unitBadge: null,
-          quantity: 1,
-          aisle,
-          checked: false,
-          isPriceMatch: false,
-          priceMatchTargetStore: null,
-          cutoutImageUrl: null,
-          validFrom: null,
-          validTo: null,
-          saleStory: null,
-          notes: null,
-          createdAt: new Date().toISOString(),
-        },
-        ...items,
-      ]),
+      updateActiveListItems((items) => [buildManualEntry(name, aisle), ...items]),
+  };
+
+  /** Planificateur : tout le panier d'un coup. Les articles sans offre deviennent des rappels sans prix. */
+  const handleAddPlanToList = (picks: Array<{ item: FlyerItem; isPriceMatch: boolean }>, reminders: string[] = []) => {
+    const already = new Set(activeList.items.map((i) => i.flyerItemId));
+    const names = new Set(activeList.items.map((i) => i.name.trim().toLowerCase()));
+    const newPicks = picks.filter((p) => !already.has(p.item.id));
+    const newReminders = reminders.filter((n) => !names.has(n.trim().toLowerCase()));
+    if (newPicks.length + newReminders.length === 0) {
+      showToast(`Tout est déjà dans « ${activeList.name} ».`);
+      return;
+    }
+    updateActiveListItems((items, prev) => [
+      ...newPicks.map((p) =>
+        buildShoppingEntry(p.item, p.isPriceMatch, prev.priceMatchStore, normalizeAppearance(prev.appearance).weightUnit)
+      ),
+      ...newReminders.map((name) => buildManualEntry(name, classifyAisle(name))),
+      ...items,
+    ]);
+    const added = newPicks.length + newReminders.length;
+    showToast(added > 1 ? `${added} articles ajoutés à « ${activeList.name} ».` : `1 article ajouté à « ${activeList.name} ».`);
+  };
+  const plannerProps = {
+    postalCode: profile.postalCode,
+    priceMatchStore: profile.priceMatchStore,
+    weightUnit: appearance.weightUnit,
+    staples: profile.staples,
+    loyaltyCards: profile.loyaltyCards,
+    halalPreference: profile.halalPreference,
+    onUpdateStaples: (next: StapleItem[]) => updateProfile((prev) => ({ ...prev, staples: next })),
+    onToggleLoyaltyCard: (card: LoyaltyProgram) =>
+      updateProfile((prev) => ({
+        ...prev,
+        loyaltyCards: prev.loyaltyCards.includes(card)
+          ? prev.loyaltyCards.filter((c) => c !== card)
+          : [...prev.loyaltyCards, card],
+      })),
+    onToggleHalalPreference: () => updateProfile((prev) => ({ ...prev, halalPreference: !prev.halalPreference })),
+    onSelectItem: (it: FlyerItem) => setSelectedItem(it),
+    onAddToList: handleAddToList,
   };
 
   const containerMaxWidth = getContainerMaxWidthClass(appearance.containerWidth);
@@ -3076,54 +3123,17 @@ export function AppShell() {
             </TabPanel>
 
             <TabPanel tab="planificateur" activeTab={activeTab} visited={visitedTabs}>
-              <PlannerView
-                postalCode={profile.postalCode}
-                priceMatchStore={profile.priceMatchStore}
-                weightUnit={appearance.weightUnit}
-                staples={profile.staples}
-                loyaltyCards={profile.loyaltyCards}
-                halalPreference={profile.halalPreference}
-                onUpdateStaples={(next) =>
-                  updateProfile((prev) => ({ ...prev, staples: next }))
-                }
-                onToggleLoyaltyCard={(card: LoyaltyProgram) =>
-                  updateProfile((prev) => ({
-                    ...prev,
-                    loyaltyCards: prev.loyaltyCards.includes(card)
-                      ? prev.loyaltyCards.filter((c) => c !== card)
-                      : [...prev.loyaltyCards, card],
-                  }))
-                }
-                onToggleHalalPreference={() =>
-                  updateProfile((prev) => ({
-                    ...prev,
-                    halalPreference: !prev.halalPreference,
-                  }))
-                }
-                onAddAllBestToList={(picks) => {
-                  updateActiveListItems((items, prev) => {
-                    const existingIds = new Set(
-                      items
-                        .map((i) => i.flyerItemId)
-                        .filter((id): id is number => id !== null)
-                    );
-                    const additions = picks
-                      .filter((p) => !existingIds.has(p.item.id))
-                      .map((p) =>
-                        buildShoppingEntry(
-                          p.item,
-                          p.isPriceMatch,
-                          prev.priceMatchStore,
-                          normalizeAppearance(prev.appearance).weightUnit
-                        )
-                      );
-                    return [...additions, ...items];
-                  });
-                  showToast(`${picks.length} meilleurs prix envoyés dans « ${activeList.name} » !`);
-                }}
-                onSelectItem={(it) => setSelectedItem(it)}
-                onAddToList={handleAddToList}
-              />
+              {isVitrine ? (
+                <VitrinePlanner
+                  {...plannerProps}
+                  onAddPlanToList={handleAddPlanToList}
+                  isInList={isInList}
+                  onToggleList={toggleInList}
+                  onOpenList={() => navigateToTab("liste")}
+                />
+              ) : (
+                <PlannerView {...plannerProps} onAddAllBestToList={handleAddPlanToList} />
+              )}
             </TabPanel>
 
             <TabPanel tab="liste" activeTab={activeTab} visited={visitedTabs}>
