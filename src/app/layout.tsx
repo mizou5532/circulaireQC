@@ -1,17 +1,32 @@
 import type { Metadata, Viewport } from "next";
-import { JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
+import { Inter, JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
 import { PwaRegister } from "@/components/PwaRegister";
+import { DESIGN_REV } from "@/lib/appearance";
 import "./globals.css";
+import "./vitrine.css";
+
+/*
+ * Aucune police n'est préchargée : Vitrine (le style par défaut) prend la police du système sur
+ * les appareils Apple et Inter ailleurs ; Jakarta et JetBrains ne servent qu'aux trois autres styles.
+ * Le navigateur télécharge seulement celle dont la page a besoin.
+ */
+const inter = Inter({
+  variable: "--font-inter",
+  subsets: ["latin"],
+  preload: false,
+});
 
 const jakarta = Plus_Jakarta_Sans({
   variable: "--font-jakarta",
   subsets: ["latin"],
+  preload: false,
   weight: ["400", "500", "600", "700", "800"],
 });
 
 const jetbrainsMono = JetBrains_Mono({
   variable: "--font-mono",
   subsets: ["latin"],
+  preload: false,
   weight: ["500", "600", "700"],
 });
 
@@ -40,9 +55,10 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#114B3C",
+  themeColor: "#FFFFFF",
   width: "device-width",
   initialScale: 1,
+  viewportFit: "cover",
   maximumScale: 5,
 };
 
@@ -56,7 +72,8 @@ const APPEARANCE_BOOTSTRAP_SCRIPT = `
     var surface = a.surface || "warm";
     var prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
     var effective = surface === "auto" ? (prefersDark ? "dark" : "warm") : surface;
-    root.dataset.design = a.designStyle || "editorial";
+    // Même règle que migrateAppearance : un profil d'avant la refonte passe une fois à Vitrine.
+    root.dataset.design = (a.designRev >= ${DESIGN_REV} && a.designStyle) || "vitrine";
     root.dataset.surface = effective;
     root.dataset.colorMode = (effective === "dark" || effective === "oled") ? "dark" : "light";
     root.dataset.accent = a.accent || "foret";
@@ -72,9 +89,12 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html
       lang="fr-CA"
-      data-design="editorial"
+      data-design="vitrine"
+      data-surface="warm"
+      data-color-mode="light"
+      data-accent="foret"
       suppressHydrationWarning
-      className={`${jakarta.variable} ${jetbrainsMono.variable} h-full antialiased`}
+      className={`${inter.variable} ${jakarta.variable} ${jetbrainsMono.variable} h-full antialiased`}
     >
       <head>
         <script dangerouslySetInnerHTML={{ __html: APPEARANCE_BOOTSTRAP_SCRIPT }} />

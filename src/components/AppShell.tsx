@@ -25,10 +25,16 @@ import {
   LifeBuoy,
 } from "lucide-react";
 import {
+  VitrineDock,
+  VitrineSideNav,
+  type VitrineNavProps,
+} from "./vitrine/VitrineNav";
+import {
   APPEARANCE_STORAGE_KEY,
   DEFAULT_APPEARANCE,
   applyAppearanceToDocument,
   getContainerMaxWidthClass,
+  migrateAppearance,
   normalizeAppearance,
   type UserAppearanceSettings,
 } from "@/lib/appearance";
@@ -168,7 +174,7 @@ function profileContentFingerprint(p: Partial<UserProfileState>): string {
     p.postalCode ?? "",
     p.priceMatchStore ?? "",
     p.appearance?.weightUnit ?? "100g",
-    p.appearance?.designStyle ?? "editorial",
+    p.appearance?.designStyle ?? DEFAULT_APPEARANCE.designStyle,
   ]);
 }
 
@@ -202,7 +208,7 @@ function mergeProfileDefaults(raw: Partial<UserProfileState>): UserProfileState 
     weeklyBudgetTarget: Number(raw.weeklyBudgetTarget ?? base.weeklyBudgetTarget),
     familySyncEnabled: raw.familySyncEnabled ?? true,
     analyticsViewStyle: raw.analyticsViewStyle ?? "courbe",
-    appearance: normalizeAppearance(raw.appearance),
+    appearance: migrateAppearance(raw.appearance),
     aiAccess: raw.aiAccess,
     customStoreFilters: raw.customStoreFilters ?? [],
     // V3.5 (P1-7) : 1 seule entrée par bannière canonique (fini le double Costco)
@@ -307,6 +313,8 @@ export function AppShell() {
     window.scrollTo(0, tabScrollRef.current[activeTab] ?? 0);
   }, [activeTab]);
   const [showDesktopDrawer, setShowDesktopDrawer] = useState(true);
+  /** Vitrine : chaque appui sur « Recherche » remet le curseur dans le champ. */
+  const [searchFocusNonce, setSearchFocusNonce] = useState(0);
   const [promosInitialAspect, setPromosInitialAspect] = useState<PromosAspectTab>("surprises");
   const [promosAspectNonce, setPromosAspectNonce] = useState(0);
 
@@ -1907,10 +1915,53 @@ export function AppShell() {
 
   const isLiquidGlass = appearance.designStyle === "liquid_glass";
   const isFreshMarket = appearance.designStyle === "fresh_market";
+  const isVitrine = appearance.designStyle === "vitrine";
+
+  const goHome = () => {
+    setMobileMoreOpen(false);
+    setSelectedFlyer(null);
+    setPendingFlyerId(null);
+    setSplitViewActive(false);
+    setActiveTab("circulaires");
+  };
+
+  const vitrineNavProps: VitrineNavProps = {
+    activeTab,
+    onNavigate: navigateToTab,
+    onHome: goHome,
+    onSearch: () => {
+      navigateToTab("comparer");
+      setSearchFocusNonce((n) => n + 1);
+    },
+    onOpenWallet: () => setWalletOpen(true),
+    onOpenScanner: () => setScannerOpen(true),
+    onOpenSettings: () => openSettings("theme"),
+    onOpenSector: () => openSettings("sync"),
+    onOpenHelp: () => setHelpOpen(true),
+    settingsPreloadProps,
+    postalCode: profile.postalCode,
+    synced: Boolean(profile.syncLinkedAt),
+    listUnchecked: listMetrics.unchecked,
+    listTitle: listCounterTitle(activeList.name, listMetrics.unchecked, listMetrics.itemCount),
+    favoritesCount: profile.favoriteProducts.length,
+    cardsCount: (profile.loyaltyWallet ?? []).length,
+    sidePanel:
+      !isFlyerViewerOpen && !splitViewActive && tabHasListDrawer(activeTab)
+        ? { open: showDesktopDrawer, onToggle: () => setShowDesktopDrawer((v) => !v) }
+        : null,
+    moreOpen: mobileMoreOpen,
+    onToggleMore: setMobileMoreOpen,
+  };
 
   return (
-    <div className={`min-h-screen flex flex-col ${isLiquidGlass ? "pb-24 lg:pb-6" : "pb-20 md:pb-6"}`}>
-      {/* Top Navigation Header (hidden on desktop for Verre Liquide which uses the frosted left sidebar) */}
+    <div
+      className={`min-h-screen flex flex-col ${
+        isVitrine ? "" : isLiquidGlass ? "pb-24 lg:pb-6" : "pb-20 md:pb-6"
+      }`}
+    >
+      {/* Top Navigation Header (hidden on desktop for Verre Liquide which uses the frosted left sidebar;
+          absent de Vitrine, qui a son propre menu à gauche et sa barre flottante) */}
+      {!isVitrine && (
       <header
         className={`sticky top-0 z-30 ${
           isLiquidGlass
@@ -2401,15 +2452,19 @@ export function AppShell() {
           </div>
         </div>
       </header>
+      )}
 
       {/* Desktop Spatial Frame (for Verre Liquide: floating frosted left sidebar + fluid main workspace) */}
       <div
         className={
-          isLiquidGlass
+          isVitrine
+            ? `vt-shell ${containerMaxWidth}`
+            : isLiquidGlass
             ? `flex-1 flex flex-col lg:flex-row lg:items-start lg:mx-auto lg:w-full ${containerMaxWidth} lg:gap-4 lg:px-4 lg:pt-3.5`
             : "flex-1 flex flex-col"
         }
       >
+        {isVitrine && <VitrineSideNav {...vitrineNavProps} />}
         {isLiquidGlass && (
           <aside
             aria-label="Navigation principale"
@@ -2600,7 +2655,9 @@ export function AppShell() {
         {/* Main Content + Desktop Persistent Shopping List Sidebar */}
         <main
           className={
-            isLiquidGlass
+            isVitrine
+              ? "vt-main"
+              : isLiquidGlass
               ? "flex-1 min-w-0 w-full px-3 sm:px-5 lg:px-0 pt-4 sm:pt-5 lg:pt-1"
               : `mx-auto w-full ${containerMaxWidth} flex-1 px-3 sm:px-5 pt-4 sm:pt-5`
           }
@@ -2846,6 +2903,7 @@ export function AppShell() {
                 postalCode={profile.postalCode}
                 initialQuery={compareQuery}
                 onQueryChange={(q) => setCompareQuery(q)}
+                focusSearchNonce={searchFocusNonce}
                 priceMatchStore={profile.priceMatchStore}
                 defaultTimingFilter={appearance.defaultTimingFilter}
                 defaultSort={appearance.defaultCompareSort}
@@ -3138,7 +3196,7 @@ export function AppShell() {
           {showSidePanel && (
             <aside
               className={`hidden ${
-                isLiquidGlass ? "min-[1440px]:block w-[320px] top-4" : "xl:block w-[340px] top-20"
+                isLiquidGlass || isVitrine ? "min-[1440px]:block w-[320px] top-4" : "xl:block w-[340px] top-20"
               } shrink-0 sticky max-h-[calc(100vh-6rem)] overflow-y-auto pr-0.5`}
             >
               <ShoppingListView
@@ -3196,6 +3254,9 @@ export function AppShell() {
       </div>
 
       {/* Mobile Bottom Navigation Bar (Verre Liquide = floating translucent pill dock; Marché Frais = soft basil pill indicator) */}
+      {isVitrine ? (
+        <VitrineDock {...vitrineNavProps} />
+      ) : (
       <nav
         aria-label="Navigation mobile"
         data-testid="mobile-bottom-nav"
@@ -3363,9 +3424,10 @@ export function AppShell() {
           </div>
         )}
       </nav>
+      )}
 
       {/* Mobile Plus Menu Sheet */}
-      {mobileMoreOpen && (
+      {mobileMoreOpen && !isVitrine && (
         <div
           className="lg:hidden fixed inset-0 z-40 flex items-end bg-black/40 backdrop-blur-[1px]"
           onClick={() => setMobileMoreOpen(false)}

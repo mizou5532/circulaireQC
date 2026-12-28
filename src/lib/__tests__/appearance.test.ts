@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   ACCENT_OPTIONS,
   DEFAULT_APPEARANCE,
+  DESIGN_REV,
   SURFACE_OPTIONS,
   getContainerMaxWidthClass,
   getThemeColorForAppearance,
@@ -48,11 +49,12 @@ describe("appearance settings & theming", () => {
       defaultPromosSort: "discount",
       defaultCompareSort: "unit",
       weightUnit: "lb",
+      designRev: DESIGN_REV,
     };
     assert.deepEqual(normalizeAppearance(custom), custom);
     assert.equal(normalizeAppearance({ surface: "mist" }).surface, "mist");
     assert.equal(normalizeAppearance({ designStyle: "fresh_market" }).designStyle, "fresh_market");
-    assert.equal(DEFAULT_APPEARANCE.designStyle, "editorial");
+    assert.equal(DEFAULT_APPEARANCE.designStyle, "vitrine");
     assert.equal(DEFAULT_APPEARANCE.uiMode, "epure");
   });
 
@@ -97,20 +99,22 @@ describe("appearance settings & theming", () => {
   });
 
   it("computes PWA theme-color and desktop container max-width classes", () => {
+    // Style Éditorial QC (l'ancien style par défaut) : mêmes couleurs de barre qu'avant Vitrine.
+    const editorial: UserAppearanceSettings = { ...DEFAULT_APPEARANCE, designStyle: "editorial" };
     assert.equal(
-      getThemeColorForAppearance({ ...DEFAULT_APPEARANCE, surface: "warm", accent: "laurent" }),
+      getThemeColorForAppearance({ ...editorial, surface: "warm", accent: "laurent" }),
       "#1D4ED8"
     );
     assert.equal(
-      getThemeColorForAppearance({ ...DEFAULT_APPEARANCE, surface: "dark", accent: "laurent" }),
+      getThemeColorForAppearance({ ...editorial, surface: "dark", accent: "laurent" }),
       "#111615"
     );
     assert.equal(
-      getThemeColorForAppearance({ ...DEFAULT_APPEARANCE, surface: "oled", accent: "foret" }),
+      getThemeColorForAppearance({ ...editorial, surface: "oled", accent: "foret" }),
       "#050706"
     );
     assert.equal(
-      getThemeColorForAppearance({ ...DEFAULT_APPEARANCE, surface: "auto", accent: "erable" }, true),
+      getThemeColorForAppearance({ ...editorial, surface: "auto", accent: "erable" }, true),
       "#111615"
     );
 

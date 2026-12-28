@@ -100,6 +100,8 @@ interface CompareViewProps {
   onPeekOffers?: (offers: OfferPeek[], index: number, title: string) => void;
   /** V4.3 : ouvre le circulaire exactement à l'endroit où l'offre est affichée */
   onOpenInFlyer?: (offer: OfferPeek) => void;
+  /** Change à chaque appui sur « Recherche » (menu Vitrine) : le curseur va dans le champ. */
+  focusSearchNonce?: number;
 }
 
 const QUICK_CHIPS: Array<{ query: string; emoji: string }> = [
@@ -186,7 +188,14 @@ export function CompareView({
   onToggleWatch,
   onPeekOffers,
   onOpenInFlyer,
+  focusSearchNonce = 0,
 }: CompareViewProps) {
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  useEffect(() => {
+    if (focusSearchNonce === 0) return;
+    searchInputRef.current?.focus();
+    searchInputRef.current?.select();
+  }, [focusSearchNonce]);
   const [input, setInput] = useState(initialQuery || "Poitrine de poulet");
   const [activeQuery, setActiveQuery] = useState(initialQuery || "Poitrine de poulet");
   const searchKey = `search:v3:${activeQuery.trim().toLowerCase()}:${postalCode}`;
@@ -524,7 +533,9 @@ export function CompareView({
           <div className="relative flex-1">
             <Search className="absolute left-3.5 top-3 h-4 w-4 text-[#7F8782]" />
             <input
+              ref={searchInputRef}
               type="text"
+              aria-label="Produit à comparer"
               value={input}
               onChange={(e) => {
                 setInput(e.target.value);

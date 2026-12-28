@@ -36,17 +36,18 @@ const srcRoot = join(__dirname, "..", "..");
 const globalsCss = readFileSync(join(srcRoot, "app", "globals.css"), "utf8");
 const layoutTsx = readFileSync(join(srcRoot, "app", "layout.tsx"), "utf8");
 
-describe("visual design styles (Éditorial QC, Verre Liquide, Marché Frais)", () => {
-  it("exposes all 3 visual designs with unique IDs and safe normalization", () => {
+describe("visual design styles (Vitrine, Éditorial QC, Verre Liquide, Marché Frais)", () => {
+  it("exposes all 4 visual designs with unique IDs and safe normalization", () => {
     const ids = DESIGN_STYLE_OPTIONS.map((o) => o.id);
-    assert.deepEqual(ids, ["editorial", "liquid_glass", "fresh_market"]);
+    assert.deepEqual(ids, ["vitrine", "editorial", "liquid_glass", "fresh_market"]);
+    assert.equal(normalizeAppearance({ designStyle: "editorial" }).designStyle, "editorial");
     assert.equal(normalizeAppearance({ designStyle: "liquid_glass" }).designStyle, "liquid_glass");
     assert.equal(normalizeAppearance({ designStyle: "fresh_market" }).designStyle, "fresh_market");
     assert.equal(
       normalizeAppearance({
         designStyle: "invalid_style" as unknown as UserAppearanceSettings["designStyle"],
       }).designStyle,
-      "editorial"
+      "vitrine"
     );
   });
 
@@ -100,7 +101,7 @@ describe("visual design styles (Éditorial QC, Verre Liquide, Marché Frais)", (
     assert.ok(globalsCss.includes(':root[data-design="fresh_market"][data-color-mode="dark"]'));
     assert.ok(layoutTsx.includes("root.dataset.design"));
     assert.ok(layoutTsx.includes('root.dataset.accent = a.accent || "foret"'));
-    assert.ok(layoutTsx.includes('data-design="editorial"'));
+    assert.ok(layoutTsx.includes('data-design="vitrine"'));
     assert.ok(
       !appShellTsx.includes("bg-[#F4F1EA]/"),
       "bg-[#F4F1EA]/ contourne la conversion mode sombre de globals.css"
