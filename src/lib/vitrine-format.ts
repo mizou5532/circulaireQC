@@ -218,9 +218,17 @@ export function calmText(text: string | null | undefined): string {
     .replace(/\s*!+(?=\s*[)»])/g, "")
     .replace(/\s*!+/g, ".")
     .replace(/(\d)\.(\d+)(?=\s?(?:kg|g|ml|l|lb|\$)(?![\p{L}]))/giu, "$1,$2")
+    .replace(/(\d)\.(\d{2})(?![\d.,])/g, "$1,$2")
+    .replace(/(\d)\$/g, "$1\u00a0$")
     .replace(/(\d)(kg|ml|lb)\b/gi, "$1\u00a0$2")
     .replace(/\$\s?\/\s?100\s?(g|ml)\b/gi, "$\u00a0/\u00a0100\u00a0$1")
     .replace(/\$\s?\/\s?(lb|kg)\b/gi, "$\u00a0/\u00a0$1")
+    // Au Québec, on dit « une circulaire » ; les anciens textes l'écrivent au masculin.
+    .replace(/\b(du|le|ce|au|un|aucun) (circulaire)\b/gi, (_, word: string, noun: string) => {
+      const low = word.toLowerCase();
+      const she = { du: "de la", le: "la", ce: "cette", au: "à la", un: "une", aucun: "aucune" }[low] ?? low;
+      return `${word === low ? she : she.charAt(0).toUpperCase() + she.slice(1)} ${noun}`;
+    })
     .replace(/\.{2,}(?!\.)/g, (dots) => (dots.length === 3 ? dots : "."))
     .trim();
 }
@@ -256,14 +264,19 @@ export function shortDay(date: string | null | undefined): string {
   return `${WEEKDAYS[d.dayOfWeek]}\u00a0${dayNumber(d.day)}\u00a0${MONTHS_SHORT[d.month - 1]}`;
 }
 
-/** « Du 24 au 30 décembre », « Du 28 décembre au 3 janvier ». */
-export function weekSentence(from: string | null | undefined, to: string | null | undefined): string | null {
+/** « Du 24 au 30 décembre », « Du 28 décembre au 3 janvier » ; `short` : « Du 24 au 30 déc. ». */
+export function weekSentence(
+  from: string | null | undefined,
+  to: string | null | undefined,
+  { short = false }: { short?: boolean } = {}
+): string | null {
+  const names = short ? MONTHS_SHORT : MONTHS;
   const a = toQuebecCalendarDate(from);
   const b = toQuebecCalendarDate(to);
   if (!a || !b) return null;
-  if (a.dayNum === b.dayNum) return `Le ${dayNumber(a.day)} ${MONTHS[a.month - 1]}`;
-  const left = a.month === b.month && a.year === b.year ? dayNumber(a.day) : `${dayNumber(a.day)} ${MONTHS[a.month - 1]}`;
-  return `Du ${left} au ${dayNumber(b.day)} ${MONTHS[b.month - 1]}`;
+  if (a.dayNum === b.dayNum) return `Le ${dayNumber(a.day)} ${names[a.month - 1]}`;
+  const left = a.month === b.month && a.year === b.year ? dayNumber(a.day) : `${dayNumber(a.day)} ${names[a.month - 1]}`;
+  return `Du ${left} au ${dayNumber(b.day)} ${names[b.month - 1]}`;
 }
 
 export interface ValidityLabel {

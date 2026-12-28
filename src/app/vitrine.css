@@ -764,3 +764,52 @@
     transform: translateY(10px);
   }
 }
+
+/* ---------- Petit message de confirmation ---------- */
+
+.vt-toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(92px + env(safe-area-inset-bottom));
+  z-index: 90;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 8px 6px 20px;
+  min-height: 48px;
+  border-radius: 26px;
+  background: #1d1d1f;
+  color: #fff;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 14px 40px rgba(0, 0, 0, 0.3);
+}
+.vt-toast span {
+  padding-right: 12px;
+}
+.vt-toast button {
+  min-height: 40px;
+  padding: 0 16px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.16);
+  font-weight: 640;
+  cursor: pointer;
+}
+.vt-toast button:hover {
+  background: rgba(255, 255, 255, 0.26);
+}
+@media (min-width: 1080px) {
+  .vt-toast {
+    bottom: 28px;
+  }
+}
+/* Dans le lecteur, au-dessus de la barre d'outils. */
+.vt-page-reader .vt-toast {
+  bottom: calc(84px + env(safe-area-inset-bottom));
+}
+@media (max-width: 859px) {
+  .vt-page-reader .vt-toast {
+    bottom: calc(126px + env(safe-area-inset-bottom));
+  }
+}

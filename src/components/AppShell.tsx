@@ -55,6 +55,7 @@ import { applyListReset, countAffected, resetToastMessage, restoreListItems, typ
 import { resolveFavoriteComparisonPlan } from "@/lib/favorite-filters";
 import { describePriceCondition } from "@/lib/offer-pricing";
 import { classifyAisle, formatCAD, formatUnitBadge } from "@/lib/pricing";
+import { calmText } from "@/lib/vitrine-format";
 import {
   analyzeProductAnatomy,
   cleanProductTitle,
@@ -237,7 +238,9 @@ const loadVitrineQuickLook = () => import("./vitrine/VitrineQuickLook").then((m)
 const loadVitrineProduct = () => import("./vitrine/VitrineProduct").then((m) => m.VitrineProduct);
 const loadLoyaltyWallet = () => import("./LoyaltyWalletModal").then((m) => m.LoyaltyWalletModal);
 const loadFlyerViewer = () => import("./FlyerViewer").then((m) => m.FlyerViewer);
+const loadVitrineReader = () => import("./vitrine/VitrineReader").then((m) => m.VitrineReader);
 const loadSplitFlyerView = () => import("./SplitFlyerView").then((m) => m.SplitFlyerView);
+const loadVitrineSplit = () => import("./vitrine/VitrineSplit").then((m) => m.VitrineSplit);
 const loadHelpModal = () => import("./HelpModal").then((m) => m.HelpModal);
 // Accueil et Aubaines des trois autres styles : téléchargés seulement par ceux qui les ont choisis.
 const loadFlyerGrid = () => import("./FlyerGrid").then((m) => m.FlyerGrid);
@@ -250,7 +253,9 @@ const VitrineQuickLook = dynamic(loadVitrineQuickLook, { ssr: false });
 const VitrineProduct = dynamic(loadVitrineProduct, { ssr: false });
 const LoyaltyWalletModal = dynamic(loadLoyaltyWallet, { ssr: false });
 const FlyerViewer = dynamic(loadFlyerViewer, { ssr: false, loading: () => <LazyViewLoading /> });
+const VitrineReader = dynamic(loadVitrineReader, { ssr: false, loading: () => <LazyViewLoading /> });
 const SplitFlyerView = dynamic(loadSplitFlyerView, { ssr: false, loading: () => <LazyViewLoading /> });
+const VitrineSplit = dynamic(loadVitrineSplit, { ssr: false, loading: () => <LazyViewLoading /> });
 const HelpModal = dynamic(loadHelpModal, { ssr: false });
 const FlyerGrid = dynamic(loadFlyerGrid, { ssr: false, loading: () => <LazyViewLoading /> });
 const PromosView = dynamic(loadPromosView, { ssr: false, loading: () => <LazyViewLoading /> });
@@ -258,12 +263,14 @@ const PromosView = dynamic(loadPromosView, { ssr: false, loading: () => <LazyVie
 const isVitrinePage = () => document.documentElement.dataset.design === "vitrine";
 const loadCurrentProductSheet = (): Promise<unknown> => (isVitrinePage() ? loadVitrineProduct() : loadProductModal());
 const loadCurrentQuickLook = (): Promise<unknown> => (isVitrinePage() ? loadVitrineQuickLook() : loadOfferQuickLook());
+const loadCurrentReader = (): Promise<unknown> => (isVitrinePage() ? loadVitrineReader() : loadFlyerViewer());
+const loadCurrentSplit = (): Promise<unknown> => (isVitrinePage() ? loadVitrineSplit() : loadSplitFlyerView());
 const LAZY_PRELOADS: Array<() => Promise<unknown>> = [
-  loadFlyerViewer,
+  loadCurrentReader,
   loadCurrentProductSheet,
   loadCurrentQuickLook,
   loadSettingsModal,
-  loadSplitFlyerView,
+  loadCurrentSplit,
   loadLoyaltyWallet,
   loadBarcodeScanner,
 ];
@@ -752,6 +759,8 @@ export function AppShell() {
         } catch {
           detail = null;
         }
+        // La circulaire est là : « Ouverture… » n'a plus rien à dire.
+        setToast((curr) => (curr?.startsWith("📍 Ouverture") ? null : curr));
       }
       const summary =
         flyers.find((f) => f.id === offer.flyerId) ??
@@ -1939,6 +1948,7 @@ export function AppShell() {
   const isVitrine = appearance.designStyle === "vitrine";
   const ProductSheet = isVitrine ? VitrineProduct : ProductModal;
   const QuickLook = isVitrine ? VitrineQuickLook : OfferQuickLook;
+  const Reader = isVitrine ? VitrineReader : FlyerViewer;
 
   // Accueil : mêmes gestes pour la grille classique et pour l'accueil Vitrine.
   const openFlyerFromHome = (f: FlyerSummary) => {
@@ -1979,6 +1989,9 @@ export function AppShell() {
     setActiveTab("circulaires");
   };
 
+  /** Lecteur Vitrine (une ou deux circulaires) : tout l'écran, les menus du site n'existent plus derrière. */
+  const readerFillsScreen = isVitrine && (isFlyerViewerOpen || (activeTab === "circulaires" && splitViewActive));
+
   const vitrineNavProps: VitrineNavProps = {
     activeTab,
     onNavigate: navigateToTab,
@@ -2010,7 +2023,7 @@ export function AppShell() {
   return (
     <div
       className={`min-h-screen flex flex-col ${
-        isVitrine ? "" : isLiquidGlass ? "pb-24 lg:pb-6" : "pb-20 md:pb-6"
+        isVitrine ? (readerFillsScreen ? "vt-page-reader" : "") : isLiquidGlass ? "pb-24 lg:pb-6" : "pb-20 md:pb-6"
       }`}
     >
       {/* Top Navigation Header (hidden on desktop for Verre Liquide which uses the frosted left sidebar;
@@ -2518,7 +2531,7 @@ export function AppShell() {
             : "flex-1 flex flex-col"
         }
       >
-        {isVitrine && <VitrineSideNav {...vitrineNavProps} />}
+        {isVitrine && !readerFillsScreen && <VitrineSideNav {...vitrineNavProps} />}
         {isLiquidGlass && (
           <aside
             aria-label="Navigation principale"
@@ -2727,7 +2740,31 @@ export function AppShell() {
             {hydrated && (
             <ErrorBoundary label="cet onglet" resetKey={activeTab}>
             {activeTab === "circulaires" &&
-              (splitViewActive ? (
+              (splitViewActive && isVitrine ? (
+                <VitrineSplit
+                  flyers={flyers}
+                  initialLeftFlyer={effectiveSplitLeftFlyer}
+                  favoriteMerchants={profile.favoriteMerchants}
+                  postalCode={profile.postalCode}
+                  weightUnit={appearance.weightUnit}
+                  showExpiredOnFlyer={appearance.showExpiredOnFlyer}
+                  shoppingListCount={listMetrics.unchecked}
+                  isInList={isInList}
+                  onClose={() => {
+                    setSplitViewActive(false);
+                    setPendingFlyerId(null);
+                  }}
+                  onSelectItem={setSelectedItem}
+                  onAddToList={handleAddToList}
+                  onRemoveFromListByFlyerItemId={handleRemoveFromListByFlyerItemId}
+                  onOpenShoppingList={() => {
+                    setSplitViewActive(false);
+                    setSelectedFlyer(null);
+                    setPendingFlyerId(null);
+                    setActiveTab("liste");
+                  }}
+                />
+              ) : splitViewActive ? (
                 <SplitFlyerView
                   flyers={flyers}
                   initialLeftFlyer={effectiveSplitLeftFlyer}
@@ -2743,7 +2780,7 @@ export function AppShell() {
                   onRemoveFromListByFlyerItemId={handleRemoveFromListByFlyerItemId}
                 />
               ) : effectiveSelectedFlyer ? (
-                <FlyerViewer
+                <Reader
                   key={`${effectiveSelectedFlyer.id}:${
                     flyerFocus && flyerFocus.flyerId === effectiveSelectedFlyer.id
                       ? flyerFocus.nonce
@@ -3337,7 +3374,7 @@ export function AppShell() {
 
       {/* Mobile Bottom Navigation Bar (Verre Liquide = floating translucent pill dock; Marché Frais = soft basil pill indicator) */}
       {isVitrine ? (
-        <VitrineDock {...vitrineNavProps} />
+        !readerFillsScreen && <VitrineDock {...vitrineNavProps} />
       ) : (
       <nav
         aria-label="Navigation mobile"
@@ -4002,14 +4039,18 @@ export function AppShell() {
       {toast && (
         <div
           role="status"
-          className="fixed bottom-20 lg:bottom-6 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 rounded-full bg-[#181C1A] px-4 py-2 text-xs font-bold text-white shadow-xl"
+          className={
+            isVitrine
+              ? "vt-toast"
+              : "fixed bottom-20 lg:bottom-6 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 rounded-full bg-[#181C1A] px-4 py-2 text-xs font-bold text-white shadow-xl"
+          }
         >
-          <span>{toast}</span>
+          <span>{isVitrine ? calmText(toast) : toast}</span>
           {toastAction && (
             <button
               type="button"
               onClick={toastAction.run}
-              className="rounded-full bg-white/15 px-2.5 py-1 font-extrabold underline-offset-2 hover:bg-white/25 cursor-pointer"
+              className={isVitrine ? undefined : "rounded-full bg-white/15 px-2.5 py-1 font-extrabold underline-offset-2 hover:bg-white/25 cursor-pointer"}
             >
               {toastAction.label}
             </button>

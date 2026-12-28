@@ -438,17 +438,27 @@ export function VtSelect<T extends string>({
 }: {
   label: string;
   value: T;
-  options: Array<{ id: T; label: string }>;
+  /** `group` range les choix sous un titre (ex. « Épiceries »). */
+  options: Array<{ id: T; label: string; group?: string }>;
   onChange: (next: T) => void;
 }) {
+  const groups = [...new Set(options.map((o) => o.group))];
+  const list = (of: typeof options) =>
+    of.map((o) => (
+      <option key={o.id} value={o.id}>
+        {o.label}
+      </option>
+    ));
   return (
     <span className="vt-select">
       <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value as T)}>
-        {options.map((o) => (
-          <option key={o.id} value={o.id}>
-            {o.label}
-          </option>
-        ))}
+        {groups.length > 1
+          ? groups.map((g) => (
+              <optgroup key={g ?? ""} label={g ?? "Autres"}>
+                {list(options.filter((o) => o.group === g))}
+              </optgroup>
+            ))
+          : list(options)}
       </select>
       <ChevronDown aria-hidden="true" />
     </span>

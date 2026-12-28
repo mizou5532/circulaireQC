@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import {
@@ -18,8 +18,10 @@ import {
 const srcRoot = join(__dirname, "..", "..");
 const globalsCss = readFileSync(join(srcRoot, "app", "globals.css"), "utf8");
 const vitrineCss = readFileSync(join(srcRoot, "app", "vitrine.css"), "utf8");
-/** Toutes les feuilles de style de Vitrine : `vitrine.css` (couleurs, menus) et `vitrine-pages.css` (écrans). */
-const vitrineSheets = [vitrineCss, readFileSync(join(srcRoot, "app", "vitrine-pages.css"), "utf8")];
+/** Toutes les feuilles de style de Vitrine : `vitrine.css` (couleurs, menus), puis une par groupe d'écrans. */
+const vitrineSheets = readdirSync(join(srcRoot, "app"))
+  .filter((f) => /^vitrine.*\.css$/.test(f))
+  .map((f) => readFileSync(join(srcRoot, "app", f), "utf8"));
 const layoutTsx = readFileSync(join(srcRoot, "app", "layout.tsx"), "utf8");
 const appShellTsx = readFileSync(join(srcRoot, "components", "AppShell.tsx"), "utf8");
 

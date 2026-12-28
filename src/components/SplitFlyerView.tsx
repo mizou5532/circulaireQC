@@ -1,8 +1,7 @@
 "use client";
 
 import { buildFlyerOptions, dedupeFlyerSummariesById } from "@/lib/dedupe";
-import { isNonFoodMerchant } from "@/lib/food-guard";
-import { merchantCanonicalKey } from "@/lib/product-matcher";
+import { pickDefaultLeftFlyer, pickDefaultRightFlyer } from "@/lib/split-flyers";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -39,58 +38,6 @@ interface SplitFlyerViewProps {
   onSelectItem: (item: FlyerItem) => void;
   onAddToList: (item: FlyerItem) => void;
   onRemoveFromListByFlyerItemId: (flyerItemId: number) => void;
-}
-
-/** V3.5 (P1-M3) : une épicerie alimentaire QC avec tuiles visuelles (jamais Princess Auto par défaut). */
-function isGroceryVisualFlyer(f: FlyerSummary): boolean {
-  return (
-    f.isMajorQuebecGrocery &&
-    !isNonFoodMerchant(f.merchant) &&
-    f.status !== "preview" &&
-    Boolean(f.path && f.resolutions.length)
-  );
-}
-
-export function pickDefaultLeftFlyer(
-  flyers: FlyerSummary[],
-  favorites: FavoriteMerchant[]
-): FlyerSummary | null {
-  const favKeys = new Set(favorites.map((m) => merchantCanonicalKey(m.merchantName)));
-  return (
-    flyers.find((f) => isGroceryVisualFlyer(f) && favKeys.has(merchantCanonicalKey(f.merchant))) ??
-    flyers.find((f) => isGroceryVisualFlyer(f)) ??
-    flyers.find((f) => !isNonFoodMerchant(f.merchant)) ??
-    flyers[0] ??
-    null
-  );
-}
-
-function pickDefaultRightFlyer(
-  flyers: FlyerSummary[],
-  left: FlyerSummary | null,
-  favorites: FavoriteMerchant[]
-): FlyerSummary | null {
-  const candidates = flyers.filter((f) => f.id !== left?.id);
-  if (!candidates.length) return left;
-  const leftKey = left ? merchantCanonicalKey(left.merchant) : "";
-
-  const favKeys = new Set(favorites.map((m) => merchantCanonicalKey(m.merchantName)));
-  // Prefer a favorite grocery banner different from left with visual tiles
-  const favVisual = candidates.find(
-    (f) =>
-      favKeys.has(merchantCanonicalKey(f.merchant)) &&
-      merchantCanonicalKey(f.merchant) !== leftKey &&
-      isGroceryVisualFlyer(f)
-  );
-  if (favVisual) return favVisual;
-
-  // Prefer a major Quebec grocery banner different from left with visual tiles
-  const majorVisual = candidates.find(
-    (f) => isGroceryVisualFlyer(f) && merchantCanonicalKey(f.merchant) !== leftKey
-  );
-  if (majorVisual) return majorVisual;
-
-  return candidates.find((f) => !isNonFoodMerchant(f.merchant)) ?? candidates[0];
 }
 
 interface SplitPaneProps {

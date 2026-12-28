@@ -126,6 +126,8 @@ describe("Vitrine : notes, unités, libellés et dates", () => {
     assert.equal(weekSentence("2026-12-24T00:00:00-05:00", "2026-12-30T23:59:59-05:00"), "Du 24 au 30 décembre");
     assert.equal(weekSentence("2026-12-31", "2027-01-06"), "Du 31 décembre au 6 janvier");
     assert.equal(weekSentence(null, "2027-01-06"), null);
+    assert.equal(weekSentence("2026-12-24", "2026-12-30", { short: true }), "Du 24 au 30 déc.");
+    assert.equal(weekSentence("2026-12-31", "2027-01-06", { short: true }), "Du 31 déc. au 6 janv.");
   });
   it("résume la validité en une courte phrase", () => {
     const now = new Date("2026-12-28T10:00:00-05:00");
@@ -157,6 +159,9 @@ it("les anciens conseils se lisent sans emoji, sans tiret long et sans cri", () 
   assert.equal(calmText("Mets en sac (top pour smoothies !)."), "Mets en sac (top pour smoothies).");
   assert.equal(calmText("4.38kg, 1.5 L ou 2.99 $"), "4,38\u00a0kg, 1,5 L ou 2,99 $");
   assert.equal(calmText("1,13 $/100g ou 5,12 $/lb"), "1,13 $\u00a0/\u00a0100\u00a0g ou 5,12 $\u00a0/\u00a0lb");
+  assert.equal(calmText("Les membres économisent 1$, Prix non-membre 5.99"), "Les membres économisent 1\u00a0$, Prix non-membre 5,99");
+  assert.equal(calmText("📍 Ouverture du circulaire Metro…"), "Ouverture de la circulaire Metro…");
+  assert.equal(calmText("Impossible d'ouvrir ce circulaire."), "Impossible d'ouvrir cette circulaire.");
   assert.equal(calmText(null), "");
 });
 
