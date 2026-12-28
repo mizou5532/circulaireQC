@@ -33,6 +33,7 @@ import {
   VtSheet,
 } from "./parts";
 import { useWideScreen } from "./useWideScreen";
+import { GroupForm } from "./VitrineGroups";
 import "../../app/vitrine-compare.css";
 
 export interface VitrineCompareProps extends CompareModelOptions {
@@ -604,51 +605,28 @@ function StoreGroupsSheet({
   if (builderOpen) {
     return (
       <VtSheet key="form" title={editingPresetId ? "Modifier le groupe" : "Nouveau groupe"} onClose={onClose}>
-        <form
-          className="vt-group-form"
+        <GroupForm
+          name={model.presetName}
+          chosen={presetMerchants}
+          banners={model.allSelectableBanners.map((b) => b.name)}
+          submitLabel={editingPresetId ? "Enregistrer" : "Créer et utiliser"}
+          onName={model.setPresetName}
+          onToggle={model.toggleMerchantInPreset}
           onSubmit={(e) => {
             model.handleSavePreset(e);
             onClose();
           }}
-        >
-          <label>
-            Nom du groupe
-            <span className="vt-field">
-              <input type="text" required value={model.presetName} onChange={(e) => model.setPresetName(e.target.value)} placeholder="Proche de chez moi" />
-            </span>
-          </label>
-          <fieldset>
-            <legend>Magasins à inclure{presetMerchants.length > 0 ? ` (${presetMerchants.length})` : ""}</legend>
-            <div className="vt-group-stores">
-              {model.allSelectableBanners.map((b) => (
-                <VtChip key={b.name} pressed={presetMerchants.includes(b.name)} onClick={() => model.toggleMerchantInPreset(b.name)}>
-                  {b.name}
-                </VtChip>
-              ))}
-            </div>
-          </fieldset>
-          <div className="vt-group-buttons">
-            <button type="submit" className="vt-btn vt-primary" disabled={!model.presetName.trim() || presetMerchants.length === 0}>
-              {editingPresetId ? "Enregistrer" : "Créer et utiliser"}
-            </button>
-            <button type="button" className="vt-btn" onClick={() => model.setBuilderOpen(false)}>
-              Annuler
-            </button>
-            {editingPresetId && (
-              <button
-                type="button"
-                className="vt-link"
-                onClick={() => {
+          onCancel={() => model.setBuilderOpen(false)}
+          onDelete={
+            editingPresetId
+              ? () => {
                   if (storeFilter === `preset:${editingPresetId}`) model.setStoreFilter("Tous");
                   onDelete(editingPresetId);
                   model.setBuilderOpen(false);
-                }}
-              >
-                Supprimer ce groupe
-              </button>
-            )}
-          </div>
-        </form>
+                }
+              : undefined
+          }
+        />
       </VtSheet>
     );
   }

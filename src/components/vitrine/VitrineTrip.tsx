@@ -7,12 +7,13 @@
 import { useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, CreditCard, List, ShieldCheck, Square, Undo2, X } from "lucide-react";
+import { useBackToClose } from "@/lib/back-layers";
 import { describeListItem } from "@/lib/list-display";
 import { groupListItems, isManualItem, itemsAtStop, proofItems, summarizeTrip, tripQueue, tripStops } from "@/lib/list-trip";
 import { formatCAD } from "@/lib/pricing";
 import { computeItemNetPricing } from "@/lib/shopping-helpers";
 import type { GroceryAisle, ShoppingListItem, WeightDisplayUnit } from "@/lib/types";
-import { useBackToClose, useScreenAwake } from "../list/useInStore";
+import { useScreenAwake } from "../list/useInStore";
 import { MerchantLogo, ProductPhoto, sceneStyle, useModalFocus, VtChip } from "./parts";
 import "../../app/vitrine-list.css";
 

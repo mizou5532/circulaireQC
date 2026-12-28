@@ -16,6 +16,10 @@ import type { FlyerItem, OfferTimingFilter } from "./types";
 const PERSONAL_WORDS =
   /\b(test|tests|qa|essai|alerte|alertes|perso|personnel|mon|ma|mes|notre|nos|pour|la maison|semaine|cette|prix|cible|max|maximum|moins de|sous|svp|urgent)\b/g;
 
+/** Le prix écrit avec le nom : « beurre 5 $ », « beurre à 4,99 $ », ou « beurre 3,99 » sans le signe (« lait 3,25 » est un lait entier). */
+const TARGET_IN_TEXT =
+  /(?:\s(?:≤|<=|<|à|a|max\.?|sous|moins de)|≤|<=|<)?\s*(?:(\d+(?:[.,]\d{1,2})?)\s*\$|((?!3[.,]25$)\d+[.,]\d{2})$)/i;
+
 export interface ParsedAlertInput {
   query: string;
   label: string;
@@ -29,14 +33,14 @@ export function parseAlertInput(raw: string, explicitTarget?: string | null): Pa
   const explicit = Number.parseFloat((explicitTarget ?? "").replace(",", ".").replace(/[^0-9.]/g, ""));
   if (Number.isFinite(explicit) && explicit > 0) targetPrice = Math.round(explicit * 100) / 100;
 
-  const priceInText = label.match(/(?:≤|<=|<|à|a|max\.?|sous)?\s*(\d+(?:[.,]\d{1,2})?)\s*\$/i);
+  const priceInText = label.match(TARGET_IN_TEXT);
   if (targetPrice === null && priceInText) {
-    const v = Number.parseFloat(priceInText[1].replace(",", "."));
+    const v = Number.parseFloat((priceInText[1] ?? priceInText[2]).replace(",", "."));
     if (Number.isFinite(v) && v > 0) targetPrice = Math.round(v * 100) / 100;
   }
 
-  const query = normalizeSearchText(label)
-    .replace(/(?:≤|<=|<)?\s*\d+(?:[.,]\d{1,2})?\s*\$/g, " ")
+  const product = label.replace(new RegExp(TARGET_IN_TEXT, "gi"), "").replace(/\s+/g, " ").trim();
+  const query = normalizeSearchText(product || label)
     .replace(/[≤<>=]/g, " ")
     .replace(PERSONAL_WORDS, " ")
     .replace(/[^\p{L}\p{N}\s'-]/gu, " ")
@@ -45,7 +49,7 @@ export function parseAlertInput(raw: string, explicitTarget?: string | null): Pa
 
   return {
     query: query || normalizeSearchText(label),
-    label: label.replace(/(?:≤|<=|<)?\s*\d+(?:[.,]\d{1,2})?\s*\$/g, "").replace(/\s+/g, " ").trim() || label,
+    label: product || label,
     targetPrice,
   };
 }

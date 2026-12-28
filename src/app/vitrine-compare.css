@@ -346,6 +346,18 @@
 .vt-groups small {
   color: var(--ink-muted);
 }
+.vt-group-edit {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.vt-group-edit > svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  color: var(--ink-muted);
+}
 .vt-group-form {
   display: grid;
   gap: 22px;

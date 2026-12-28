@@ -131,7 +131,7 @@ function OfferRow({
       {canMatch && (
         <button
           type="button"
-          className="vt-round vt-proof"
+          className="vt-round vt-offer-proof"
           title="Préparer la preuve Imbattable"
           aria-label={`Préparer la preuve Imbattable avec l’offre de ${offer.merchant}`}
           onClick={() =>

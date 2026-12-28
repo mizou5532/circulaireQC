@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildPriceChart, nearestPoint, pickDateLabels } from "../vitrine-chart";
+import { buildPriceChart, nearestPoint, pickDateLabels, sparkPath } from "../vitrine-chart";
 
 const BOX = { width: 400, height: 220, left: 50, right: 10, top: 10, bottom: 30 };
 const pt = (date: string, price: number) => ({ date, price });
@@ -62,4 +62,15 @@ test("le relevé le plus proche du doigt, et des dates qui ne se touchent pas", 
   assert.deepEqual(pickDateLabels([{ x: 5 }], 38), [0]);
   assert.deepEqual(pickDateLabels([], 38), []);
   assert.deepEqual(pickDateLabels([{ x: 0 }, { x: 10 }], 38), [0]);
+});
+
+test("petite courbe : le plus cher en haut, le moins cher en bas, sans exagérer un écart de quelques cents", () => {
+  assert.equal(sparkPath([]), null);
+  assert.equal(sparkPath([pt("2026-12-01", 4)]), null);
+  assert.equal(sparkPath([pt("2026-12-01", 4), pt("2026-12-08", 0)]), null, "un prix inconnu ne compte pas");
+  const drop = sparkPath([pt("2026-12-01", 8), pt("2026-12-08", 4)]);
+  assert.ok(drop?.line.startsWith("M0.0 12.0"));
+  assert.deepEqual(drop?.last, { x: 100, y: 88 });
+  const flat = sparkPath([pt("2026-12-01", 5), pt("2026-12-08", 5.05)]);
+  assert.ok(flat && flat.last.y > 80, "5 cents de plus ne montent pas la courbe jusqu'en haut");
 });

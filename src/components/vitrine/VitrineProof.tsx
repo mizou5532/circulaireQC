@@ -7,13 +7,13 @@
 import { createPortal } from "react-dom";
 import { useEffect, useRef, useState } from "react";
 import { BookOpen, Check, ChevronLeft, ChevronRight, X } from "lucide-react";
+import { useBackToClose } from "@/lib/back-layers";
 import { describeListItem } from "@/lib/list-display";
 import { proofItems } from "@/lib/list-trip";
 import { offerPeekFromListItem, type OfferPeek } from "@/lib/offer-navigation";
 import { convertWeightBadgeText, formatCAD } from "@/lib/pricing";
 import type { ShoppingListItem, WeightDisplayUnit } from "@/lib/types";
 import { calmText, displayProductName, prettyUnitBadge, proofValidity, splitPriceDisplay } from "@/lib/vitrine-format";
-import { useBackToClose } from "../list/useInStore";
 import type { PriceMatchProofData } from "../PriceMatchSheet";
 import { MerchantLogo, ProductPhoto, useModalFocus } from "./parts";
 import "../../app/vitrine-list.css";

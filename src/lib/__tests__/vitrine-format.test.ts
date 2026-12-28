@@ -167,6 +167,7 @@ it("les anciens conseils se lisent sans emoji, sans tiret long et sans cri", () 
   assert.equal(calmText("Pleine saison : 2,99 $–3,99 $ !"), "Pleine saison : 2,99 $–3,99 $.");
   assert.equal(calmText("Très proche du plus bas (1,92 $ chez IGA · 10 déc.)."), "Très proche du plus bas (1,92 $ chez IGA, 10 déc.).");
   assert.equal(calmText("Attends..."), "Attends...");
+  assert.equal(calmText("Ajouté à « Ma liste » !"), "Ajouté à «\u00a0Ma liste\u00a0».");
   assert.equal(calmText("Mets en sac (top pour smoothies !)."), "Mets en sac (top pour smoothies).");
   assert.equal(calmText("4.38kg, 1.5 L ou 2.99 $"), "4,38\u00a0kg, 1,5 L ou 2,99 $");
   assert.equal(calmText("1,13 $/100g ou 5,12 $/lb"), "1,13 $\u00a0/\u00a0100\u00a0g ou 5,12 $\u00a0/\u00a0lb");

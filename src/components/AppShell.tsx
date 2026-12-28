@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { Activity, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Activity, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
 import {
   ArrowRight,
   BookOpen,
@@ -63,6 +63,7 @@ import {
   suggestFavoriteCategory,
 } from "@/lib/product-anatomy";
 import { familySyncIntervalMs, mergeHydratedProfiles } from "@/lib/profile-sync";
+import { isLayerNavigation } from "@/lib/back-layers";
 import { generateSecureSyncCode, isMaskedAiApiKey, preserveLocalAiKey } from "@/lib/ai-key";
 import { computeListMetrics, listCounterTitle } from "@/lib/shopping-helpers";
 import type {
@@ -97,7 +98,7 @@ import { dedupeFavoriteMerchants, describeFlyerRefresh } from "@/lib/dedupe";
 import { findFavoriteProduct, isPriceMatchEligible, isUnpricedItem } from "@/lib/item-actions";
 import { merchantCanonicalKey } from "@/lib/product-matcher";
 import { resolveOfferTiming } from "@/lib/offer-timing";
-import { FavoritesView } from "./FavoritesView";
+import type { FavoritesViewProps } from "./FavoritesView";
 import { VitrineDeals } from "./vitrine/VitrineDeals";
 import { VitrineHome } from "./vitrine/VitrineHome";
 import type { FlyerFocusRequest } from "./FlyerViewer";
@@ -257,6 +258,8 @@ const loadVitrineProof = () => import("./vitrine/VitrineProof").then((m) => m.Vi
 const loadShoppingListView = () => import("./ShoppingListView").then((m) => m.ShoppingListView);
 const loadBudgetView = () => import("./BudgetView").then((m) => m.BudgetView);
 const loadVitrineBudget = () => import("./vitrine/VitrineBudget").then((m) => m.VitrineBudget);
+const loadFavoritesView = () => import("./FavoritesView").then((m) => m.FavoritesView);
+const loadVitrineFavorites = () => import("./vitrine/VitrineFavorites").then((m) => m.VitrineFavorites);
 const loadVitrineSearch = () => import("./vitrine/VitrineSearch").then((m) => m.VitrineSearch);
 /** Article écrit à la main : un rappel sans prix ni circulaire. */
 function buildManualEntry(name: string, aisle: GroceryAisle): ShoppingListItem {
@@ -305,6 +308,8 @@ const VitrineSearch = dynamic(loadVitrineSearch, { ssr: false, loading: () => <L
 const ShoppingListView = dynamic(loadShoppingListView, { ssr: false, loading: () => <LazyViewLoading /> });
 const BudgetView = dynamic(loadBudgetView, { ssr: false, loading: () => <LazyViewLoading /> });
 const VitrineBudget = dynamic(loadVitrineBudget, { ssr: false, loading: () => <LazyViewLoading /> });
+const FavoritesView = dynamic(loadFavoritesView, { ssr: false, loading: () => <LazyViewLoading /> });
+const VitrineFavorites = dynamic(loadVitrineFavorites, { ssr: false, loading: () => <LazyViewLoading /> });
 const VitrineList = dynamic(loadVitrineList, { ssr: false, loading: () => <LazyViewLoading /> });
 const VitrineListPanel = dynamic(loadVitrineListPanel, { ssr: false });
 const VitrineProof = dynamic(loadVitrineProof, { ssr: false });
@@ -321,6 +326,7 @@ const loadCurrentSearch = (): Promise<unknown> => (isVitrinePage() ? loadVitrine
 /** Ma liste et la preuve Imbattable passent en premier : elles servent en magasin, parfois sans réseau. */
 const loadCurrentList = (): Promise<unknown> => (isVitrinePage() ? loadVitrineList() : loadShoppingListView());
 const loadCurrentProof = (): Promise<unknown> => (isVitrinePage() ? loadVitrineProof() : Promise.resolve());
+const loadCurrentFavorites = (): Promise<unknown> => (isVitrinePage() ? loadVitrineFavorites() : loadFavoritesView());
 const loadCurrentBudget = (): Promise<unknown> => (isVitrinePage() ? loadVitrineBudget() : loadBudgetView());
 const loadCurrentWallet = (): Promise<unknown> => (isVitrinePage() ? loadVitrineWallet() : loadLoyaltyWallet());
 const LAZY_PRELOADS: Array<() => Promise<unknown>> = [
@@ -331,6 +337,7 @@ const LAZY_PRELOADS: Array<() => Promise<unknown>> = [
   loadCurrentCompare,
   loadCurrentProductSheet,
   loadCurrentQuickLook,
+  loadCurrentFavorites,
   loadCurrentPlanner,
   loadCurrentBudget,
   loadSettingsModal,
@@ -659,6 +666,8 @@ export function AppShell() {
   useEffect(() => {
     if (typeof window === "undefined") return;
     const onPopState = () => {
+      // Retour ferme seulement la fiche, l'aperçu ou la fenêtre du dessus : la page derrière ne bouge pas.
+      if (isLayerNavigation()) return;
       const nav = parseNavUrlParams(window.location.search);
       isPopStateNavRef.current = true;
       // V4.3 : le bouton Précédent du navigateur revient EXACTEMENT au point de départ (page, fiche, favori)
@@ -2139,6 +2148,7 @@ export function AppShell() {
   const ProductSheet = isVitrine ? VitrineProduct : ProductModal;
   const QuickLook = isVitrine ? VitrineQuickLook : OfferQuickLook;
   const Reader = isVitrine ? VitrineReader : FlyerViewer;
+  const Favorites: ComponentType<FavoritesViewProps> = isVitrine ? VitrineFavorites : FavoritesView;
 
   // Accueil : mêmes gestes pour la grille classique et pour l'accueil Vitrine.
   const openFlyerFromHome = (f: FlyerSummary) => {
@@ -2178,9 +2188,9 @@ export function AppShell() {
     setSplitViewActive(true);
   };
   /** Bouton rond des cartes Vitrine : un toucher ajoute, un deuxième retire. */
-  const toggleInList = (it: FlyerItem) => {
+  const toggleInList = (it: FlyerItem, options?: { isPriceMatch?: boolean }) => {
     if (isInList(it.id)) handleRemoveFromListByFlyerItemId(it.id);
-    else handleAddToList(it);
+    else handleAddToList(it, options);
   };
   const toggleComparableInList = (offer: ComparableOffer, options?: { isPriceMatch?: boolean }) => {
     if (isInList(offer.id)) handleRemoveFromListByFlyerItemId(offer.id);
@@ -3331,7 +3341,7 @@ export function AppShell() {
             </TabPanel>
 
             <TabPanel tab="favoris" activeTab={activeTab} visited={visitedTabs}>
-              <FavoritesView
+              <Favorites
                 postalCode={profile.postalCode}
                 priceMatchStore={profile.priceMatchStore}
                 defaultTimingFilter={appearance.defaultTimingFilter}
@@ -3346,6 +3356,8 @@ export function AppShell() {
                 favoriteMerchants={profile.favoriteMerchants}
                 favoriteProducts={profile.favoriteProducts}
                 isInList={isInList}
+                onToggleList={toggleInList}
+                onAddAllToList={(items) => handleAddPlanToList(items.map((item) => ({ item, isPriceMatch: false })))}
                 focusFavoriteId={favoritesFocusId}
                 onPeekOffers={(offers, index, ctx) =>
                   openQuickLook(offers, index, {

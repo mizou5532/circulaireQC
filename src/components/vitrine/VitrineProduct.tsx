@@ -23,6 +23,7 @@ import {
   TrendingDown,
   TriangleAlert,
 } from "lucide-react";
+import { useBackToClose } from "@/lib/back-layers";
 import { defaultFavoriteTarget, isPriceMatchEligible, isUnpricedItem } from "@/lib/item-actions";
 import { formatInstantRebateLabel } from "@/lib/offer-pricing";
 import { isNavigableOffer, offerPeekFromComparable, offerPeekFromFlyerItem } from "@/lib/offer-navigation";
@@ -55,6 +56,7 @@ export type ProductPageProps = ProductSheetProps & {
 function ProductPage(props: ProductPageProps) {
   const { item, sheet, weightUnit, priceMatchStore, onClose, onAddToList } = props;
   const [ref, keepFocus] = useModalFocus();
+  useBackToClose(onClose);
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
       if (e.key !== "Escape" || isOfferQuickLookOpen()) return;

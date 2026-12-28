@@ -2280,7 +2280,7 @@ html:has(.vt-product) {
     padding-inline: 8px;
     font-size: clamp(0.875rem, 4.2vw, 1rem);
   }
-  .vt-peek-actions .vt-peek-verb {
+  .vt-peek-actions .vt-btn .vt-peek-verb {
     display: none;
   }
   .vt-peek-actions .vt-btn span {

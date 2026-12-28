@@ -105,3 +105,30 @@ export function pickDateLabels(points: Array<{ x: number }>, minGap: number): nu
   if (points[last].x - points[0].x >= minGap) kept.push(last);
   return kept;
 }
+
+/** Petite courbe sans axes, dans un carré de 100 sur 100 étiré par la page. Rien sous deux relevés. */
+export function sparkPath(input: ChartInputPoint[]): { line: string; area: string; last: { x: number; y: number } } | null {
+  const pts = input.filter((p) => Number.isFinite(p.price) && p.price > 0);
+  if (pts.length < 2) return null;
+  const prices = pts.map((p) => p.price);
+  const lo = Math.min(...prices);
+  // Un prix qui bouge de quelques cents ne doit pas ressembler à une chute.
+  const span = Math.max(Math.max(...prices) - lo, lo * 0.12, 0.01);
+  const times = pts.map((p) => Date.parse(p.date));
+  const from = Math.min(...times);
+  const long = Math.max(...times) - from;
+  const points = pts.map((p, i) => ({
+    x: long > 0 ? ((times[i] - from) / long) * 100 : (i / (pts.length - 1)) * 100,
+    y: 88 - ((p.price - lo) / span) * 76,
+  }));
+  const n = (v: number) => v.toFixed(1);
+  // Courbe douce qui ne dépasse jamais un relevé : le prix ne descend pas plus bas que ce qu'on a vu.
+  const line = points
+    .map((p, i) => {
+      if (i === 0) return `M${n(p.x)} ${n(p.y)}`;
+      const mid = n((points[i - 1].x + p.x) / 2);
+      return `C${mid} ${n(points[i - 1].y)} ${mid} ${n(p.y)} ${n(p.x)} ${n(p.y)}`;
+    })
+    .join("");
+  return { line, area: `${line}L${n(points[points.length - 1].x)} 100L${n(points[0].x)} 100Z`, last: points[points.length - 1] };
+}

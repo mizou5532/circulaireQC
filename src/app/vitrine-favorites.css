@@ -1,0 +1,405 @@
+/* ============================================================
+   VITRINE : Favoris
+   1. Suivre un produit    2. Cartes des produits suivis    3. Magasins
+   4. Un produit suivi, en grand    5. Téléphone
+   Chargé avec cet écran seulement. La fiche en grand reprend les pièces de la fiche produit.
+   ============================================================ */
+
+/* ---------- 1. Suivre un produit ---------- */
+
+.vt-follow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  max-width: 640px;
+  margin-bottom: 26px;
+}
+.vt-follow .vt-field {
+  flex: 1 1 200px;
+}
+.vt-follow .vt-field input {
+  height: 50px;
+}
+.vt-follow input:placeholder-shown {
+  text-overflow: ellipsis;
+}
+.vt-follow .vt-btn {
+  min-height: 50px;
+}
+.vt-follow p {
+  flex-basis: 100%;
+  padding-left: 18px;
+  color: var(--ink-secondary);
+}
+.vt-follow p:empty {
+  display: none;
+}
+.vt-starters {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(196px, 100%), 1fr));
+  gap: 12px;
+}
+.vt-starters button {
+  --vt-h: 220;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-height: 142px;
+  padding: 16px 18px;
+  border-radius: calc(24px * var(--vt-k));
+  background: hsl(var(--vt-h) var(--vt-ss) var(--vt-l1));
+  text-align: left;
+  line-height: 1.25;
+  cursor: pointer;
+  transition: background-color 0.15s;
+}
+.vt-starters button:hover {
+  background: hsl(var(--vt-h) var(--vt-ss) var(--vt-l2));
+}
+.vt-starters span {
+  margin-bottom: auto;
+  font-size: 2.3rem;
+  line-height: 1.2;
+}
+.vt-starters b {
+  font-weight: 640;
+}
+.vt-starters small {
+  margin-top: 2px;
+  font-size: 0.88rem;
+  color: var(--ink-secondary);
+}
+
+/* ---------- 2. Cartes des produits suivis ---------- */
+
+.vt-watches {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(330px, 100%), 1fr));
+  gap: var(--vt-gap);
+}
+.vt-watch {
+  --vt-h: 220;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 262px;
+  padding: 18px 18px 16px;
+  border-radius: calc(28px * var(--vt-k));
+  background: linear-gradient(
+    180deg,
+    hsl(var(--vt-h) var(--vt-ss) var(--vt-l1)),
+    hsl(var(--vt-h) var(--vt-ss) var(--vt-l2))
+  );
+}
+.vt-watch-top {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.vt-watch-top > div {
+  flex: 1;
+  min-width: 0;
+}
+.vt-watch-top h3 {
+  font-size: 1.18rem;
+  font-weight: 660;
+  letter-spacing: -0.016em;
+  line-height: 1.2;
+  overflow-wrap: break-word;
+}
+.vt-watch-top p {
+  margin-top: 3px;
+  font-size: 0.9rem;
+  line-height: 1.35;
+  color: var(--ink-secondary);
+}
+.vt-watch .vt-cond {
+  display: block;
+}
+.vt-watch-photo {
+  width: 84px;
+  height: 84px;
+  flex: none;
+  display: grid;
+  place-items: center;
+}
+.vt-watch-photo .vt-photo {
+  width: 100%;
+  height: 100%;
+}
+:root[data-color-mode="dark"] .vt-watch-photo .vt-photo {
+  padding: 5px;
+}
+.vt-watch-photo .vt-photo-emoji {
+  font-size: 3.4rem;
+}
+.vt-watch .vt-star {
+  position: relative;
+  z-index: 2;
+  align-self: flex-start;
+  margin: -8px -8px 0 0;
+}
+.vt-watch-price {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 20px;
+  margin: auto 0;
+  padding: 14px 0 12px;
+}
+.vt-watch-price small {
+  display: block;
+  margin-top: 4px;
+  font-size: 0.86rem;
+  color: var(--ink-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.vt-watch-price .vt-price small {
+  display: inline;
+  margin-top: 0;
+}
+.vt-spark {
+  position: relative;
+  display: block;
+  height: 78px;
+  margin-right: 6px;
+}
+.vt-spark svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.vt-spark .vt-chart-line {
+  vector-effect: non-scaling-stroke;
+}
+.vt-spark i {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  margin: -7px 0 0 -7px;
+  border: 3px solid var(--bg-card);
+  border-radius: 99px;
+  background: var(--brand-ink);
+}
+.vt-watch-none {
+  margin: auto 0;
+  padding: 14px 0 12px;
+  line-height: 1.4;
+  color: var(--ink-secondary);
+}
+.vt-watch-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+}
+.vt-watch-state {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.3;
+}
+.vt-watch-state small {
+  display: block;
+  font-size: 0.86rem;
+  color: var(--ink-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.vt-watch-status {
+  font-size: 0.94rem;
+  font-weight: 640;
+  color: var(--ink-primary);
+}
+.vt-watch-status.vt-is-good {
+  color: var(--vt-ok);
+}
+.vt-watch-step {
+  position: relative;
+  z-index: 2;
+  display: inline-flex;
+  flex: none;
+  border-radius: 99px;
+  background: var(--bg-card);
+}
+.vt-watch-step button {
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border-radius: 99px;
+  cursor: pointer;
+}
+.vt-watch-step button:hover {
+  background: var(--bg-subtle);
+}
+.vt-watch-step svg {
+  width: 18px;
+  height: 18px;
+}
+.vt-watch-set {
+  position: relative;
+  z-index: 2;
+  flex: none;
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: 99px;
+  background: var(--bg-card);
+  font-size: 0.94rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.vt-watch-set:hover {
+  background: var(--bg-subtle);
+}
+
+/* ---------- 3. Magasins ---------- */
+
+.vt-tile-wait {
+  min-height: 132px;
+  padding: 40px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  text-align: center;
+}
+.vt-more-stores {
+  margin-top: 18px;
+  align-items: center;
+}
+.vt-tiles + .vt-more-stores .vt-link {
+  margin-left: 8px;
+}
+
+/* ---------- 4. Un produit suivi, en grand ---------- */
+
+.vt-watch-page .vt-scene > .vt-photo {
+  inset: 0 0 56px;
+  max-height: calc(100% - 170px);
+}
+.vt-scene > .vt-scene-photo {
+  position: absolute;
+  z-index: 1;
+  left: 50%;
+  bottom: 20px;
+  transform: translateX(-50%);
+  background: var(--bg-card);
+}
+.vt-watch-page .vt-detail-price p {
+  align-items: center;
+  margin-top: 12px;
+}
+.vt-watch-page .vt-detail-price .vt-logo {
+  height: 24px;
+}
+.vt-watch-page .vt-watch-status {
+  font-size: 1.05rem;
+}
+.vt-watch-target {
+  margin-top: 26px;
+}
+.vt-watch-formats {
+  margin-top: 14px;
+}
+.vt-watch-more {
+  margin-top: 14px;
+}
+.vt-watch-home {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 16px;
+}
+.vt-criteria {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: 20px;
+  padding: 6px 0 18px;
+}
+.vt-criteria fieldset {
+  min-width: 0;
+  width: 100%;
+}
+.vt-criteria legend {
+  margin-bottom: 9px;
+  font-weight: 620;
+}
+.vt-criteria .vt-chips:empty {
+  display: none;
+}
+.vt-criteria form {
+  display: flex;
+  gap: 8px;
+  max-width: 380px;
+  margin-top: 10px;
+}
+.vt-criteria form:first-of-type:last-child {
+  margin-top: 0;
+}
+.vt-criteria .vt-chips:not(:empty) + form {
+  margin-top: 10px;
+}
+.vt-criteria form .vt-field {
+  flex: 1;
+}
+.vt-watch-name {
+  justify-items: start;
+  max-width: 420px;
+  padding-bottom: 14px;
+}
+.vt-watch-name .vt-amount,
+.vt-watch-name .vt-select {
+  width: 100%;
+}
+.vt-watch-page .vt-fold + .vt-fold {
+  margin-top: 0;
+  border-top: 1px solid var(--vt-line);
+}
+
+/* ---------- 5. Téléphone ---------- */
+
+@media (max-width: 1079px) {
+  .vt-watch {
+    min-height: 0;
+    padding: 16px 16px 14px;
+  }
+  .vt-watch-photo {
+    width: 72px;
+    height: 72px;
+  }
+  .vt-watch-photo .vt-photo-emoji {
+    font-size: 3rem;
+  }
+  .vt-spark {
+    height: 60px;
+  }
+  .vt-starters {
+    grid-template-columns: repeat(auto-fill, minmax(min(140px, 100%), 1fr));
+  }
+  .vt-starters button {
+    min-height: 124px;
+    padding: 14px;
+  }
+  .vt-watch-page .vt-scene > .vt-photo {
+    inset: 14px 0 64px;
+    max-height: calc(100% - 90px);
+  }
+  .vt-scene > .vt-scene-photo {
+    bottom: 12px;
+  }
+}
+@media (max-width: 345px) {
+  .vt-watch-foot {
+    flex-wrap: wrap;
+  }
+  .vt-watch-state {
+    flex: 1 1 100%;
+  }
+  .vt-watch-foot .vt-add {
+    margin-left: auto;
+  }
+}

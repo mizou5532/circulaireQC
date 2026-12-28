@@ -7,10 +7,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowLeft, Camera, CreditCard, Plus, X } from "lucide-react";
+import { useBackToClose } from "@/lib/back-layers";
 import { formatCardNumberDisplay, sanitizeCardNumber } from "@/lib/barcode-svg";
 import type { LoyaltyWalletCard, LoyaltyWalletProgramId } from "@/lib/types";
 import { fitsFormat, isCardNumber, type CardFormat } from "@/lib/wallet-card";
-import { useBackToClose, useScreenAwake } from "../list/useInStore";
+import { useScreenAwake } from "../list/useInStore";
 import { cardColor, getPresetById, QC_PROGRAM_PRESETS } from "../wallet/programs";
 import { useCardCamera } from "../wallet/useCardCamera";
 import { useCardCode } from "../wallet/useCardCode";

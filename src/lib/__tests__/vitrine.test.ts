@@ -290,6 +290,24 @@ describe("Vitrine : réglages et anciens styles", () => {
     assert.ok(owner.size > 100);
   });
 
+  // Déc. 2026 : le bouton « preuve » d'une offre portait la classe de l'écran Imbattable et s'envolait dans un coin.
+  it("ne donne la classe d'un écran entier qu'à un écran entier, jamais à un bouton", () => {
+    const css = vitrineSheets.join("\n").replace(/\/\*[\s\S]*?\*\//g, "");
+    const screens = [...css.matchAll(/(?:^|\})\s*\.(vt-[\w-]+)\s*\{([^}]*)\}/g)]
+      .filter(([, , body]) => /position:\s*fixed/.test(body) && /inset:\s*0/.test(body))
+      .map(([, name]) => name);
+    assert.ok(screens.includes("vt-proof") && screens.includes("vt-product"), `écrans trouvés : ${screens.join(", ")}`);
+    const folder = join(srcRoot, "components", "vitrine");
+    const wrong = readdirSync(folder)
+      .filter((f) => f.endsWith(".tsx"))
+      .flatMap((f) =>
+        [...readFileSync(join(folder, f), "utf8").matchAll(/<(\w+)\b(?:(?!<\w)[\s\S])*?className="([^"]*)"/g)]
+          .filter(([, tag, classes]) => !/^(div|section)$/.test(tag) && classes.split(" ").some((c) => screens.includes(c)))
+          .map(([, tag, classes]) => `${f} : <${tag} ${classes}>`)
+      );
+    assert.deepEqual(wrong, []);
+  });
+
   it("montre les vraies couleurs de Vitrine dans les Réglages", () => {
     const accents = getAccentOptionsForDesign("vitrine");
     assert.deepEqual(accents.map((a) => a.id), ACCENT_OPTIONS.map((a) => a.id));

@@ -7,6 +7,7 @@
 import { useEffect, useRef, useState, type TouchEvent } from "react";
 import { createPortal } from "react-dom";
 import { BarChart3, Check, ChevronLeft, ChevronRight, ExternalLink, MapPin, Plus, Star, Store, Tag, TriangleAlert, X } from "lucide-react";
+import { useBackToClose } from "@/lib/back-layers";
 import { defaultFavoriteTarget } from "@/lib/item-actions";
 import { offerPeekToFlyerItem, stepCarouselIndex } from "@/lib/offer-navigation";
 import { formatInstantRebateLabel } from "@/lib/offer-pricing";
@@ -39,6 +40,7 @@ function QuickLookSheet({
   const touch = useRef<{ x: number; y: number } | null>(null);
   const [zoomed, setZoomed] = useState<string | null>(null);
   const isZoomed = zoomed === offer.key;
+  useBackToClose(onClose);
 
   useEffect(() => {
     strip.current?.children[index]?.scrollIntoView({ block: "nearest", inline: "center" });

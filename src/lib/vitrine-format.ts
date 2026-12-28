@@ -228,6 +228,9 @@ export function calmText(text: string | null | undefined): string {
     .replace(/(\d)(kg|ml|lb)\b/gi, "$1\u00a0$2")
     .replace(/\$\s?\/\s?100\s?(g|ml)\b/gi, "$\u00a0/\u00a0100\u00a0$1")
     .replace(/\$\s?\/\s?(lb|kg)\b/gi, "$\u00a0/\u00a0$1")
+    // Un guillemet ne reste jamais seul au bout ou au début d'une ligne.
+    .replace(/«\s?/g, "«\u00a0")
+    .replace(/\s?»/g, "\u00a0»")
     // Au Québec, on dit « une circulaire » ; les anciens textes l'écrivent au masculin.
     .replace(/\b(du|le|ce|au|un|aucun) (circulaire)\b/gi, (_, word: string, noun: string) => {
       const low = word.toLowerCase();
